@@ -18,7 +18,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 |---|---|
 | **Owner** | Answers the decisions in `ARCHITECTURE.md` §1, creates test accounts and registrations, tests on personal devices, reviews and merges PRs |
 | **Sonnet** (Claude Code) | Every coding step, experiment, test, spec file and doc update in this plan |
-| **Gemini** (Antigravity, tier G) | The low-risk steps marked G in §3a, one step per session; every PR reviewed by Sonnet (§5a) |
+| **Antigravity** (tier G, free starter quota) | The low-risk steps marked G in §3a, one step per session, using **Claude Sonnet 4.6 (Thinking)**, or Gemini 4 Hydrogen when that quota runs out; every PR reviewed by a Claude Code Sonnet session (§5a). Antigravity's **Claude Opus 4.6 (Thinking)** does review R1, to save the Claude Pro allowance |
 | **Opus** | Two reviews only: R1 at Design Freeze (optional) and R2 before release (security). Nothing else, to save plan usage |
 
 **Efficiency on the Claude Pro plan**
@@ -49,7 +49,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 | **A6** | Update `ARCHITECTURE.md` with A1–A5 results; list any changes | Sonnet | Design updated |
 | **A7** | **Specification files:** JSON Schemas for every file in §3 of the architecture (`spec/schemas/`); `spec/CONFIG.md` with every configuration value, default, unit and reason; `spec/ERRORS.md` with every error code; `spec/FIXTURES.md` describing the scenario format | Sonnet | Exact, checkable spec |
 | **A8** | **Scenario list:** the sync scenarios every implementation must pass, written as data files in `fixtures/` (two devices, operations, faults, expected results), covering every row of `ARCHITECTURE.md` §5 and `RULES.md` §5. Validated against the schema by a small checker | Sonnet | `fixtures/` ready for Phase B |
-| **R1** | **Optional Opus review** of the architecture, spec and scenarios together, in one session | Opus | Findings fixed in a Sonnet session or accepted by the owner |
+| **R1** | **Optional Opus review** of the architecture, spec and scenarios together, in one session (in Antigravity with Claude Opus 4.6, to save the Claude Pro allowance) | Opus | Findings fixed in a Sonnet session or accepted by the owner |
 | **Design Freeze** | Owner confirms: decisions answered, experiments done, spec and scenarios approved | Owner | `DECISIONS.md` records Design Freeze; `AGENTS.md` "Current phase" changes to "Build" |
 
 A1–A5 are throwaway experiments that settle decisions. They are not product code, and nothing in `prototypes/` is reused in Phase B.
@@ -57,6 +57,8 @@ A1–A5 are throwaway experiments that settle decisions. They are not product co
 **If A1 fails:** apply the owner's D5 choice, then continue. **If A2's C# path fails:** use `csbindgen` and record it.
 
 ## 3. Phase B — Build (Sonnet)
+
+**First release (owner decision, 2026-11-28): GitHub and local-folder routes, on macOS and Android.** WebDAV (B15), Google Drive (B16) and Windows (B21) move to version 1.1, built right after the release. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
 
 Each step lists what it depends on and when it is done. Per the owner's decisions: **desktop #1 = macOS (Swift)**, **phone = Android (Kotlin)**, **desktop #2 = Windows (C#)**. GitHub is the first online route (D5).
 
@@ -96,11 +98,11 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | **B12** | `psc-transport`: HTTP client, retries and backoff with Retry-After, timeouts, offline detection, log redaction test | B9 | Transport tests pass; the redaction test proves no token is logged |
 | **B13** | OAuth flows in `psc-transport`: PKCE with loopback for desktop, external browser hand-off for phones, GitHub device flow; credential store interface | B12 | Flows tested against recorded responses |
 | **B14** | `psc-github` adapter (first online route, D5): one commit per cycle, private-repository check, change detection by commit comparison | B13 | Scenario suite passes on recorded responses; a manual live test passes on the test repository |
-| **B15** | `psc-webdav` adapter (from A3 results) | B12 | Full scenario suite passes against Nextcloud in Docker in CI |
-| **B16** | `psc-gdrive` adapter (only if Drive is in v1 after A1 and D5) | B13 | Same as B15, on the test project |
-| **B17** | Route binding and mismatch guard (architecture §5.6); connect and disconnect for every route in the CLI | B14–B16 | Route-mismatch scenarios pass; the CLI connects to every route |
+| **B15** | *Version 1.1:* `psc-webdav` adapter (from A3 results) | after release | Full scenario suite passes against Nextcloud in Docker in CI |
+| **B16** | *Version 1.1:* `psc-gdrive` adapter (only if A1 passes) | after release | Same as B14, on the test project |
+| **B17** | Route binding and mismatch guard (architecture §5.6); connect and disconnect for the folder and GitHub routes in the CLI | B14 | Route-mismatch scenarios pass; the CLI connects to every route |
 
-**Checkpoint 2 (owner):** following a guide, the owner syncs two folders on the Mac through GitHub first, then WebDAV and (if included) Google Drive, with the CLI.
+**Checkpoint 2 (owner):** following a guide, the owner syncs two folders on the Mac through GitHub with the CLI.
 
 ### B.5 Apps and platforms
 
@@ -109,23 +111,23 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | **B18** | `psc-ffi`: the public API from architecture §8.1, exported through UniFFI; async and callbacks; error codes | B17 | API tests pass through the Rust API |
 | **B19** | macOS binding and package (Swift package with an XCFramework), Keychain credential store, `ASWebAuthenticationSession` hand-off, a minimal SwiftUI sample app | B18 | The sample app syncs through every route on macOS |
 | **B20** | Android binding and package (AAR with `cargo-ndk`, Keystore-backed credentials, Custom Tabs hand-off, WorkManager example), and a sample app; emulator tests in CI | B18 | The sample syncs on the emulator; the owner confirms on a real phone |
-| **B21** | Windows binding and package (C# with `uniffi-bindgen-cs`, or `csbindgen` per A2), Credential Manager store, a minimal sample app | B19 | Same as B19, on Windows |
+| **B21** | *Version 1.1:* Windows binding and package (C# with `uniffi-bindgen-cs`, or `csbindgen` per A2), Credential Manager store, a minimal sample app | B19 | Same as B19, on Windows |
 | **B22** | Integration guide for app developers (setup, routes, status, conflicts, errors, what the host must provide), and version and compatibility policy | B19 | Guide reviewed against the API |
 
-**Checkpoint 3 (owner):** phone-to-PC sync with the sample apps through each route.
+**Checkpoint 3 (owner):** Android phone ↔ Mac sync with the sample apps through GitHub.
 
 ### B.6 Commonplace and release
 
 | Step | What | Depends | Done when |
 |---|---|---|---|
-| **B23** | Commonplace-shaped acceptance test: a sample workspace with notes, images and layout JSON; two devices edit offline and converge without silently losing a note | B20, B21 | Passes on desktop and phone |
+| **B23** | Commonplace-shaped acceptance test: a sample workspace with notes, images and layout JSON; two devices edit offline and converge without silently losing a note | B20 | Passes on desktop and phone |
 | **B24** | Soak and crash tests (the process killed at random points), scale tests (large folders, many images), migration test from format 1 | B23 | No data loss across runs; limits documented |
 | **R2** | **Opus security and privacy review:** sign-in flows, token handling, logging, file safety, dependency licenses | Opus | Findings fixed (Sonnet) or accepted (owner) |
 | **B25** | Fix R2 findings | Sonnet | Re-checked |
 | **B26** | Release preparation: Google consent screen verification for "Personal Systems Coordinator" (owner submits; Sonnet prepares the material), public GitHub App, provider-terms check for a paid Commonplace, SBOM and notices, versioned packages, release notes | Owner and Sonnet | All items done or explicitly accepted |
 | **Release** | Owner approves PSC 1.0 | Owner | Commonplace switches from its mock adapter to PSC (in the Commonplace repository) |
 
-**Rough size (estimate):** about 10 Sonnet sessions in Phase A and about 30–40 in Phase B, plus 1–2 Opus sessions. Fix-up sessions after failed CI or review are extra.
+**Rough size (estimate):** about 10 sessions in Phase A and about 25–30 in Phase B for the first release (version 1.1 adds about 6–8), plus 1–2 review sessions. Fix-up sessions after failed CI or review are extra.
 
 ## 4. What is needed from the owner, and when
 
@@ -139,11 +141,11 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | B26 | Submitting Google verification; making the GitHub App public |
 | Always | Reviewing and merging PRs; nobody else merges |
 
-## 3a. Steps Gemini may take (tier G)
+## 3a. Steps for Antigravity (tier G)
 
-Gemini takes these steps; everything else stays with Sonnet. Each Gemini PR gets a Sonnet review (§5a) before the owner merges.
+Antigravity takes these steps; everything else stays with Claude Code Sonnet. Each Antigravity PR gets a Claude Code Sonnet review (§5a) before the owner merges.
 
-| Step | Why it suits Gemini |
+| Step | Why it suits tier G |
 |---|---|
 | A0a | Plain-language guide; no code |
 | A3 | Throwaway probe script with an exact checklist |
@@ -152,7 +154,7 @@ Gemini takes these steps; everything else stays with Sonnet. Each Gemini PR gets
 | B22 | Integration guide written from the finished API |
 | B26 (parts) | Release notes, SBOM and notices preparation |
 
-When Gemini and Sonnet work at the same time, they take steps that don't depend on each other (for example Gemini on A3 and A7 while Sonnet runs A1 and A4).
+When Antigravity and Claude Code work at the same time, they take steps that don't depend on each other (for example Antigravity on A3 and A7 while Claude Code runs A1 and A4).
 
 ## 5. Sonnet session prompt
 
@@ -178,11 +180,11 @@ Rules:
   next step.
 ```
 
-## 5a. Sonnet review prompt (for Gemini pull requests)
+## 5a. Sonnet review prompt (for Antigravity pull requests)
 
 ```text
 Repository: INFORMATION89/Personal-Systems-Coordinator. Read AGENTS.md.
-Review pull request <PR NUMBER>, opened by Gemini for step <STEP> of docs/IMPLEMENTATION_PLAN.md.
+Review pull request <PR NUMBER>, opened from Antigravity for step <STEP> of docs/IMPLEMENTATION_PLAN.md.
 
 Check, and only check:
 1. It does exactly step <STEP>, nothing more, and meets every item of its "done when" line.

@@ -2,7 +2,7 @@
 
 **Status:** design draft · owner decisions D1–D7 answered 2026-11-28 · becomes binding at **Design Freeze** (see `IMPLEMENTATION_PLAN.md`)
 **Prepared with:** Claude Code, tier O (design only; no code). Owner review pending.
-**Scope:** the first viable product: PSC syncing **Commonplace** between one person's devices.
+**Scope:** the first viable product: PSC syncing **Commonplace** between one person's devices. **First release: GitHub and local-folder routes, on macOS and Android;** WebDAV, Google Drive and Windows follow in version 1.1 (owner decision, 2026-11-28). The design below covers all of them, so 1.1 needs no redesign.
 
 This document decides how PSC is built. Technical choices are made here, with reasons, so that coding sessions follow them instead of improvising. Choices that change the whole structure of the project are listed in §1 for the owner, each with pros and cons and a recommendation. Nothing here is coded until Design Freeze.
 
@@ -394,6 +394,7 @@ PSC has no UI, but its behaviour must let apps follow each platform's rules:
 
 - Encryption (D4); the design keeps room for per-app encrypted folders later.
 - Publishing data to other apps (§4); the registry has the field.
+- WebDAV, Google Drive and Windows: version 1.1, right after the first release.
 - Dropbox, OneDrive, iCloud, Gitea/Forgejo, other WebDAV presets (deferred by the owner).
 - iOS and Linux bindings.
 - Real-time sync or push notifications.
