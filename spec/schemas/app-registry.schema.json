@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/INFORMATION89/Personal-Systems-Coordinator/spec/schemas/app-registry.schema.json",
+  "title": "PSC App Registry Entry",
+  "description": "Schema for PSC/apps/<app-id>.json (ARCHITECTURE.md section 3). Unknown fields are preserved when rewriting.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "format",
+    "min_reader_format",
+    "app_id",
+    "display_name",
+    "folder",
+    "app_format",
+    "published"
+  ],
+  "properties": {
+    "format": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Schema format version of this registry file."
+    },
+    "min_reader_format": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Minimum PSC format version required to safely read and write this file."
+    },
+    "app_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "description": "Stable lowercase identifier for the app (e.g. 'commonplace', 'solstice')."
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable name of the application (e.g. 'Commonplace')."
+    },
+    "folder": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "enum": ["PSC"]
+      },
+      "description": "Folder name under the workspace root owned by this app. Must not be 'PSC' or collide with another registered app."
+    },
+    "app_format": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Application-owned data format version inside the app's folder."
+    },
+    "published": {
+      "type": "array",
+      "description": "Files this app publishes for other apps to read (ARCHITECTURE.md section 4; empty in v1).",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["path", "readers"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path inside the app's workspace folder."
+          },
+          "readers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]*$"
+            },
+            "uniqueItems": true,
+            "description": "App IDs permitted to read this published file."
+          }
+        }
+      }
+    }
+  }
+}

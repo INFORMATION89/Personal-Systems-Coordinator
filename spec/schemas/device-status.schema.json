@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/INFORMATION89/Personal-Systems-Coordinator/spec/schemas/device-status.schema.json",
+  "title": "PSC Device App Status",
+  "description": "Schema for PSC/devices/<device-id>/<app-id>.json (ARCHITECTURE.md section 3). Single writer per device and app. Unknown fields are preserved when rewriting.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "format",
+    "min_reader_format",
+    "device_id",
+    "label",
+    "platform",
+    "app_version",
+    "psc_version",
+    "last_sync_at"
+  ],
+  "properties": {
+    "format": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Schema format version of this device status file."
+    },
+    "min_reader_format": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Minimum PSC format version required to safely read and write this file."
+    },
+    "device_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique identifier (UUID) for the device."
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "description": "User-facing label for the device supplied by the host app (e.g. 'My Mac')."
+    },
+    "platform": {
+      "type": "string",
+      "minLength": 1,
+      "examples": ["macos", "android", "windows", "ios", "linux"],
+      "description": "Operating system identifier (canonical values: 'macos', 'android', 'windows', 'ios', 'linux')."
+    },
+    "app_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Version string of the host application."
+    },
+    "psc_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Version string of the embedded PSC library."
+    },
+    "last_sync_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC timestamp of the last completed sync cycle in RFC 3339 format."
+    }
+  }
+}
