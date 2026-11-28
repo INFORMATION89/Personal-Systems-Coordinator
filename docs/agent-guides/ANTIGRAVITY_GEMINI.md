@@ -5,6 +5,8 @@
 **Last reviewed:** 2026-11-28
 **Authority:** `AGENTS.md`, `RULES.md`, `AI_POLICY.md`, `AI_COST_POLICY.md` and `docs/IMPLEMENTATION_PLAN.md` remain authoritative.
 
+First-time setup on the owner's Mac: see [MAC_SETUP_FOR_OWNER.md](MAC_SETUP_FOR_OWNER.md).
+
 ## Which model to pick
 
 From the models the starter quota offers (seen 2026-11-28):
