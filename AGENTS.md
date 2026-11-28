@@ -23,7 +23,7 @@ If two documents disagree, do not silently pick one. Report the conflict. `docs/
 
 ## Task routing
 
-Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). Use the session prompt in its §5. Coding sessions use **Sonnet**; Opus is used only for the reviews the plan names (R1, R2) or when the owner asks. For remaining research, see `docs/RESEARCH_PLAN.md` §7. Check the tier: O (Opus), S (Sonnet or a balanced coding model), H (Haiku) or F (ChatGPT Free). If your tool does not match the tier, stop and tell the owner instead of doing the task. Open every PR with `.github/pull_request_template.md`; `.github/workflows/pr-hygiene.yml` checks it.
+Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). Use the session prompt in its §5. Coding sessions use **Sonnet**. **Gemini** (Antigravity, tier G) takes only the steps marked G in the plan's §3a, and a Sonnet session reviews each of its PRs. Opus is used only for the reviews the plan names (R1, R2) or when the owner asks. For remaining research, see `docs/RESEARCH_PLAN.md` §7. Check the tier: O (Opus), S (Sonnet or a balanced coding model), G (Gemini in Antigravity), H (Haiku) or F (ChatGPT Free). If your tool does not match the tier, stop and tell the owner instead of doing the task. Open every PR with `.github/pull_request_template.md`; `.github/workflows/pr-hygiene.yml` checks it.
 
 ## Product boundaries
 

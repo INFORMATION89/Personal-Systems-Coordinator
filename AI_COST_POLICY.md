@@ -13,6 +13,7 @@ Cost includes AI tokens and subscription allowance, paid tool credits, web and r
 
 - The owner uses a **Claude Pro plan** (about US$20 a month). Its usage allowance is the main limit on progress.
 - **Sonnet does the coding,** in Claude Code sessions, one plan step per session. This maximizes progress per session.
+- **Gemini (tier G)** takes the low-risk steps the plan marks G, at no extra cost, so Sonnet usage goes to the harder steps. A Sonnet session reviews every Gemini PR.
 - **Opus is used only when necessary:** the two reviews in `docs/IMPLEMENTATION_PLAN.md` (R1, optional, at Design Freeze; R2, security, before release), or when the owner asks.
 - Keep sessions short and focused: read only what the step names, don't repeat research, stop and ask instead of exploring.
 - Never enable extra usage or paid fallbacks (§2).
@@ -53,6 +54,7 @@ Before a multi-step task:
 |---|---|---|---|
 | **H** | Routine, bounded edits: link fixes, formatting, extraction, summaries | Haiku-class | an efficient model |
 | **F** | No-cost routine work: documentation tidy-ups, PR descriptions, mechanical repository tasks | — | ChatGPT Free, started with `docs/agent-guides/CHATGPT_FREE_STARTER.md` |
+| **G** | Well-specified, low-risk coding and docs steps listed in `docs/IMPLEMENTATION_PLAN.md` §3a; every PR reviewed by a Sonnet session | — | Gemini 4 Hydrogen (high) in Google Antigravity, on the owner's existing Google plan (`docs/agent-guides/ANTIGRAVITY_GEMINI.md`) |
 | **S** | Standard work: scoped research reports, experiment code, fixtures, focused reviews | Sonnet-class (default) | balanced coding model (interchangeable with Sonnet) |
 | **O** | Architecture, file-format and contract design, security/encryption, technology choice, licensing analysis, independent review | Opus-class | an advanced reasoning model, with "Opus review pending" where useful |
 

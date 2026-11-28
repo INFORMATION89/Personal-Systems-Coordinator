@@ -18,6 +18,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 |---|---|
 | **Owner** | Answers the decisions in `ARCHITECTURE.md` §1, creates test accounts and registrations, tests on personal devices, reviews and merges PRs |
 | **Sonnet** (Claude Code) | Every coding step, experiment, test, spec file and doc update in this plan |
+| **Gemini** (Antigravity, tier G) | The low-risk steps marked G in §3a, one step per session; every PR reviewed by Sonnet (§5a) |
 | **Opus** | Two reviews only: R1 at Design Freeze (optional) and R2 before release (security). Nothing else, to save plan usage |
 
 **Efficiency on the Claude Pro plan**
@@ -138,6 +139,21 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | B26 | Submitting Google verification; making the GitHub App public |
 | Always | Reviewing and merging PRs; nobody else merges |
 
+## 3a. Steps Gemini may take (tier G)
+
+Gemini takes these steps; everything else stays with Sonnet. Each Gemini PR gets a Sonnet review (§5a) before the owner merges.
+
+| Step | Why it suits Gemini |
+|---|---|
+| A0a | Plain-language guide; no code |
+| A3 | Throwaway probe script with an exact checklist |
+| A7 | Spec files written directly from `ARCHITECTURE.md` §3 and §9.2 |
+| B11 | Command-line commands on top of an already tested API |
+| B22 | Integration guide written from the finished API |
+| B26 (parts) | Release notes, SBOM and notices preparation |
+
+When Gemini and Sonnet work at the same time, they take steps that don't depend on each other (for example Gemini on A3 and A7 while Sonnet runs A1 and A4).
+
 ## 5. Sonnet session prompt
 
 Paste at the start of each Claude Code session, filling in the step:
@@ -160,6 +176,23 @@ Rules:
 - In the PR summary, explain in plain words for a non-programmer what changed and how to check it.
 - End with the handoff: branch, commit, files changed, checks run and not run, open questions,
   next step.
+```
+
+## 5a. Sonnet review prompt (for Gemini pull requests)
+
+```text
+Repository: INFORMATION89/Personal-Systems-Coordinator. Read AGENTS.md.
+Review pull request <PR NUMBER>, opened by Gemini for step <STEP> of docs/IMPLEMENTATION_PLAN.md.
+
+Check, and only check:
+1. It does exactly step <STEP>, nothing more, and meets every item of its "done when" line.
+2. It follows docs/ARCHITECTURE.md and spec/; list any deviation.
+3. No hard-coded limits, names or user-facing text; no unlisted dependencies; no secrets.
+4. Tests cover what was added, and CI is green.
+5. The PR summary is accurate and understandable for a non-programmer.
+
+Post the review on the PR as: approve, or a numbered list of required fixes. Fix small issues
+yourself only if the owner asks. Keep the review short.
 ```
 
 ## 6. Handoff format
