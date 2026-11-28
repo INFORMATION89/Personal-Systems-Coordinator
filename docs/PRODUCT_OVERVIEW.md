@@ -17,7 +17,7 @@ The foundation should make it possible for an application to keep its data local
 The application family is expected to include products with different responsibilities:
 
 - **Solstice:** weather, recommendations and locally derived personalization.
-- **Notes:** Markdown documents, notes, tasks and structured personal information.
+- **Commonplace (notes):** Markdown notes, moodboards, tasks, reminders, shopping lists and a spatial canvas. See [Commonplace integration](INTEGRATION_COMMONPLACE.md).
 - **Clock:** timers, focus sessions and activity history.
 - **Calendar:** external calendar events plus first-party activity layers and references.
 
@@ -25,14 +25,14 @@ Users may want these applications to share selected information across phones an
 
 - Solstice recommendation preferences remaining consistent across devices.
 - Clock sessions appearing as a distinct activity layer in Calendar.
-- Calendar showing links to Notes tasks or documents and opening the owning application.
+- Calendar showing links to Commonplace tasks or documents and opening the owning application.
 - Each application remaining useful when another device or provider is unavailable.
 
 ## Product model
 
 The candidate model has three separate responsibilities:
 
-1. **Applications own domain data.** Solstice owns weather preferences and weather-derived personalization; Clock owns timer sessions; Notes owns notes and tasks; Calendar owns its calendar-specific data and views.
+1. **Applications own domain data.** Solstice owns weather preferences and weather-derived personalization; Clock owns timer sessions; Commonplace owns notes and tasks; Calendar owns its calendar-specific data and views.
 2. **PSC coordinates portable data exchange and synchronization.** It should provide shared contracts and provider integration boundaries without understanding every application's business logic.
 3. **External providers transport or store data.** The user may connect an existing cloud account or choose a local folder that is synchronized by software of their choice.
 
@@ -56,7 +56,7 @@ The same provider will not necessarily support every application, platform or da
 
 Some services are not storage backends for PSC. For example, connecting Google Calendar, Apple Calendar, Outlook or a CalDAV server is an integration with an existing calendar service.
 
-Calendar-provider integration and synchronization of our own application data must remain separate capabilities with separate authorization, scopes and failure handling.
+Calendar-provider integration and synchronization of our own application data must remain separate capabilities with separate authorization, scopes and failure handling. Calendar-service integration is the future Calendar app's responsibility and is outside PSC's scope.
 
 ## What PSC is not
 
@@ -68,8 +68,13 @@ Calendar-provider integration and synchronization of our own application data mu
 - It is not a promise that every provider supports seamless, real-time, bidirectional synchronization.
 - It does not make telemetry, collaborative data contribution or analytics necessary.
 
-## First candidate use case
+## Sync scope
 
-Solstice is the first integration candidate. Its recommendation preferences and potentially portable personalization state could follow the user between devices. This is a research target, not a decision to synchronize every weather record or learning artifact.
+- Sync is for **one person's own devices**: for example, the phone syncs to the user's cloud provider and the PC syncs from it. Sharing content with other people is not a PSC feature.
+- PSC syncs **simple files**: Markdown, images and JSON. It is not a database.
+- The apps are expected to be used by other people too (for example friends), each syncing their own devices. That sets a public-release quality bar for data safety and for coping with apps updated at different times.
 
-See [Solstice Integration](INTEGRATION_SOLSTICE.md).
+## First clients
+
+- **Commonplace** is the lead client and needs PSC the most: Markdown notes, images and workspace JSON. See [Commonplace integration](INTEGRATION_COMMONPLACE.md).
+- **Solstice** follows with a few preference JSON files. See [Solstice integration](INTEGRATION_SOLSTICE.md).

@@ -71,6 +71,8 @@ The desired user experience is one Personal Ecosystem folder with separate app-o
 
 A Google Developer forum discussion dated October 2026 describes per-user/per-file access and recommends experimentally testing whether selecting the parent folder grants access to its existing and future descendants. This is not a substitute for official documentation, but it reinforces that the behavior needs a proof of concept: [Google Developer Forum: drive.file scope on shared folders](https://discuss.google.dev/t/google-drive-sheets-api-with-drive-file-scope-on-shared-folder-files/402266).
 
+**Update 2026-11-28:** the experiment below is superseded by the ordered plan E1–E9 in [Provider authorization §6](PROVIDER_AUTHORIZATION.md#6-experiment-plan-replaces-the-earlier-draft-in-the-provider-comparison).
+
 **Required experiment before selecting Drive for the whole app family:**
 1. Register the actual PSC Google Cloud project and the native OAuth clients planned for Android, iOS and desktop.
 2. Have app A create a normal visible workspace folder and a file inside it.
@@ -171,6 +173,8 @@ But it is not a general-purpose sync filesystem:
 ### Assessment
 
 Keep GitHub as an advanced option for users who deliberately want Git history and understand repositories. Do not use it as the default sync mechanism for Clock sessions, rapidly changing preferences, or ordinary multi-device Notes editing.
+
+**Update 2026-11-28:** GitHub is now a research direction for Commonplace, following Konode's single-private-repository model. See [Provider authorization §13](PROVIDER_AUTHORIZATION.md#13-github-as-konode-does-it) for the GitHub App route, and for caveats on deletion and repository growth.
 
 ## Calendar services are a separate category
 

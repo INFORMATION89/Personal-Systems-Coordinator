@@ -2,9 +2,11 @@
 
 A provider-neutral foundation for optional data synchronization and interoperability across a family of personal applications.
 
-**Status: research and architecture planning. Not implementation-ready.**
+**Status: design drafted and the owner's key decisions made (Rust, macOS first, Android, GitHub first, plain files). Phase A experiments are next; coding starts at Design Freeze.**
 
-The project explores how applications such as Solstice, Notes, Clock and Calendar can keep user-controlled data available across the user's devices without requiring us to operate a proprietary cloud or mandatory account system.
+Licensed under the [Apache License 2.0](LICENSE); third-party code credits are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). PSC is open source so that anyone can see exactly how their data is handled.
+
+The project explores how applications such as Solstice, Commonplace (notes), Clock and Calendar can keep user-controlled data available across the user's devices without requiring us to operate a proprietary cloud or mandatory account system.
 
 The intended model is permanently decentralized, local-first and provider-neutral: applications own their domain data; users choose whether to synchronize it and which existing storage provider or folder to use. PSC itself will never operate a centralized backend, first-party cloud storage, hosted coordinator, content relay, managed storage, or mandatory account system.
 
@@ -12,26 +14,43 @@ The intended model is permanently decentralized, local-first and provider-neutra
 
 - [Product overview](docs/PRODUCT_OVERVIEW.md) — purpose, scope and boundaries.
 - [Principles](docs/PRINCIPLES.md) — product and privacy constraints.
-- [Research plan](docs/RESEARCH_PLAN.md) — questions to investigate before selecting an architecture.
-- [Solstice integration](docs/INTEGRATION_SOLSTICE.md) — the first candidate use case.
+- [Research plan](docs/RESEARCH_PLAN.md) — goals, research work packages and sequencing before selecting an architecture.
+- [Commonplace integration](docs/INTEGRATION_COMMONPLACE.md) — the notes app and lead client: Markdown notes, images and workspace JSON.
+- [Solstice integration](docs/INTEGRATION_SOLSTICE.md) — second client: small preference JSON.
 - [Decision register](docs/DECISIONS.md) — confirmed direction and unresolved choices.
+- [Architecture and design decisions](docs/ARCHITECTURE.md) — how PSC is built, and the decisions waiting for the owner (draft).
+- [Implementation plan](docs/IMPLEMENTATION_PLAN.md) — every step from deciding to first release, with the Sonnet session prompt (draft).
+- [Future integrations](docs/FUTURE_INTEGRATIONS.md) — far-future context: Clock Pomodoro sync, the Solstice menubar app, Calendar ↔ Commonplace mentions.
+- [Glossary](docs/GLOSSARY.md) — working vocabulary (PSC, Meridian, adapter, workspace, namespace...).
+
+## Working rules
+
+- [Agent instructions](AGENTS.md) — mandatory reading for any AI agent (loaded by Claude Code through `CLAUDE.md`).
+- [Rules](RULES.md), [Clean-room policy](CLEAN_ROOM.md), [AI policy](AI_POLICY.md) and [AI cost policy](AI_COST_POLICY.md).
+- Optional tool guides in [docs/agent-guides](docs/agent-guides/), including the owner's [Mac setup guide](docs/agent-guides/MAC_SETUP_FOR_OWNER.md).
 
 ## Research findings
 
 Initial provider and architecture research is documented:
 - [Provider comparison](docs/research/PROVIDER_COMPARISON.md)
+- [GitHub sync patterns](docs/research/GITHUB_SYNC_PATTERNS.md) — how Obsidian plugins and Konode sync with GitHub, and what PSC takes from them
+- [Provider candidates](docs/research/PROVIDER_CANDIDATES.md) — every service Konode supports, checked against PSC's needs
+- [Provider authorization](docs/research/PROVIDER_AUTHORIZATION.md) — Google Drive, Apple, Microsoft, Dropbox; registration recommendation
 - [Platform constraints](docs/research/PLATFORM_CONSTRAINTS.md)
 - [Sync semantics and architecture options](docs/research/SYNC_SEMANTICS.md)
 - [Security, authorization and consent](docs/research/SECURITY_AND_CONSENT.md)
-- [Calendar integrations](docs/research/CALENDAR_INTEGRATIONS.md)
+- [Calendar integrations](docs/research/CALENDAR_INTEGRATIONS.md) — boundary notes only; calendar services are the future Calendar app's responsibility
 - [Existing synchronization systems and reusable technologies](docs/research/EXISTING_SYSTEMS_AND_TECHNOLOGIES.md)
 
-The research identifies a key unresolved issue: Google Drive's least-privilege file scope may require each separate application to authorize the shared folder/files independently. A multi-app proof of concept is required before committing to a shared provider workspace.
+Key unresolved issues, tracked as work packages in the research plan:
+- **Provider authorization (WP1):** who owns each provider registration, and whether Google Drive's least-privilege `drive.file` scope lets separate applications share one workspace. A multi-app proof of concept is required before committing to a shared provider workspace.
+- **Data contracts and interoperability (WP3):** the portable record format, cross-app references and how app ownership is respected in a shared folder have not been researched yet.
 
 ## Current status
 
 - The repository is a planning and research workspace.
-- Solstice is the first candidate application because its recommendation preferences and personalization data could benefit from cross-device continuity.
+- Commonplace is the lead client and drives the first research and development; Solstice follows.
+- Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
 - Provider APIs, synchronization semantics, data schemas, encryption design and implementation technology have **not** been selected.
 - An independent review with Claude Opus is planned before the architecture is treated as ready for implementation.
 
