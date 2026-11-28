@@ -23,7 +23,7 @@ If two documents disagree, do not silently pick one. Report the conflict. `docs/
 
 ## Task routing
 
-Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). Use the session prompt in its §5. Coding sessions use **Sonnet**. **ChatGPT** (tier C, through its GitHub connection) takes the steps and reviews marked C in the plan's §3a, including review R1; a Claude Code Sonnet session reviews each ChatGPT PR. Opus is used only for review R2 or when the owner asks. For remaining research, see `docs/RESEARCH_PLAN.md` §7. Check the tier: O (Opus), S (Sonnet or a balanced coding model), C (ChatGPT) or H (Haiku). If your tool does not match the tier, stop and tell the owner instead of doing the task. Open every PR with `.github/pull_request_template.md`; `.github/workflows/pr-hygiene.yml` checks it.
+Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). **Who does what next, and each task's status, is on `docs/TASK_BOARD.md`;** take the first `Ready` task for your tier unless the owner names another, and update the board in your PR. Use the session prompt in its §5. Coding sessions use **Sonnet**. **ChatGPT** (tier C, through its GitHub connection) takes the steps and reviews marked C in the plan's §3a, including review R1; a Claude Code Sonnet session reviews each ChatGPT PR. Opus is used only for review R2 or when the owner asks. For remaining research, see `docs/RESEARCH_PLAN.md` §7. Check the tier: O (Opus), S (Sonnet or a balanced coding model), C (ChatGPT) or H (Haiku). If your tool does not match the tier, stop and tell the owner instead of doing the task. Open every PR with `.github/pull_request_template.md`; `.github/workflows/pr-hygiene.yml` checks it.
 
 ## Product boundaries
 

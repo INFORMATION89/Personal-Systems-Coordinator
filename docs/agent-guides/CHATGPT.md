@@ -14,6 +14,17 @@ ChatGPT is **tier C**: the project's second coder and independent reviewer. It t
 - The PR states plainly: "Not built or run locally; verified by CI: <checks>".
 - Steps that need test accounts, devices or credentials stay with Claude Code or the owner.
 
+## Shortest prompt
+
+Your tasks are on `docs/TASK_BOARD.md`. The owner can simply say:
+
+```text
+Repository INFORMATION89/Personal-Systems-Coordinator. Read AGENTS.md and
+docs/agent-guides/CHATGPT.md, then do your next task from docs/TASK_BOARD.md.
+```
+
+That means: take the first task marked **Ready** for tier **C**, and use the matching prompt below (a step or a review).
+
 ## Session prompt (coding or docs step)
 
 ```text
