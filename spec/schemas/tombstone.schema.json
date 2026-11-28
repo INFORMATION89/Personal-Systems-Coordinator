@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/INFORMATION89/Personal-Systems-Coordinator/spec/schemas/tombstone.schema.json",
+  "title": "PSC Deletion Tombstone Entry",
+  "description": "Schema for each JSON Lines record in PSC/tombstones/<app-id>/<device-id>.jsonl (ARCHITECTURE.md section 3). Unknown fields are preserved when rewriting.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "path",
+    "content_hash",
+    "deleted_at"
+  ],
+  "properties": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "POSIX-style relative path of the deleted file within the app's workspace folder."
+    },
+    "content_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "SHA-256 hash of the deleted file's bytes at the time of deletion."
+    },
+    "deleted_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC timestamp when the deletion occurred, in RFC 3339 format."
+    }
+  }
+}

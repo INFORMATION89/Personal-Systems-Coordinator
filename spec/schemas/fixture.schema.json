@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/INFORMATION89/Personal-Systems-Coordinator/spec/schemas/fixture.schema.json",
+  "title": "PSC Sync Scenario Fixture",
+  "description": "Schema for deterministic offline sync test scenarios under fixtures/ (IMPLEMENTATION_PLAN.md A7/A8, spec/FIXTURES.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "covers",
+    "initial_state",
+    "operations",
+    "expected"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "description": "Unique scenario identifier (matches filename without .json)."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "covers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "References to ARCHITECTURE.md or RULES.md sections/rows verified by this scenario."
+    },
+    "config_overrides": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Optional overrides for spec/CONFIG.md defaults (e.g. mass_delete_count_threshold, tombstone_retention_days)."
+    },
+    "initial_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clock", "devices"],
+      "properties": {
+        "clock": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Initial fake clock UTC timestamp (RFC 3339)."
+        },
+        "route": {
+          "type": "string",
+          "enum": ["memory", "folder", "github", "webdav", "gdrive"],
+          "default": "memory"
+        },
+        "remote_files": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/remoteFile" },
+          "default": {}
+        },
+        "remote_metadata": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional pre-existing PSC/ metadata objects on the remote."
+        },
+        "tombstones": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/tombstoneRecord" },
+          "default": []
+        },
+        "devices": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/deviceState" }
+        }
+      }
+    },
+    "faults": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/faultInjection" },
+      "default": []
+    },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/operation" }
+    },
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "remote_files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["content"],
+            "properties": {
+              "content": { "type": "string" }
+            },
+            "additionalProperties": true
+          }
+        },
+        "devices": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "local_files": {
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              },
+              "conflicts": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "last_error": {
+                "type": ["string", "null"]
+              },
+              "last_report": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "tombstones_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "invariants": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "remoteFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["content", "revision"],
+      "properties": {
+        "content": { "type": "string" },
+        "revision": { "type": "string", "minLength": 1 }
+      }
+    },
+    "tombstoneRecord": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["device_id", "path", "content_hash", "deleted_at"],
+      "properties": {
+        "device_id": { "type": "string" },
+        "path": { "type": "string", "minLength": 1 },
+        "content_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "deleted_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "deviceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id", "label"],
+      "properties": {
+        "device_id": { "type": "string", "format": "uuid" },
+        "label": { "type": "string", "minLength": 1 },
+        "platform": { "type": "string", "default": "macos" },
+        "bound_route": { "type": "string" },
+        "local_files": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {}
+        },
+        "base_state": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["content_hash", "revision"],
+            "properties": {
+              "content_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+              "revision": { "type": "string", "minLength": 1 }
+            }
+          },
+          "default": {}
+        },
+        "checkpoint": {
+          "type": ["string", "null"],
+          "default": null
+        }
+      }
+    },
+    "faultInjection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "on_action", "fault"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "on_action": {
+          "type": "string",
+          "enum": ["list", "get", "put", "delete", "move", "checkpoint", "any"]
+        },
+        "path": { "type": "string" },
+        "occurrence": { "type": "integer", "minimum": 1, "default": 1 },
+        "fault": {
+          "type": "string",
+          "enum": [
+            "offline",
+            "auth_expired",
+            "rate_limited",
+            "quota_exceeded",
+            "permission_denied",
+            "provider_5xx",
+            "precondition_failed",
+            "partial_listing",
+            "lost_cursor",
+            "crash_process",
+            "cancel_token"
+          ]
+        },
+        "retry_after_seconds": { "type": "integer", "minimum": 0 },
+        "http_status": { "type": "integer", "minimum": 100, "maximum": 599 }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["op"],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "advance_clock",
+            "local_write",
+            "local_delete",
+            "local_rename",
+            "remote_write",
+            "remote_delete",
+            "sync",
+            "confirm_pending_deletions",
+            "connect_route",
+            "cancel_sync"
+          ]
+        },
+        "device": { "type": "string" },
+        "path": { "type": "string" },
+        "from_path": { "type": "string" },
+        "to_path": { "type": "string" },
+        "content": { "type": "string" },
+        "seconds": { "type": "integer", "minimum": 0 },
+        "days": { "type": "integer", "minimum": 0 },
+        "route": { "type": "string" },
+        "expect_error": { "type": ["string", "null"] }
+      }
+    }
+  }
+}
