@@ -13,7 +13,7 @@ Cost includes AI tokens and subscription allowance, paid tool credits, web and r
 
 - The owner uses a **Claude Pro plan** (about US$20 a month). Its usage allowance is the main limit on progress.
 - **Sonnet does the coding,** in Claude Code sessions, one plan step per session. This maximizes progress per session.
-- **Google Antigravity's free starter quota (tier G)** takes the low-risk steps the plan marks G, using Claude Sonnet 4.6 (Thinking), or Gemini 4 Hydrogen when that runs out. Its quota is separate from Claude Pro, so Claude Pro usage goes to the harder steps. A Claude Code Sonnet session reviews every tier G PR. Antigravity's Claude Opus 4.6 does review R1.
+- **ChatGPT (tier C)** builds the steps and does the reviews listed in the plan's §3a, including review R1, so Claude Pro usage goes to Sonnet's coding. A Claude Code Sonnet session reviews every ChatGPT PR, and ChatGPT reviews selected Claude PRs.
 - **Opus is used only when necessary:** the two reviews in `docs/IMPLEMENTATION_PLAN.md` (R1, optional, at Design Freeze; R2, security, before release), or when the owner asks.
 - Keep sessions short and focused: read only what the step names, don't repeat research, stop and ask instead of exploring.
 - Never enable extra usage or paid fallbacks (§2).
@@ -53,8 +53,7 @@ Before a multi-step task:
 | Tier | Use for | Claude | ChatGPT |
 |---|---|---|---|
 | **H** | Routine, bounded edits: link fixes, formatting, extraction, summaries | Haiku-class | an efficient model |
-| **F** | No-cost routine work: documentation tidy-ups, PR descriptions, mechanical repository tasks | — | ChatGPT Free, started with `docs/agent-guides/CHATGPT_FREE_STARTER.md` |
-| **G** | Well-specified, low-risk coding and docs steps listed in `docs/IMPLEMENTATION_PLAN.md` §3a; every PR reviewed by a Claude Code Sonnet session | Google Antigravity's free starter quota: Claude Sonnet 4.6 (Thinking) by default, Gemini 4 Hydrogen as fallback (`docs/agent-guides/ANTIGRAVITY_GEMINI.md`) | — |
+| **C** | The steps and reviews listed in `docs/IMPLEMENTATION_PLAN.md` §3a; code verified by CI only; every PR reviewed by a Claude Code Sonnet session | — | ChatGPT through its GitHub connection (`docs/agent-guides/CHATGPT.md`) |
 | **S** | Standard work: scoped research reports, experiment code, fixtures, focused reviews | Sonnet-class (default) | balanced coding model (interchangeable with Sonnet) |
 | **O** | Architecture, file-format and contract design, security/encryption, technology choice, licensing analysis, independent review | Opus-class | an advanced reasoning model, with "Opus review pending" where useful |
 
