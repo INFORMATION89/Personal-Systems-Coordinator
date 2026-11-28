@@ -19,6 +19,7 @@ The intended model is permanently decentralized, local-first and provider-neutra
 - [Solstice integration](docs/INTEGRATION_SOLSTICE.md) — second client: small preference JSON.
 - [Decision register](docs/DECISIONS.md) — confirmed direction and unresolved choices.
 - [Architecture and design decisions](docs/ARCHITECTURE.md) — how PSC is built, and the decisions waiting for the owner (draft).
+- [Task board](docs/TASK_BOARD.md) — who does what next, and each task's status
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md) — every step from deciding to first release, with the Sonnet session prompt (draft).
 - [Future integrations](docs/FUTURE_INTEGRATIONS.md) — far-future context: Clock Pomodoro sync, the Solstice menubar app, Calendar ↔ Commonplace mentions.
 - [Glossary](docs/GLOSSARY.md) — working vocabulary (PSC, Meridian, adapter, workspace, namespace...).
@@ -42,17 +43,16 @@ Initial provider and architecture research is documented:
 - [Calendar integrations](docs/research/CALENDAR_INTEGRATIONS.md) — boundary notes only; calendar services are the future Calendar app's responsibility
 - [Existing synchronization systems and reusable technologies](docs/research/EXISTING_SYSTEMS_AND_TECHNOLOGIES.md)
 
-Key unresolved issues, tracked as work packages in the research plan:
-- **Provider authorization (WP1):** who owns each provider registration, and whether Google Drive's least-privilege `drive.file` scope lets separate applications share one workspace. A multi-app proof of concept is required before committing to a shared provider workspace.
-- **Data contracts and interoperability (WP3):** the portable record format, cross-app references and how app ownership is respected in a shared folder have not been researched yet.
+Open questions are settled by the Phase A experiments in the [Implementation plan](docs/IMPLEMENTATION_PLAN.md), notably whether Google Drive's least-privilege access lets separate sign-in clients share one workspace (experiment A1, for version 1.1).
 
 ## Current status
 
 - The repository is a planning and research workspace.
 - Commonplace is the lead client and drives the first research and development; Solstice follows.
 - Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
-- Provider APIs, synchronization semantics, data schemas, encryption design and implementation technology have **not** been selected.
-- An independent review with Claude Opus is planned before the architecture is treated as ready for implementation.
+- Decided: Rust; macOS first, then Android; GitHub and local-folder routes in the first release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
+- Not yet done: the Phase A experiments, the spec files and the test scenarios. No product code until Design Freeze ([Implementation plan](docs/IMPLEMENTATION_PLAN.md)).
+- An independent design review (R1) by ChatGPT, and a security review (R2) by Claude Opus before release, are planned.
 
 ## Non-goals
 

@@ -18,7 +18,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 |---|---|
 | **Owner** | Answers the decisions in `ARCHITECTURE.md` §1, creates test accounts and registrations, tests on personal devices, reviews and merges PRs |
 | **Sonnet** (Claude Code) | Every coding step, experiment, test, spec file and doc update in this plan |
-| **Antigravity** (tier G, free starter quota) | The low-risk steps marked G in §3a, one step per session, using **Claude Sonnet 4.6 (Thinking)**, or Gemini 4 Hydrogen when that quota runs out; every PR reviewed by a Claude Code Sonnet session (§5a). Antigravity's **Claude Opus 4.6 (Thinking)** does review R1, to save the Claude Pro allowance |
+| **ChatGPT** (tier C, GitHub connection) | The steps marked C in §3a, one step per session (`docs/agent-guides/CHATGPT.md`); every ChatGPT PR reviewed by a Claude Code Sonnet session (§5a). Also reviews selected Claude PRs and does review R1, so each model checks the other and Claude Pro usage goes to coding. Cannot build or run code locally, so its code is verified by CI only |
 | **Opus** | Two reviews only: R1 at Design Freeze (optional) and R2 before release (security). Nothing else, to save plan usage |
 
 **Efficiency on the Claude Pro plan**
@@ -49,7 +49,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 | **A6** | Update `ARCHITECTURE.md` with A1–A5 results; list any changes | Sonnet | Design updated |
 | **A7** | **Specification files:** JSON Schemas for every file in §3 of the architecture (`spec/schemas/`); `spec/CONFIG.md` with every configuration value, default, unit and reason; `spec/ERRORS.md` with every error code; `spec/FIXTURES.md` describing the scenario format | Sonnet | Exact, checkable spec |
 | **A8** | **Scenario list:** the sync scenarios every implementation must pass, written as data files in `fixtures/` (two devices, operations, faults, expected results), covering every row of `ARCHITECTURE.md` §5 and `RULES.md` §5. Validated against the schema by a small checker | Sonnet | `fixtures/` ready for Phase B |
-| **R1** | **Optional Opus review** of the architecture, spec and scenarios together, in one session (in Antigravity with Claude Opus 4.6, to save the Claude Pro allowance) | Opus | Findings fixed in a Sonnet session or accepted by the owner |
+| **R1** | **Optional Opus review** of the architecture, spec and scenarios together, in one session (by ChatGPT, with the strongest reasoning model on the owner's plan, to save the Claude Pro allowance) | ChatGPT | Findings fixed in a Sonnet session or accepted by the owner |
 | **Design Freeze** | Owner confirms: decisions answered, experiments done, spec and scenarios approved | Owner | `DECISIONS.md` records Design Freeze; `AGENTS.md` "Current phase" changes to "Build" |
 
 A1–A5 are throwaway experiments that settle decisions. They are not product code, and nothing in `prototypes/` is reused in Phase B.
@@ -141,20 +141,35 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | B26 | Submitting Google verification; making the GitHub App public |
 | Always | Reviewing and merging PRs; nobody else merges |
 
-## 3a. Steps for Antigravity (tier G)
+## 3a. ChatGPT's steps and reviews (tier C)
 
-Antigravity takes these steps; everything else stays with Claude Code Sonnet. Each Antigravity PR gets a Claude Code Sonnet review (§5a) before the owner merges.
+ChatGPT works through its GitHub connection: it can read, write and open PRs, but cannot build or run code locally or use test accounts and devices. Its code is verified by CI only. Every ChatGPT PR gets a Claude Code Sonnet review (§5a) before the owner merges.
 
-| Step | Why it suits tier G |
+**Steps ChatGPT builds**
+
+| Step | Why it suits tier C |
 |---|---|
-| A0a | Plain-language guide; no code |
-| A3 | Throwaway probe script with an exact checklist |
-| A7 | Spec files written directly from `ARCHITECTURE.md` §3 and §9.2 |
+| A3 | WebDAV probe script, **run in CI** against Nextcloud in a GitHub Actions service container, so it is actually executed |
+| A7 | Spec files written from `ARCHITECTURE.md` §3 and §9.2 (a draft branch `docs/a7-specification-files` exists; finish and open its PR) |
+| B0 | Cargo workspace, lint and `cargo-deny` configuration, CI. Mechanical; fully checked by CI |
+| B2 | Domain types and JSON models from `spec/`, with schema round-trip tests in CI |
 | B11 | Command-line commands on top of an already tested API |
 | B22 | Integration guide written from the finished API |
 | B26 (parts) | Release notes, SBOM and notices preparation |
+| Docs upkeep | Keeping README, plan status and decision register consistent (for example after each merge) |
 
-When Antigravity and Claude Code work at the same time, they take steps that don't depend on each other (for example Antigravity on A3 and A7 while Claude Code runs A1 and A4).
+**Reviews ChatGPT does**
+
+| Review | When |
+|---|---|
+| PR #4 (A0a, written in Antigravity) | Now |
+| A8 scenario files | Before Design Freeze, as a second check on the expected results |
+| **R1** | At Design Freeze: architecture, spec and scenarios together |
+| Second review of B5–B9 (sync engine), B13 (sign-in) and B14 (GitHub adapter) | After the Claude Code Sonnet PR, before the owner merges |
+
+**Stays with Claude Code (Sonnet):** A1, A2, A4, A5 (they need test accounts or running code), A6, A8, B1, B3–B10, B12–B14, B17–B20, B23–B25, and every review of a ChatGPT PR. **Opus:** R2 only.
+
+When ChatGPT and Claude Code work at the same time, they take steps that don't depend on each other (for example ChatGPT on A3 and A7 while Claude Code runs A1, A2 and A4).
 
 ## 5. Sonnet session prompt
 
@@ -180,15 +195,16 @@ Rules:
   next step.
 ```
 
-## 5a. Sonnet review prompt (for Antigravity pull requests)
+## 5a. Sonnet review prompt (for ChatGPT pull requests)
 
 ```text
 Repository: INFORMATION89/Personal-Systems-Coordinator. Read AGENTS.md.
-Review pull request <PR NUMBER>, opened from Antigravity for step <STEP> of docs/IMPLEMENTATION_PLAN.md.
+Review pull request <PR NUMBER>, opened by ChatGPT for step <STEP> of docs/IMPLEMENTATION_PLAN.md.
 
 Check, and only check:
 1. It does exactly step <STEP>, nothing more, and meets every item of its "done when" line.
 2. It follows docs/ARCHITECTURE.md and spec/; list any deviation.
+   ChatGPT could not build or run it: check CI actually exercised the change.
 3. No hard-coded limits, names or user-facing text; no unlisted dependencies; no secrets.
 4. Tests cover what was added, and CI is green.
 5. The PR summary is accurate and understandable for a non-programmer.
