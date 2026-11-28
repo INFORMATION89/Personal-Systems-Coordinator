@@ -26,10 +26,16 @@ Open the **Terminal** app (press Cmd+Space, type "Terminal", press Enter). Paste
    ```bash
    brew install gh
    ```
-4. Sign in to GitHub. Choose **GitHub.com**, **HTTPS**, and **Login with a web browser**, then follow the browser steps:
+4. Sign in to GitHub with a **fine-grained access token** (recommended, because it can reach only this repository):
+   - On GitHub: Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token.
+   - Repository access: **Only select repositories** → `Personal-Systems-Coordinator`.
+   - Permissions: **Contents: Read and write** and **Pull requests: Read and write**; everything else "No access".
+   - Expiration: 30–90 days.
+   - Then run the line below and choose **GitHub.com**, **HTTPS**, **Paste an authentication token**, and paste it **here in Terminal only**:
    ```bash
    gh auth login
    ```
+   The token is stored in the Mac's keychain. **Never paste it into Antigravity's chat, Claude, or any file in the project.** If it leaks, delete it on GitHub and create a new one.
 5. Download the repository into a folder called Developer in your home folder:
    ```bash
    mkdir -p ~/Developer && cd ~/Developer && gh repo clone INFORMATION89/Personal-Systems-Coordinator
