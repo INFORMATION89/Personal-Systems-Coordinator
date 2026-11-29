@@ -19,7 +19,7 @@
 | A0a-R | Review PR #4 | C | Done | — | #4 |
 | A0b | Create test Google project, two OAuth clients, test accounts, test GitHub App and test repository | Owner | **Ready** | — | — |
 | A7 | Spec files: JSON Schemas, CONFIG, ERRORS, FIXTURES | C | Done | — | #5 |
-| A3 | WebDAV probe, run in CI against Nextcloud | C | In review | — | #8 |
+| A3 | WebDAV probe, run in CI against Nextcloud | C | Done | — | #8 |
 | A2 | Binding experiment: Rust called from Swift, Kotlin, C# | S | **Ready** | — | — |
 | A4 | GitHub experiment (first online route) | S | Waiting | A0b (test GitHub App and repository) | — |
 | A1 | Google Drive experiment E1 (for version 1.1) | S | Waiting | A0b (test Google project) | — |
@@ -29,6 +29,8 @@
 | A8-R | Second review of the A8 scenarios | C | Waiting | A8 | — |
 | R1 | Design review: architecture, spec and scenarios | C | Waiting | A6, A8 | — |
 | Freeze | Design Freeze | Owner | Waiting | R1 | — |
+
+**Readiness checked 2026-11-29:** A2 is unblocked and remains assigned to Sonnet; it validates the C# binding path under the already-approved Rust/UniFFI direction and does not require A0b or A8. A8 is unblocked by A7 (PR #5 merged); its fixture format and JSON Schema are present. The expected output directories `prototypes/a2-bindings/` and `fixtures/` do not yet exist on `main`, so neither task has started. A8-R remains blocked until A8 is submitted for review.
 
 ## Phase B — Build (first release)
 
