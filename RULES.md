@@ -10,6 +10,7 @@ These rules govern research, design, prototyping and (later) implementation of P
 2. Read the active work package in `docs/RESEARCH_PLAN.md` and the decisions in `docs/DECISIONS.md`. A research finding is not an approved requirement.
 3. Inspect the actual repository before relying on a summary. Start with targeted searches.
 4. Report contradictions, missing decisions and outdated documents before relying on them.
+5. Follow the session hygiene rules in `AI_COST_POLICY.md` §5a. Never read build output or dependency folders; `.claude/settings.json` blocks them.
 
 ## 2. PSC's purpose and boundaries
 

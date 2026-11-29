@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Pull-request hygiene checks for Personal Systems Coordinator (adapted from Meridian-Engine).
 
-Enforces two rules from RULES.md section 12:
+Enforces rules from RULES.md section 12 and AI_COST_POLICY.md section 5a:
 
 1. No commit that changes non-documentation files may carry a CI-skip marker,
    because that code would never run through the platform matrix.
 2. The PR description must fill in the required template sections.
+3. The always-loaded agent instructions (AGENTS.md plus CLAUDE.md) stay
+   under ALWAYS_LOADED_MAX_LINES lines, so every session starts cheaply.
 
 Usage: pr_hygiene.py <base-sha> <head-sha>
 The PR description is read from the PR_BODY environment variable (never
@@ -29,6 +31,10 @@ REQUIRED_SECTIONS = [
     "Checks run",
     "Not run",
 ]
+
+
+ALWAYS_LOADED_FILES = ["AGENTS.md", "CLAUDE.md"]
+ALWAYS_LOADED_MAX_LINES = 200  # AI_COST_POLICY.md section 5a, rule 7
 
 
 def is_documentation(path: str) -> bool:
@@ -84,18 +90,37 @@ def check_body(body: str) -> list[str]:
     return errors
 
 
+def check_always_loaded() -> list[str]:
+    total = 0
+    for name in ALWAYS_LOADED_FILES:
+        if os.path.exists(name):
+            with open(name, encoding="utf-8") as handle:
+                total += sum(1 for _ in handle)
+    if total >= ALWAYS_LOADED_MAX_LINES:
+        return [
+            f"{' + '.join(ALWAYS_LOADED_FILES)} have {total} lines; keep them "
+            f"under {ALWAYS_LOADED_MAX_LINES} (AI_COST_POLICY.md section 5a). "
+            "Move detail into a referenced document."
+        ]
+    return []
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print(__doc__)
         return 2
     base, head = sys.argv[1], sys.argv[2]
-    errors = check_skip_ci(base, head) + check_body(os.environ.get("PR_BODY", ""))
+    errors = (
+        check_skip_ci(base, head)
+        + check_body(os.environ.get("PR_BODY", ""))
+        + check_always_loaded()
+    )
     for error in errors:
         print(f"::error::{error}")
     if errors:
         print(
             "See .github/pull_request_template.md and "
-            "RULES.md section 12."
+            "RULES.md section 12, AI_COST_POLICY.md section 5a."
         )
         return 1
     print("PR hygiene checks passed.")

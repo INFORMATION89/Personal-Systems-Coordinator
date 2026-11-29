@@ -181,6 +181,7 @@ Read AGENTS.md. Then read step <STEP> in docs/IMPLEMENTATION_PLAN.md and only th
 docs/ARCHITECTURE.md and spec/ that the step needs.
 
 Do only step <STEP>. First check that the steps it depends on are merged; if not, stop and say so.
+Before writing anything, state your plan and the acceptance criteria (AI_COST_POLICY.md section 5a).
 
 Rules:
 - Follow ARCHITECTURE.md and spec/ exactly. If something is missing, unclear or seems wrong,

@@ -1,6 +1,6 @@
 # PSC — AI Cost and Resource Efficiency Policy
 
-**Status:** adopted at owner request · 2026-11-28 · adapted from INFORMATION89/Meridian-Engine `AI_COST_POLICY.md`
+**Status:** adopted at owner request · 2026-11-28 · §5a added 2026-11-29 · adapted from INFORMATION89/Meridian-Engine `AI_COST_POLICY.md`
 **Scope:** AI-assisted research, engineering, experiments and verification for PSC. It governs efficient use of resources and never weakens correctness, privacy, security, licensing or release requirements.
 
 ## 1. Governing principle
@@ -47,6 +47,32 @@ Before a multi-step task:
 - Keep the conversation on one task. Compact to continue the same task; start fresh for an unrelated one, after saving a handoff.
 - Use deterministic tools (link checkers, scripts, test runners) for mechanical work instead of model reasoning.
 - Do not treat a model's confident answer as evidence.
+
+### 5a. Claude Code session hygiene (adopted 2026-11-29)
+
+Every turn re-sends the whole conversation, so waste compounds. Claude Code reuses a cached copy of the conversation's start at a much lower cost, but only while the session stays active and unchanged. Sources: Anthropic's article "Maximizing the value of your Claude Code sessions" and Claude Code power-user tips (official), plus community write-ups (MindStudio, Medium, Reddit r/ClaudeCode, YouTube), all via the owner on 2026-11-29. The exact cache discount (about 0.1× input cost) and the idle window (about 1 hour) are labelled **community source, not independently verified**. Treat them as approximate.
+
+**Rules for agents (enforced where marked):**
+
+1. **One task per session.** Unrelated work starts a fresh session (or `/clear`), after the handoff (§4.5) is written in the PR or docs.
+2. **Don't resume a cold session.** If a session has been idle for about an hour or more, write or reuse the handoff and start fresh rather than resuming. Resuming re-reads the whole history at full price.
+3. **Don't change model or effort mid-session.** Pick the tier at the start (table below). A change breaks the cache. If the task turns out to need another tier, stop, hand off and start a new session on that tier.
+4. **Compact only an active session** that is continuing the same task. Never compact a cold or finished one; start fresh instead.
+5. **Plan before code.** For any step that writes code or changes more than one document, first state the approach and acceptance criteria (plan mode in Claude Code), then work.
+6. **Point, don't search.** Name exact files and sections (with `@path` in Claude Code). Search only when the location is unknown, and narrowly (§6).
+7. **Keep always-loaded files lean.** `AGENTS.md` and `CLAUDE.md` together stay under 200 lines. *Enforced:* `ci/pr_hygiene.py` fails the PR otherwise.
+8. **Never read build output or dependencies.** *Enforced:* `.claude/settings.json` denies reading `target/`, `node_modules/`, `build/`, `.gradle/`, `DerivedData/` and `dist/`.
+9. **Filter command output.** Pipe long logs through `tail`, `grep` or a summary flag. Paste only the lines that matter into PRs.
+10. **No idle extras.** Don't install or enable MCP servers, plugins or skills for PSC sessions unless the step needs them. Each one adds tool descriptions to every request.
+11. **Parallel sessions only for independent tasks**, each on its own branch or worktree (§4.4).
+
+**For the owner (plain words):**
+
+- Send one complete message per task: the session prompt (`docs/IMPLEMENTATION_PLAN.md` §5) plus anything else at once, rather than many small follow-ups.
+- When a task is done or you switch to another, open a **new session**. Don't come back to an old one after a break of an hour or more; the PR handoff has what the next session needs.
+- Choose the model when you start a session. Don't switch it halfway.
+- In your Claude settings, turn off connectors you don't need for PSC work (for example mail, calendar or design tools).
+- Check `/usage` (or the usage screen) now and then, to see how much of the plan's allowance is left.
 
 ### Model selection
 
