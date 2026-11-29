@@ -40,15 +40,15 @@ Coding starts only after Design Freeze, when everything needed for the first via
 | Step | What | Who | Result |
 |---|---|---|---|
 | **A0** | ~~Owner answers D1–D7~~ **Done 2026-11-28:** Rust, macOS, Android, plain files, GitHub first, Apache-2.0, public repository | Owner | Recorded in `DECISIONS.md` |
-| **A0b** | Owner creates test resources: Google Cloud project "PSC Test" with the Drive API enabled, consent screen in testing mode and **two desktop OAuth clients**; two Google test accounts; GitHub App "Personal Systems Coordinator (test)" with device flow and Contents read/write; a GitHub test account with one private repository. Client IDs stored outside the repository | Owner (Sonnet writes a step-by-step guide first, as A0a) | Resources ready |
+| **A0b** | Owner creates test resources using the merged guide: Google Cloud project "PSC Test" with the Drive API enabled, consent screen in testing mode and **two desktop OAuth clients**; two Google test accounts; GitHub App "Personal Systems Coordinator (test)" with device flow and Contents read/write; a GitHub test account with one private repository. Client IDs stored outside the repository | Owner | Resources ready |
 | **A1** | **Drive experiment E1:** client A creates a folder and a file; client B (same project, different client) lists and reads it. Also E3 (a client from a second project). Throwaway script in `prototypes/a1-drive/` | Sonnet | Per-client or per-project answer. With D5, decides Drive's place in v1 |
-| **A2** | **Binding experiment:** a tiny Rust library with one async function, one callback interface and one error type, called from Swift, Kotlin and C# (`uniffi-bindgen-cs`). In `prototypes/a2-bindings/` | Sonnet | Confirms the C# path, or switches to the `csbindgen` fallback |
+| **A2** | **Host-binding feasibility experiment:** Rust is already selected by the owner. Build a tiny Rust library with one async function, one callback interface and one error type, called from Swift, Kotlin and C# in CI; keep it in `prototypes/a2-bindings/`. Compare `uniffi-bindgen-cs` with the named `csbindgen` fallback for C# and report evidence and limits. This does not select or change the core language or binding strategy. | ChatGPT (tier C) | CI demonstrates the three host-call paths, or documents the failing path and a bounded fallback recommendation for owner review |
 | **A3** | **WebDAV probe** against Nextcloud in Docker: If-Match and 412, ETag behaviour, folder ETag changes when a child changes, `MOVE`, error codes. Reusable script `tools/webdav_probe.py` | ChatGPT (tier C) | Confirms the WebDAV design in §6 |
 | **A4** | **GitHub experiment:** device-flow sign-in with the test GitHub App; one commit per cycle with the Git data API, and a branch update that fails when the tip moved; empty-repository bootstrap on a non-`main` branch; whether no-cache headers are needed to avoid stale 409s; uploads of 10, 30 and 60 MB; change detection by commit comparison and its limits (`research/GITHUB_SYNC_PATTERNS.md` §4) | Sonnet | Confirms the GitHub design and sets the file-size cap |
 | **A5** | **Drive details** (only if A1 passes): does the file metadata include `sha256Checksum`; how to update only if unchanged; what files created in the Drive web UI look like to the app | Sonnet | Confirms the Drive design |
 | **A6** | Update `ARCHITECTURE.md` with A1–A5 results; list any changes | Sonnet | Design updated |
 | **A7** | **Specification files:** JSON Schemas for every file in §3 of the architecture (`spec/schemas/`); `spec/CONFIG.md` with every configuration value, default, unit and reason; `spec/ERRORS.md` with every error code; `spec/FIXTURES.md` describing the scenario format | ChatGPT (tier C) | Exact, checkable spec |
-| **A8** | **Scenario list:** the sync scenarios every implementation must pass, written as data files in `fixtures/` (two devices, operations, faults, expected results), covering every row of `ARCHITECTURE.md` §5 and `RULES.md` §5. Validated against the schema by a small checker | Sonnet | `fixtures/` ready for Phase B |
+| **A8** | **Scenario suite:** create deterministic files under `fixtures/` covering every row of `ARCHITECTURE.md` §5 and required cases in `RULES.md` §5 and §10. Validate each file with the strict fixture schema, including format assertions, using a small checker wired into CI. Include initial states, operations, faults, expected device/remote state, errors, and checkpoint/invariant outcomes. | ChatGPT (tier C) | Every required case maps to one or more fixtures; all fixtures pass the CI schema checker; expected behavior is not presented as an architecture decision without evidence |
 | **R1** | **Optional Opus review** of the architecture, spec and scenarios together, in one session (by ChatGPT, with the strongest reasoning model on the owner's plan, to save the Claude Pro allowance) | ChatGPT | Findings fixed in a Sonnet session or accepted by the owner |
 | **Design Freeze** | Owner confirms: decisions answered, experiments done, spec and scenarios approved | Owner | `DECISIONS.md` records Design Freeze; `AGENTS.md` "Current phase" changes to "Build" |
 
@@ -143,16 +143,18 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | B26 | Submitting Google verification; making the GitHub App public |
 | Always | Reviewing and merging PRs; nobody else merges |
 
-## 3a. ChatGPT's steps and reviews (tier C)
+## 3a. ChatGPT/Codex's steps and reviews (tier C, one-month primary environment)
 
-ChatGPT works through its GitHub connection: it can read, write and open PRs, but cannot build or run code locally or use test accounts and devices. Its code is verified by CI only. Every ChatGPT PR gets a Claude Code Sonnet review (§5a) before the owner merges.
+ChatGPT/Codex uses the repository connection or an authorized checkout, according to the session. In GitHub-only sessions, CI is the verification environment; no local build, device, or live-provider test may be claimed. Every ChatGPT PR gets an independent Claude Code Sonnet review (§5a) before the owner merges.
 
-**Steps ChatGPT builds**
+**Steps ChatGPT/Codex builds during the one-month Plus period**
 
 | Step | Why it suits tier C |
 |---|---|
+| A2 | Rust host-binding feasibility experiment, verified by a CI matrix; does not revisit the owner's Rust decision |
 | A3 | Completed in [PR #8](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8); CI ran the probe against Nextcloud 34.0.6.2 |
-| A7 | Completed in [PR #5](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/5); schemas and specification documents are merged |
+| A7 follow-up | Existing specs are merged; this PR tightens the fixture schema/contract before A8 uses them |
+| A8 | Fixture suite and strict schema checker wired into CI |
 | B0 | Cargo workspace, lint and `cargo-deny` configuration, CI. Mechanical; fully checked by CI |
 | B2 | Domain types and JSON models from `spec/`, with schema round-trip tests in CI |
 | B11 | Command-line commands on top of an already tested API |
@@ -169,9 +171,9 @@ ChatGPT works through its GitHub connection: it can read, write and open PRs, bu
 | **R1** | At Design Freeze: architecture, spec and scenarios together |
 | Second review of B5–B9 (sync engine), B13 (sign-in) and B14 (GitHub adapter) | After the Claude Code Sonnet PR, before the owner merges |
 
-**Stays with Claude Code (Sonnet):** A1, A2, A4, A5 (they need test accounts or running code), A6, A8, B1, B3–B10, B12–B14, B17–B20, B23–B25, and every review of a ChatGPT PR. **Opus:** R2 only.
+**Stays with the owner or a suitable Sonnet session:** A0b (owner-created test resources), A1 and A5 (live Drive tests), A4 (live GitHub App tests), and any step requiring a Mac/device, credentials, or manual provider verification. Sonnet independently reviews every ChatGPT PR and may take implementation overflow if Plus usage is constrained. **Opus:** R2/security review only.
 
-When ChatGPT and Claude Code work at the same time, they take steps that don't depend on each other (for example ChatGPT on A3 and A7 while Claude Code runs A1, A2 and A4).
+ChatGPT/Codex is the primary contributor for CI-verifiable coding during this one-month period. Work requiring owner-created resources stays blocked until those resources exist. Do not start product code before Design Freeze.
 
 ## 5. Sonnet session prompt
 
@@ -232,8 +234,24 @@ Every PR ends with:
 
 - **A0a — owner test-resource guide:** [PR #4](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/4), merged 2026-11-28. The tier C post-merge review is recorded on the PR; no blocking findings. It noted Google's seven-day expiry for Testing-mode test-user authorizations and refresh tokens as a practical caveat.
 - **A7 — specification files:** [PR #5](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/5), merged 2026-11-28.
-- **A3 — Nextcloud WebDAV probe:** [PR #8](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8), merged 2026-11-29. Executed in [GitHub Actions run #46205677790](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46205677790) against Nextcloud **34.0.6.2** on 2026-11-29. **21 checks passed; 0 failed.** Observed HTTP 401 for unauthenticated access, 404 for a missing file, 409 when creating below a missing parent, 412 for stale If-Match and MOVE with `Overwrite: F`, and 201 for MOVE to an absent destination. The parent collection ETag changed after both child creation and content update. The stale write left the newer content intact; rejected MOVE left both resources intact. This confirms the tested WebDAV behavior on this Nextcloud version; other WebDAV servers remain untested.
+- **A3 — Nextcloud WebDAV probe:** [PR #8](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8) merged 2026-11-29. GitHub Actions run [#46205677790](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46205677790) against Nextcloud **34.0.6.2** passed **21 checks**. It observed HTTP 401 for unauthenticated access, 404 for a missing file, 409 when creating below a missing parent, 412 for stale If-Match and MOVE with `Overwrite: F`, and 201 for MOVE to an absent destination. Parent collection ETags changed after child creation and content update. Stale writes and rejected MOVE preserved newer content. This confirms tested behavior on this Nextcloud version; other servers remain untested.
 
 - When a step's PR merges, mark it here with the PR link and date.
 - If an experiment or review changes the design, update `ARCHITECTURE.md` first (in its own PR), then continue.
 - New work becomes a new step with dependencies and a "done when". It is never added silently to another step.
+
+
+### One-month execution sequence (2026-11-29 to 2026-12-29)
+
+This is a dependency-aware target sequence, not a promise that provider access, review, CI, or Plus usage will be unlimited.
+
+| Window | Work | Gate / owner input |
+|---|---|---|
+| Days 1–4 | Finish fixture-contract correction in this PR; run A2 as a Rust-to-Swift/Kotlin/C# CI spike; create A8 scenarios and CI validation | Required CI passes; Sonnet reviews each ChatGPT PR |
+| Days 1–7 (in parallel) | Owner completes A0b using the test-resource guide | Test accounts/app registrations exist; credentials remain outside the repository |
+| Days 5–12 | A4 GitHub experiment; A1 Drive E1 only when A0b is ready | Dedicated test resources; owner/Sonnet handles manual sign-in and live-provider steps |
+| Days 13–16 | A5 only if A1 passes; then A6 records A1–A5 outcomes | Architecture/spec changes follow measured results |
+| Days 17–21 | ChatGPT performs R1 after A6 and A8; resolve findings; owner decides whether to declare Design Freeze | No product code before the owner records Freeze |
+| Days 22–30 | If Freeze is recorded: start B0, then B1/B2 and continue only through merged prerequisites. If Freeze is not recorded: finish Phase A evidence and unblock owner dependencies; do not start product code | CI remains green; required checks are unchanged |
+
+If Plus usage becomes constrained, finish and verify the active PR first, then take the next smallest Ready tier-C task. Avoid half-finished parallel branches and never weaken verification.
