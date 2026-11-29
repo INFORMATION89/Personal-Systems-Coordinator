@@ -226,6 +226,11 @@ Every PR ends with:
 
 ## 7. Keeping the plan current
 
+### Merged Phase A steps (2026-11-28)
+
+- **A0a — owner test-resource guide:** [PR #4](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/4), merged 2026-11-28. The post-merge tier C review was recorded on the PR; no blocking findings. The review noted Google's seven-day expiry for Testing-mode test-user authorizations and refresh tokens as a useful caveat for the owner.
+- **A7 — specification files:** [PR #5](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/5), merged 2026-11-28.
+
 - When a step's PR merges, mark it here with the PR link and date.
 - If an experiment or review changes the design, update `ARCHITECTURE.md` first (in its own PR), then continue.
 - New work becomes a new step with dependencies and a "done when". It is never added silently to another step.
