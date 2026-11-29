@@ -267,6 +267,17 @@ class WebDavProbe:
             accepted = self.put(file_path, newer_content, etag=file_etag)
             self.require("If-Match accepts the current ETag", accepted, {200, 204})
 
+            folder_status_updated, folder_etag_updated = self.propfind(self.root + "/")
+            self.require("PROPFIND collection after child update returns 207",
+                         folder_status_updated, {207})
+            self.check(
+                "Collection ETag changes when child content is updated",
+                bool(folder_etag_after and folder_etag_updated
+                     and folder_etag_after != folder_etag_updated),
+                f"before={folder_etag_after!r}; after={folder_etag_updated!r}",
+                "different ETags",
+            )
+
             stale = self.put(
                 file_path,
                 b"PSC WebDAV probe: stale writer must be rejected\n",
