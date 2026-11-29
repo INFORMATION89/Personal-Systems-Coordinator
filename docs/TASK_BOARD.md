@@ -25,12 +25,12 @@
 | A1 | Google Drive experiment E1 (for version 1.1) | S | Waiting | A0b (test Google project) | — |
 | A5 | Google Drive details (only if A1 passes) | S | Waiting | A1 | — |
 | A6 | Update ARCHITECTURE.md with A1–A5 results | S | Waiting | A1–A5 | — |
-| A8 | Deterministic sync scenario files and CI schema validation | C | Waiting | PR #9 fixture-contract refinements | — |
+| A8 | Deterministic sync scenario files and CI schema validation | C | Waiting | PR #9 fixture contract and A6 architecture update | — |
 | A8-R | Second review of the A8 scenarios | C | Waiting | A8 | — |
 | R1 | Design review: architecture, spec and scenarios | C | Waiting | A6, A8 | — |
 | Freeze | Design Freeze | Owner | Waiting | R1 | — |
 
-**Readiness checked 2026-11-29:** After PR #9 merges, A2 is the first tier-C implementation task: its CI matrix needs no A0b resources and checks host-language bindings only. A8 follows the merged fixture-contract correction; the scenarios and checker are not yet present. A8-R remains blocked until A8 is submitted for review.
+**Readiness checked 2026-11-29:** After PR #9 merges, A2 is the first tier-C implementation task: its CI matrix needs no A0b resources and checks host-language bindings only. A8 follows the merged fixture-contract correction and A6 architecture update; the scenarios and checker are not yet present. A8-R remains blocked until A8 is submitted for review.
 
 ## Phase B — Build (first release)
 
