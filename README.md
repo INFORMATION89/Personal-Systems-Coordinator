@@ -28,7 +28,7 @@ The intended model is permanently decentralized, local-first and provider-neutra
 
 - [Agent instructions](AGENTS.md) — mandatory reading for any AI agent (loaded by Claude Code through `CLAUDE.md`).
 - [Rules](RULES.md), [Clean-room policy](CLEAN_ROOM.md), [AI policy](AI_POLICY.md) and [AI cost policy](AI_COST_POLICY.md).
-- Optional tool guides in [docs/agent-guides](docs/agent-guides/), including the owner's [Mac setup guide](docs/agent-guides/MAC_SETUP_FOR_OWNER.md).
+- Optional tool guides in [docs/agent-guides](docs/agent-guides/), including the owner's [Mac setup guide](docs/agent-guides/MAC_SETUP_FOR_OWNER.md) and [test resources guide (A0b)](docs/agent-guides/TEST_RESOURCES_FOR_OWNER.md).
 
 ## Research findings
 
