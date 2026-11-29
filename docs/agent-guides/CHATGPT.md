@@ -11,7 +11,7 @@ ChatGPT takes the largest safe share of implementation, experiments, fixtures, r
 
 The repository connection can edit files and open pull requests. When an authorized repository checkout and suitable build tools are available, run the step's checks there. In GitHub-only sessions, CI is the verification environment: state that local execution was unavailable and do not claim test-account access, device testing, or live provider testing. Work requiring the owner's Mac, credentials, test accounts, or devices stays with the owner or a suitable Sonnet session.
 
-A Claude Code Sonnet session independently reviews every ChatGPT PR before the owner merges it. Required CI remains a merge gate.
+An independent second review is recommended for PRs affecting sync safety, deletion, file formats, provider authorization, migrations, security, or public contracts. It does not block ordinary progress unless the task specifically requires it. Required CI remains a merge gate.
 
 ## Start a task
 
@@ -43,6 +43,4 @@ remaining work, and the next board task in plain language.
 
 ## Reviews
 
-Check acceptance criteria, architecture and fixture compatibility, secret/dependency hygiene,
-actual CI coverage, and user-data safety for sync paths. Report concrete findings; do not
-merge or silently rewrite another contributor's branch.
+Use a second reviewer for risk-sensitive work: sync safety, deletion, file formats, provider authorization, migrations, security, or public contracts. Check acceptance criteria, architecture and fixture compatibility, secret/dependency hygiene, actual CI coverage, and user-data safety. Report concrete findings; do not merge or silently rewrite another contributor's branch.
