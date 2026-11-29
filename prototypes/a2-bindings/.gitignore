@@ -1,0 +1,5 @@
+/target/
+/generated/
+/src/*.cs
+/hosts/csharp/bin/
+/hosts/csharp/obj/

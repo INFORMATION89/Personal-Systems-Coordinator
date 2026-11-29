@@ -54,7 +54,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 
 A1–A5 are throwaway experiments that settle decisions. They are not product code, and nothing in `prototypes/` is reused in Phase B.
 
-**A2/A8 readiness checked 2026-11-29:** A2 is a narrow binding validation under the owner's already-approved Rust direction; it tests the Swift, Kotlin and C# call paths and determines whether C# uses `uniffi-bindgen-cs` or the documented `csbindgen` fallback. It does not reopen the language decision and has no dependency on A0b or A8. A8 is unblocked by the merged A7 specification (PR #5); `spec/FIXTURES.md` and `spec/schemas/fixture.schema.json` define its format and validation contract. Neither `prototypes/a2-bindings/` nor `fixtures/` exists on `main` yet, so both tasks remain Ready and unstarted. A2 and A8 remain Sonnet tasks; ChatGPT performs A8-R after A8 is submitted.
+**A2/A8 readiness checked 2026-11-29.** PR #9 cleared the tier-C assignment for A2. A2 tests the Swift, Kotlin and C# call paths without A0b resources. A8 also belongs to tier C and waits for A6's architecture update. ChatGPT performs A8-R after A8 is submitted.
 
 **If A1 fails:** apply the owner's D5 choice, then continue. **If A2's C# path fails:** use `csbindgen` and record it.
 

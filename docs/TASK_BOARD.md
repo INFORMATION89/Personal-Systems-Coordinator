@@ -20,7 +20,7 @@
 | A0b | Create test Google project, two OAuth clients, test accounts, test GitHub App and test repository | Owner | **Ready** | — | — |
 | A7 | Spec files: JSON Schemas, CONFIG, ERRORS, FIXTURES | C | Done | — | #5 |
 | A3 | WebDAV probe, run in CI against Nextcloud | C | Done | — | #8 |
-| A2 | Rust host-binding feasibility experiment (Swift, Kotlin, C#); Rust is already selected | C | Waiting | PR #9 tier/acceptance update | — |
+| A2 | Rust host-binding feasibility experiment (Swift, Kotlin, C#); Rust is already selected | C | In review | CI results | [A2 branch](https://github.com/INFORMATION89/Personal-Systems-Coordinator/compare/main...codex/a2-host-bindings) |
 | A4 | GitHub experiment (first online route) | S | Waiting | A0b (test GitHub App and repository) | — |
 | A1 | Google Drive experiment E1 (for version 1.1) | S | Waiting | A0b (test Google project) | — |
 | A5 | Google Drive details (only if A1 passes) | S | Waiting | A1 | — |
@@ -30,7 +30,7 @@
 | R1 | Design review: architecture, spec and scenarios | C | Waiting | A6, A8 | — |
 | Freeze | Design Freeze | Owner | Waiting | R1 | — |
 
-**Readiness checked 2026-11-29:** After PR #9 merges, A2 is the first tier-C implementation task: its CI matrix needs no A0b resources and checks host-language bindings only. A8 follows the merged fixture-contract correction and A6 architecture update; the scenarios and checker are not yet present. A8-R remains blocked until A8 is submitted for review.
+**Readiness checked 2026-11-29.** PR #9 merged and cleared the A2 assignment. The A2 CI matrix checks host-language bindings without A0b resources. A8 follows the merged fixture-contract correction and A6 architecture update. A8-R waits for A8.
 
 ## Phase B — Build (first release)
 
