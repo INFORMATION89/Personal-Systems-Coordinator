@@ -14,7 +14,7 @@ Cost includes AI tokens and subscription allowance, paid tool credits, web and r
 For this month, the owner has chosen ChatGPT Plus as the primary development environment. ChatGPT/Codex takes the largest safe share of coding, specifications, fixtures, and documentation verifiable in required CI. The plan allowance is finite and may vary by feature or model; do not assume unlimited messages, runs, context, or background work. Use account usage information when available and never infer remaining allowance from model names or API prices.
 
 - Prefer bounded work completable, reviewable, and checkable in one focused branch and PR.
-- Keep Claude Code Sonnet for independent review of ChatGPT PRs and work requiring the owner's Mac, test accounts, credentials, or live provider/device experiments. It may take scoped implementation overflow if Plus usage is constrained.
+- Use Claude Code Sonnet for recommended independent review of risk-sensitive ChatGPT PRs and for work requiring the owner's Mac, test accounts, credentials, or live provider/device experiments. It may take scoped implementation overflow if Plus usage is constrained.
 - Use Opus only for the planned independent design/security review or when the owner asks.
 - Reuse findings and batch related edits into one coherent PR to limit CI noise.
 - Meet all required CI and review gates. Never enable extra usage, paid fallbacks, or subscriptions to get past a plan limit (§2).
@@ -54,7 +54,7 @@ Before a multi-step task:
 | Tier | Use for | Claude | ChatGPT |
 |---|---|---|---|
 | **H** | Routine, bounded edits: link fixes, formatting, extraction, summaries | Haiku-class | an efficient model |
-| **C** | The steps and reviews listed in `docs/IMPLEMENTATION_PLAN.md` §3a; code verified by CI only; every PR reviewed by a Claude Code Sonnet session | — | ChatGPT through its GitHub connection (`docs/agent-guides/CHATGPT.md`) |
+| **C** | The steps and reviews listed in `docs/IMPLEMENTATION_PLAN.md` §3a; code verified by CI where available; independent second review recommended for sync safety, file formats, provider auth, migrations, security, or public contracts | — | ChatGPT through its GitHub connection (`docs/agent-guides/CHATGPT.md`) |
 | **S** | Standard work: scoped research reports, experiment code, fixtures, focused reviews | Sonnet-class (default) | balanced coding model (interchangeable with Sonnet) |
 | **O** | Architecture, file-format and contract design, security/encryption, technology choice, licensing analysis, independent review | Opus-class | an advanced reasoning model, with "Opus review pending" where useful |
 
@@ -63,7 +63,7 @@ Task-by-task assignment is in `docs/RESEARCH_PLAN.md` §7. Model names change; t
 ### Multi-agent coordination
 
 - One primary agent owns each task: plan, work, verification and handoff.
-- Add a second model only for an independent contribution: adversarial design review, a security or privacy review, or a final diff review where the risk warrants it.
+- Use a second model for an independent contribution where risk warrants it: sync safety, data deletion, file formats, provider authorization, migrations, security, or public contracts. It is recommended rather than a progress gate unless the task itself requires a review.
 - Do not have two agents duplicate the same research or implementation.
 - Resolve disagreements with official documentation or a small discriminating experiment, not model confidence.
 
