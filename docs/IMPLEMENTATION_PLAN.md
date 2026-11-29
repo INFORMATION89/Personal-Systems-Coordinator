@@ -145,7 +145,7 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 
 ## 3a. ChatGPT/Codex's steps and reviews (tier C, one-month primary environment)
 
-ChatGPT/Codex uses the repository connection or an authorized checkout, according to the session. In GitHub-only sessions, CI is the verification environment; no local build, device, or live-provider test may be claimed. Every ChatGPT PR gets an independent Claude Code Sonnet review (§5a) before the owner merges.
+ChatGPT/Codex uses the repository connection or an authorized checkout, according to the session. In GitHub-only sessions, CI is the verification environment; no local build, device, or live-provider test may be claimed. Independent second review is recommended for PRs affecting sync safety, deletion, file formats, provider authorization, migrations, security, or public contracts. It does not block ordinary task progress unless the task defines it as required.
 
 **Steps ChatGPT/Codex builds during the one-month Plus period**
 
@@ -171,7 +171,7 @@ ChatGPT/Codex uses the repository connection or an authorized checkout, accordin
 | **R1** | At Design Freeze: architecture, spec and scenarios together |
 | Second review of B5–B9 (sync engine), B13 (sign-in) and B14 (GitHub adapter) | After the Claude Code Sonnet PR, before the owner merges |
 
-**Stays with the owner or a suitable Sonnet session:** A0b (owner-created test resources), A1 and A5 (live Drive tests), A4 (live GitHub App tests), and any step requiring a Mac/device, credentials, or manual provider verification. Sonnet independently reviews every ChatGPT PR and may take implementation overflow if Plus usage is constrained. **Opus:** R2/security review only.
+**Stays with the owner or a suitable Sonnet session:** A0b (owner-created test resources), A1 and A5 (live Drive tests), A4 (live GitHub App tests), and any step requiring a Mac/device, credentials, or manual provider verification. Sonnet provides recommended independent review for risk-sensitive ChatGPT PRs and may take implementation overflow if Plus usage is constrained. **Opus:** R2/security review only.
 
 ChatGPT/Codex is the primary contributor for CI-verifiable coding during this one-month period. Work requiring owner-created resources stays blocked until those resources exist. Do not start product code before Design Freeze.
 
@@ -247,11 +247,11 @@ This is a dependency-aware target sequence, not a promise that provider access, 
 
 | Window | Work | Gate / owner input |
 |---|---|---|
-| Days 1–4 | Finish fixture-contract correction in this PR; start A2 as a Rust-to-Swift/Kotlin/C# CI spike | Required CI passes; Sonnet reviews each ChatGPT PR |
+| Days 1–4 | Finish fixture-contract correction in this PR; start A2 as a Rust-to-Swift/Kotlin/C# CI spike | Required CI passes; independent review recommended when risk warrants it |
 | Days 1–7 (in parallel) | Owner completes A0b using the test-resource guide | Test accounts/app registrations exist; credentials remain outside the repository |
 | Days 5–12 | A4 GitHub experiment; A1 Drive E1 only when A0b is ready | Dedicated test resources; owner/Sonnet handles manual sign-in and live-provider steps |
 | Days 13–16 | A5 only if A1 passes; then A6 records A1–A5 outcomes | Architecture/spec changes follow measured results |
-| Days 17–20 | Create the A8 scenario suite and CI validator against the updated architecture and fixture contract | A6/A7 prerequisites merged; Sonnet reviews the PR |
+| Days 17–20 | Create the A8 scenario suite and CI validator against the updated architecture and fixture contract | A6/A7 prerequisites merged; independent review recommended because fixtures govern sync safety |
 | Days 21–24 | ChatGPT performs R1 after A6 and A8; resolve findings; owner decides whether to declare Design Freeze | No product code before the owner records Freeze |
 | Days 22–30 | If Freeze is recorded: start B0, then B1/B2 and continue only through merged prerequisites. If Freeze is not recorded: finish Phase A evidence and unblock owner dependencies; do not start product code | CI remains green; required checks are unchanged |
 
