@@ -25,7 +25,7 @@
 | A1 | Google Drive experiment E1 (for version 1.1) | S | Waiting | A0b (test Google project) | — |
 | A5 | Google Drive details (only if A1 passes) | S | Waiting | A1 | — |
 | A6 | Update ARCHITECTURE.md with A1–A5 results | S | Waiting | A1–A5 | — |
-| A8 | Deterministic sync scenario files and CI schema validation | C | **Ready** | A7 fixture-contract refinements in this PR | — |
+| A8 | Deterministic sync scenario files and CI schema validation | C | Waiting | PR #9 fixture-contract refinements | — |
 | A8-R | Second review of the A8 scenarios | C | Waiting | A8 | — |
 | R1 | Design review: architecture, spec and scenarios | C | Waiting | A6, A8 | — |
 | Freeze | Design Freeze | Owner | Waiting | R1 | — |
