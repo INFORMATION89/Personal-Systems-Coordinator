@@ -9,14 +9,15 @@
 
 Cost includes AI tokens and subscription allowance, paid tool credits, web and repository requests, CI minutes, provider API quotas (for example Google Drive), test accounts and devices, and human review time caused by oversized or duplicated changes. Do not invent a budget or assume a service is free. Label estimates as estimates.
 
-## 1a. This project's plan (2026-11-28)
+## 1a. One-month working plan (2026-11-29 through 2026-12-29)
 
-- The owner uses a **Claude Pro plan** (about US$20 a month). Its usage allowance is the main limit on progress.
-- **Sonnet does the coding,** in Claude Code sessions, one plan step per session. This maximizes progress per session.
-- **ChatGPT (tier C)** builds the steps and does the reviews listed in the plan's §3a, including review R1, so Claude Pro usage goes to Sonnet's coding. A Claude Code Sonnet session reviews every ChatGPT PR, and ChatGPT reviews selected Claude PRs.
-- **Opus is used only when necessary:** the two reviews in `docs/IMPLEMENTATION_PLAN.md` (R1, optional, at Design Freeze; R2, security, before release), or when the owner asks.
-- Keep sessions short and focused: read only what the step names, don't repeat research, stop and ask instead of exploring.
-- Never enable extra usage or paid fallbacks (§2).
+For this month, the owner has chosen ChatGPT Plus as the primary development environment. ChatGPT/Codex takes the largest safe share of coding, specifications, fixtures, and documentation verifiable in required CI. The plan allowance is finite and may vary by feature or model; do not assume unlimited messages, runs, context, or background work. Use account usage information when available and never infer remaining allowance from model names or API prices.
+
+- Prefer bounded work completable, reviewable, and checkable in one focused branch and PR.
+- Keep Claude Code Sonnet for independent review of ChatGPT PRs and work requiring the owner's Mac, test accounts, credentials, or live provider/device experiments. It may take scoped implementation overflow if Plus usage is constrained.
+- Use Opus only for the planned independent design/security review or when the owner asks.
+- Reuse findings and batch related edits into one coherent PR to limit CI noise.
+- Meet all required CI and review gates. Never enable extra usage, paid fallbacks, or subscriptions to get past a plan limit (§2).
 
 ## 2. Spending and authorization
 
