@@ -134,13 +134,13 @@ Done when: the threat model covers these cases and the encryption options are wr
 
 **Goals:** G6 · **Depends on:** WP3 and WP4 drafts (the contract must exist before the technology is chosen) · **Deliverable:** `research/CORE_TECHNOLOGY.md`
 
-The contract is defined language-neutrally first. Only then are implementation options compared, with no option preferred in advance. Candidates include, but are not limited to: a Rust core with generated bindings; Kotlin Multiplatform; a C or C++ core with a stable C ABI; per-platform native implementations validated against the shared fixtures from WP4; and a hybrid with a shared core for the protocol and native adapters for OS capabilities.
+The owner has selected Rust as PSC's core language (D1, recorded in `DECISIONS.md`). WP7 no longer reopens the core-language decision. The remaining question is how Rust should expose the portable core to Swift, Kotlin/JVM, and C#/.NET hosts, including generated bindings and a narrow C ABI. Treat these binding approaches as candidates until A2 produces evidence and the owner records Design Freeze.
 
 Criteria: binding quality and cost for the app family's planned host languages, namely Swift (SwiftUI on macOS and iOS), C#/.NET (WinUI 3 on Windows) and Kotlin/JVM (Jetpack Compose on Android), plus any others the family adopts; ABI/API stability; binary size; debugging and crash diagnostics; secure-storage and file-coordination interop; testability against the WP4 fixtures; build and distribution; maintenance and contributor pool; license of the toolchain and runtime.
 
 Family context: Meridian, Solstice's weather engine, has an owner-approved baseline of Kotlin Multiplatform with a JVM-first desktop and a Swift-friendly iOS facade; Rust/UniFFI was deferred there (Meridian-Engine `PLAN.md` §5, ADR-0003). That is evidence about tooling the family already maintains, and a reason to include Kotlin Multiplatform in the comparison. It is not a decision for PSC, whose host languages include C#/WinUI 3 on Windows.
 
-Done when: a short spike implements the same small slice (read workspace marker, apply one fixture) in two or three candidates, is called from at least two host languages, and the comparison is written up. No technology is selected without owner approval.
+Done when: A2 exercises a minimal Rust library from Swift, Kotlin/JVM, and C#/.NET, compares the planned binding path with its bounded fallback, and records build/runtime evidence and limitations. A2 does not change D1; any binding strategy becomes binding only at Design Freeze.
 
 ### WP8 — Host-platform matrix and Linux feasibility
 
@@ -233,7 +233,7 @@ Tiers follow `AI_COST_POLICY.md` §5: **O** Opus-class, **S** Sonnet or a balanc
 | WP4 sync fixtures | S | From the O-reviewed WP3 draft |
 | WP5 capability model and second provider | S | |
 | WP6 security, encryption and consent | O | |
-| WP7 shared-core technology comparison | O | Owner decides |
+| WP7 Rust host-language binding strategy | C (A2 in implementation plan) | Owner confirms at Design Freeze |
 | WP8 platform matrix and Linux criteria | S | Go/no-go is the owner's |
 | WP10 sync inventories | S | Needs owner and app input |
 | WP11 licensing and distribution analysis | O | Owner decides |

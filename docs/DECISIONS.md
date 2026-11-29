@@ -1,6 +1,6 @@
 # Decision Register
 
-**Last updated:** 2026-11-28
+**Last updated:** 2026-11-29
 
 This register separates the direction already agreed in product discussions from technical questions that remain open. A research finding is not automatically a decision.
 
@@ -14,7 +14,7 @@ This register separates the direction already agreed in product discussions from
 | Synced content | Simple files only: Markdown, images and JSON. Any other content type needs an explicit decision. | Agreed (2026-11-28) |
 | Role of PSC | The shared foundation that all of the owner's apps plug into for sync. Its code runs on the user's devices; it is never a hosted service. | Agreed (2026-11-28) |
 | Workspace layout | A root folder holding PSC's own folder plus one folder per app; each app owns its folder; PSC gives apps shared information (apps, devices, status). Details in ARCHITECTURE.md §3–§4. | Owner direction (2026-11-28) |
-| Core language (D1) | Rust | Agreed (2026-11-28) |
+| Core language (D1) | Rust | Agreed (2026-11-28); binding/generator strategy remains under test in A2 and is not yet binding before Design Freeze |
 | First desktop OS (D2) | macOS, for PSC and for Commonplace; Windows follows | Agreed (2026-11-28) |
 | First phone (D3) | Android; iOS after the first release | Agreed (2026-11-28) |
 | Encryption (D4) | None in v1: plain files, stated clearly in onboarding | Agreed (2026-11-28) |
@@ -22,7 +22,7 @@ This register separates the direction already agreed in product discussions from
 | License (D6) | Apache-2.0 for PSC. Clean-room policy option B: code may be copied from permissively licensed projects (MIT, Apache-2.0, BSD and similar) with notices kept in THIRD_PARTY_NOTICES.md; never from copyleft, MPL or unclear sources. No formal two-step clean-room process | Agreed (2026-11-28) |
 | Repository (D7) | Public, open source, so users can see how their data is processed | Agreed (2026-11-28); the owner changes the visibility on GitHub |
 | Design Freeze | No product code until all decisions for the first viable product are made (IMPLEMENTATION_PLAN.md Phase A). | Agreed (2026-11-28) |
-| AI usage | ChatGPT (tier C, GitHub connection) builds the steps and does the reviews in IMPLEMENTATION_PLAN.md §3a, including review R1; Claude Code Sonnet reviews every ChatGPT PR. Antigravity was tried and dropped (2026-11-28). Sonnet in Claude Code does the core coding; Opus only for review R2 or on request; owner on Claude Pro; no AI-generated art (icons, mockups and suggestions allowed); owner is non-technical, so structural choices come with pros and cons. | Agreed (2026-11-28) |
+| AI usage | ChatGPT/Codex is the primary contributor for CI-verifiable coding and documentation during the owner's one-month ChatGPT Plus period (2026-11-29 to 2026-12-29); the plan is finite and is not assumed unlimited. Claude Code Sonnet reviews every ChatGPT PR and handles owner-device, credential, test-account, and live-provider work; Opus is reserved for security/design review or owner request. No AI-generated art (icons, mockups and suggestions allowed); structural choices are presented with pros and cons. | Agreed at owner request (2026-11-29) |
 | Provider registrations | One family-level registration per provider (Google Cloud project, Apple team, Entra app, Dropbox app, GitHub App), owned by the owner and registered as **Personal Systems Coordinator**. Google's shared workspace still depends on experiments E1/E2. | Agreed (2026-11-28) |
 | First release scope | GitHub and local-folder routes, on macOS and Android. WebDAV, Google Drive and Windows follow in version 1.1. At launch, self-hosting is the folder route (desktop); WebDAV restores self-hosting from phones in 1.1. | Agreed (2026-11-28) |
 | First-release providers | Google Drive, GitHub and self-hosted (WebDAV and the user-selected folder). Dropbox, OneDrive, iCloud and others are deferred, not rejected; the owner judged more options too much for average users. | Agreed (2026-11-28) |
@@ -61,7 +61,7 @@ This register separates the direction already agreed in product discussions from
 - Background-sync expectations on each platform.
 - Minimum platform versions (language and libraries: see ARCHITECTURE.md).
 - Final host-platform matrix, including whether any Linux-only local application remains worthwhile if Linux synchronization is dropped.
-- Shared domain/core implementation technology, SDK packaging, and its binding strategy for consuming applications.
+- Rust host-language binding/generator strategy and SDK packaging for consuming applications; Rust is the agreed core language (D1), while A2 and Design Freeze settle whether the proposed binding approach is workable.
 - Whether and how PSC should be monetized or commercially distributed, including cost, legal and operational implications while preserving permanent decentralization.
 - Distribution and packaging details beyond ARCHITECTURE.md §8.4 (license decided: Apache-2.0).
 - The permitted-resource policy and inventory process for dependencies, SDKs, APIs, datasets, models, fonts, icons, media, sample code and other third-party materials.

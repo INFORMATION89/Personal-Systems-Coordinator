@@ -23,7 +23,7 @@ If two documents disagree, do not silently pick one. Report the conflict. `docs/
 
 ## Task routing
 
-Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). **Who does what next, and each task's status, is on `docs/TASK_BOARD.md`;** take the first `Ready` task for your tier unless the owner names another, and update the board in your PR. Use the session prompt in its §5. Coding sessions use **Sonnet**. **ChatGPT** (tier C, through its GitHub connection) takes the steps and reviews marked C in the plan's §3a, including review R1; a Claude Code Sonnet session reviews each ChatGPT PR. Opus is used only for review R2 or when the owner asks. For remaining research, see `docs/RESEARCH_PLAN.md` §7. Check the tier: O (Opus), S (Sonnet or a balanced coding model), C (ChatGPT) or H (Haiku). If your tool does not match the tier, stop and tell the owner instead of doing the task. Open every PR with `.github/pull_request_template.md`; `.github/workflows/pr-hygiene.yml` checks it.
+Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). **Who does what next, and each task's status, is on `docs/TASK_BOARD.md`;** take the first `Ready` task for your tier unless the owner names another, and update the board in your PR. Use the session prompt in its §5. During the one-month ChatGPT Plus period (2026-11-29 to 2026-12-29), ChatGPT/Codex is the primary contributor for CI-verifiable coding and documentation assigned tier C. Claude Code Sonnet is recommended for an independent review of risk-sensitive ChatGPT PRs and handles work needing owner devices, credentials, test accounts, or live-provider checks; it may take implementation overflow if ChatGPT usage is constrained. ChatGPT works through the GitHub connection or an authorized checkout, according to the session. The plan's §3a lists the assignments. Opus is used only for review R2 or when the owner asks. For remaining research, see `docs/RESEARCH_PLAN.md` §7. Check the tier: O (Opus), S (Sonnet or a balanced coding model), C (ChatGPT) or H (Haiku). If your tool does not match the tier, stop and tell the owner instead of doing the task. Open every PR with `.github/pull_request_template.md`; `.github/workflows/pr-hygiene.yml` checks it.
 
 ## Product boundaries
 
@@ -34,7 +34,7 @@ Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). **
 
 ## Current phase
 
-**Phase A: Decide. No product code until Design Freeze** (`docs/IMPLEMENTATION_PLAN.md` §2). The design is in `docs/ARCHITECTURE.md`. The owner's decisions D1–D7 are answered (Rust, macOS first, Android, plain files, GitHub first, Apache-2.0, public repository). The Phase A experiments and spec files are pending.
+**Phase A: Decide. No product code until Design Freeze** (`docs/IMPLEMENTATION_PLAN.md` §2). The design is in `docs/ARCHITECTURE.md`. The owner's decisions D1–D7 are answered (Rust, macOS first, Android, plain files, GitHub first, Apache-2.0, public repository). A3 (WebDAV probe) and A7 (spec files) are complete. A2 (Rust host bindings), A4 (GitHub), A1/A5 (Drive), A6 (architecture update), and A8 (scenario suite) remain in Phase A. Rust is selected; host-language binding details remain under evaluation. The one-month ChatGPT/Codex assignments are in `docs/IMPLEMENTATION_PLAN.md` §3a.
 
 Allowed now:
 - research reports, specifications and decision memos under `docs/`;
@@ -59,6 +59,7 @@ If a task crosses a product, privacy, legal, licensing, paid-cost, public-contra
 7. Update the relevant report, plan section and decision register when their truth changes.
 8. Open a PR with scope, sources consulted, checks run and not run, and known gaps.
 9. Never merge, publish, change branch protections or take irreversible actions without explicit owner approval.
+10. When a test, review, CI check, tool, or agent session exposes a repeatable failure, improve the underlying instruction, fixture, checker, CI guard, or acceptance criterion in the same task when safe. Do not bypass, silence, or repeatedly retry a failure without identifying its cause. Escalate only when the improvement changes product scope, privacy, cost, a public contract, or needs owner access.
 
 ## Reporting format
 

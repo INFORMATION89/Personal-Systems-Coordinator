@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/INFORMATION89/Personal-Systems-Coordinator/spec/schemas/fixture.schema.json",
   "title": "PSC Sync Scenario Fixture",
-  "description": "Schema for deterministic offline sync test scenarios under fixtures/ (IMPLEMENTATION_PLAN.md A7/A8, spec/FIXTURES.md).",
+  "description": "Strict schema for deterministic offline sync scenarios. Step A8 validates format assertions and executes declared invariants.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,7 +22,7 @@
     "id": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_-]*$",
-      "description": "Unique scenario identifier (matches filename without .json)."
+      "description": "Unique scenario identifier matching filename without .json."
     },
     "title": {
       "type": "string",
@@ -37,176 +37,331 @@
       "items": {
         "type": "string",
         "minLength": 1
-      },
-      "description": "References to ARCHITECTURE.md or RULES.md sections/rows verified by this scenario."
+      }
     },
     "config_overrides": {
       "type": "object",
-      "additionalProperties": true,
-      "description": "Optional overrides for spec/CONFIG.md defaults (e.g. mass_delete_count_threshold, tombstone_retention_days)."
+      "additionalProperties": false,
+      "propertyNames": {
+        "enum": [
+          "workspace_root_name",
+          "psc_metadata_dir_name",
+          "supported_format_version",
+          "conflict_timestamp_format",
+          "hash_algorithm",
+          "allowed_extensions",
+          "ignored_names",
+          "tombstone_retention_days",
+          "mass_delete_percent_threshold",
+          "mass_delete_count_threshold",
+          "max_file_size_bytes",
+          "default_sync_budget_ms",
+          "request_timeout_ms",
+          "max_retries",
+          "initial_backoff_ms",
+          "max_backoff_ms",
+          "max_concurrent_transfers",
+          "github_default_branch"
+        ]
+      },
+      "properties": {
+        "workspace_root_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "psc_metadata_dir_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "supported_format_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "conflict_timestamp_format": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hash_algorithm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allowed_extensions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\.[a-z0-9]+$"
+          }
+        },
+        "ignored_names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "tombstone_retention_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mass_delete_percent_threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "mass_delete_count_threshold": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_file_size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "default_sync_budget_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "request_timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_retries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "initial_backoff_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_backoff_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_concurrent_transfers": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "github_default_branch": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "initial_state": {
+      "$ref": "#/$defs/initialState"
+    },
+    "faults": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/faultInjection"
+      }
+    },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/operation"
+      }
+    },
+    "expected": {
+      "$ref": "#/$defs/expected"
+    }
+  },
+  "$defs": {
+    "initialState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["clock", "devices"],
+      "required": [
+        "clock",
+        "devices"
+      ],
       "properties": {
         "clock": {
           "type": "string",
-          "format": "date-time",
-          "description": "Initial fake clock UTC timestamp (RFC 3339)."
+          "format": "date-time"
         },
         "route": {
           "type": "string",
-          "enum": ["memory", "folder", "github", "webdav", "gdrive"],
+          "enum": [
+            "memory",
+            "folder",
+            "github",
+            "webdav",
+            "gdrive"
+          ],
           "default": "memory"
         },
         "remote_files": {
           "type": "object",
-          "additionalProperties": { "$ref": "#/$defs/remoteFile" },
+          "additionalProperties": {
+            "$ref": "#/$defs/remoteFile"
+          },
           "default": {}
         },
         "remote_metadata": {
           "type": "object",
-          "additionalProperties": true,
-          "description": "Optional pre-existing PSC/ metadata objects on the remote."
+          "additionalProperties": true
         },
         "tombstones": {
           "type": "array",
-          "items": { "$ref": "#/$defs/tombstoneRecord" },
+          "items": {
+            "$ref": "#/$defs/tombstoneRecord"
+          },
           "default": []
         },
         "devices": {
           "type": "object",
           "minProperties": 1,
-          "additionalProperties": { "$ref": "#/$defs/deviceState" }
+          "additionalProperties": {
+            "$ref": "#/$defs/deviceState"
+          }
         }
       }
     },
-    "faults": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/faultInjection" },
-      "default": []
-    },
-    "operations": {
-      "type": "array",
-      "minItems": 1,
-      "items": { "$ref": "#/$defs/operation" }
-    },
-    "expected": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "remote_files": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "required": ["content"],
-            "properties": {
-              "content": { "type": "string" }
-            },
-            "additionalProperties": true
-          }
-        },
-        "devices": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "local_files": {
-                "type": "object",
-                "additionalProperties": { "type": "string" }
-              },
-              "conflicts": {
-                "type": "array",
-                "items": { "type": "string" }
-              },
-              "last_error": {
-                "type": ["string", "null"]
-              },
-              "last_report": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            },
-            "additionalProperties": false
-          }
-        },
-        "tombstones_count": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "invariants": {
-          "type": "array",
-          "items": { "type": "string" }
-        }
-      }
-    }
-  },
-  "$defs": {
     "remoteFile": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["content", "revision"],
+      "required": [
+        "content",
+        "revision"
+      ],
       "properties": {
-        "content": { "type": "string" },
-        "revision": { "type": "string", "minLength": 1 }
+        "content": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "tombstoneRecord": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["device_id", "path", "content_hash", "deleted_at"],
+      "required": [
+        "device_id",
+        "path",
+        "content_hash",
+        "deleted_at"
+      ],
       "properties": {
-        "device_id": { "type": "string" },
-        "path": { "type": "string", "minLength": 1 },
-        "content_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-        "deleted_at": { "type": "string", "format": "date-time" }
+        "device_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "deleted_at": {
+          "type": "string",
+          "format": "date-time"
+        }
       }
     },
     "deviceState": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["device_id", "label"],
+      "required": [
+        "device_id",
+        "label"
+      ],
       "properties": {
-        "device_id": { "type": "string", "format": "uuid" },
-        "label": { "type": "string", "minLength": 1 },
-        "platform": { "type": "string", "default": "macos" },
-        "bound_route": { "type": "string" },
+        "device_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "default": "macos"
+        },
+        "bound_route": {
+          "type": "string"
+        },
         "local_files": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "default": {}
         },
         "base_state": {
           "type": "object",
           "additionalProperties": {
-            "type": "object",
-            "required": ["content_hash", "revision"],
-            "properties": {
-              "content_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-              "revision": { "type": "string", "minLength": 1 }
-            }
+            "$ref": "#/$defs/baseEntry"
           },
           "default": {}
         },
         "checkpoint": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
+        }
+      }
+    },
+    "baseEntry": {
+      "type": "object",
+      "required": [
+        "content_hash",
+        "revision"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "content_hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
     "faultInjection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "on_action", "fault"],
+      "required": [
+        "id",
+        "on_action",
+        "fault"
+      ],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
         "on_action": {
           "type": "string",
-          "enum": ["list", "get", "put", "delete", "move", "checkpoint", "any"]
+          "enum": [
+            "list",
+            "get",
+            "put",
+            "delete",
+            "move",
+            "checkpoint",
+            "any"
+          ]
         },
-        "path": { "type": "string" },
-        "occurrence": { "type": "integer", "minimum": 1, "default": 1 },
+        "path": {
+          "type": "string"
+        },
+        "occurrence": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        },
         "fault": {
           "type": "string",
           "enum": [
@@ -223,39 +378,479 @@
             "cancel_token"
           ]
         },
-        "retry_after_seconds": { "type": "integer", "minimum": 0 },
-        "http_status": { "type": "integer", "minimum": 100, "maximum": 599 }
-      }
+        "retry_after_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "http_status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "fault": {
+                "const": "provider_5xx"
+              }
+            },
+            "required": [
+              "fault"
+            ]
+          },
+          "then": {
+            "properties": {
+              "http_status": {
+                "type": "integer",
+                "minimum": 500,
+                "maximum": 599
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "http_status"
+              ]
+            }
+          }
+        }
+      ]
     },
     "operation": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/advanceClock"
+        },
+        {
+          "$ref": "#/$defs/localWrite"
+        },
+        {
+          "$ref": "#/$defs/localDelete"
+        },
+        {
+          "$ref": "#/$defs/localRename"
+        },
+        {
+          "$ref": "#/$defs/remoteWrite"
+        },
+        {
+          "$ref": "#/$defs/remoteDelete"
+        },
+        {
+          "$ref": "#/$defs/sync"
+        },
+        {
+          "$ref": "#/$defs/confirmDeletions"
+        },
+        {
+          "$ref": "#/$defs/connectRoute"
+        },
+        {
+          "$ref": "#/$defs/cancelSync"
+        }
+      ]
+    },
+    "opOnly": {
       "type": "object",
-      "additionalProperties": true,
-      "required": ["op"],
+      "additionalProperties": false,
+      "required": [
+        "op"
+      ],
       "properties": {
         "op": {
+          "type": "string"
+        }
+      }
+    },
+    "advanceClock": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/opOnly"
+        },
+        {
+          "type": "object",
+          "required": [
+            "days"
+          ],
+          "properties": {
+            "op": {
+              "const": "advance_clock"
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    },
+    "localWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "device",
+        "path",
+        "content"
+      ],
+      "properties": {
+        "op": {
+          "const": "local_write"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content": {
+          "type": "string"
+        }
+      }
+    },
+    "localDelete": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "device",
+        "path"
+      ],
+      "properties": {
+        "op": {
+          "const": "local_delete"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "localRename": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "device",
+        "from_path",
+        "to_path"
+      ],
+      "properties": {
+        "op": {
+          "const": "local_rename"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to_path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "remoteWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "path",
+        "content"
+      ],
+      "properties": {
+        "op": {
+          "const": "remote_write"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content": {
+          "type": "string"
+        }
+      }
+    },
+    "remoteDelete": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "path"
+      ],
+      "properties": {
+        "op": {
+          "const": "remote_delete"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "sync": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "device"
+      ],
+      "properties": {
+        "op": {
+          "const": "sync"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expect_error": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "offline",
+                "auth_expired",
+                "rate_limited",
+                "quota_exceeded",
+                "permission_denied",
+                "provider_error",
+                "confirmation_required",
+                "update_required",
+                "route_mismatch",
+                "folder_name_conflict",
+                "public_repo_rejected",
+                "file_too_large",
+                "cancelled",
+                "sync_in_progress",
+                "invalid_config",
+                "corrupt_metadata",
+                "storage_error"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "confirmDeletions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "device"
+      ],
+      "properties": {
+        "op": {
+          "const": "confirm_pending_deletions"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "connectRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "device",
+        "route"
+      ],
+      "properties": {
+        "op": {
+          "const": "connect_route"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "route": {
           "type": "string",
           "enum": [
-            "advance_clock",
-            "local_write",
-            "local_delete",
-            "local_rename",
-            "remote_write",
-            "remote_delete",
-            "sync",
-            "confirm_pending_deletions",
-            "connect_route",
-            "cancel_sync"
+            "memory",
+            "folder",
+            "github",
+            "webdav",
+            "gdrive"
           ]
         },
-        "device": { "type": "string" },
-        "path": { "type": "string" },
-        "from_path": { "type": "string" },
-        "to_path": { "type": "string" },
-        "content": { "type": "string" },
-        "seconds": { "type": "integer", "minimum": 0 },
-        "days": { "type": "integer", "minimum": 0 },
-        "route": { "type": "string" },
-        "expect_error": { "type": ["string", "null"] }
+        "expect_error": {
+          "type": "string",
+          "enum": [
+            "route_mismatch",
+            "permission_denied",
+            "auth_expired",
+            "invalid_config",
+            "provider_error"
+          ]
+        }
+      }
+    },
+    "cancelSync": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "device"
+      ],
+      "properties": {
+        "op": {
+          "const": "cancel_sync"
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "remote_files": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/expectedRemoteFile"
+          }
+        },
+        "devices": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/expectedDevice"
+          }
+        },
+        "tombstones_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "invariants": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "no_data_loss",
+              "checkpoint_not_advanced_on_error",
+              "idempotent_duplicate_delivery",
+              "unknown_metadata_preserved"
+            ]
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "remote_files"
+          ]
+        },
+        {
+          "required": [
+            "devices"
+          ]
+        },
+        {
+          "required": [
+            "tombstones_count"
+          ]
+        },
+        {
+          "required": [
+            "invariants"
+          ]
+        }
+      ]
+    },
+    "expectedRemoteFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "content"
+      ],
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "expectedDevice": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "local_files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "base_state": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/baseEntry"
+          }
+        },
+        "checkpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "last_error": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "offline",
+                "auth_expired",
+                "rate_limited",
+                "quota_exceeded",
+                "permission_denied",
+                "provider_error",
+                "confirmation_required",
+                "update_required",
+                "route_mismatch",
+                "folder_name_conflict",
+                "public_repo_rejected",
+                "file_too_large",
+                "cancelled",
+                "sync_in_progress",
+                "invalid_config",
+                "corrupt_metadata",
+                "storage_error"
+              ]
+            }
+          ]
+        },
+        "last_report": {
+          "type": "object",
+          "additionalProperties": true
+        }
       }
     }
   }
