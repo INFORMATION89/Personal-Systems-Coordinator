@@ -48,7 +48,7 @@ jobs:
           swiftc -I generated -Xcc -fmodule-map-file=generated/a2_probeFFI.modulemap \
             -L target/debug -la2_probe -Xlinker -rpath -Xlinker "$PWD/target/debug" \
             generated/a2_probe.swift hosts/Probe.swift -o generated/swift-probe
-          generated/swift-probe
+          DYLD_LIBRARY_PATH="$PWD/target/debug" generated/swift-probe
       - name: Generate and run Kotlin bindings
         if: matrix.host == 'Kotlin'
         run: |

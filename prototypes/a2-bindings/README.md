@@ -1,6 +1,6 @@
 # A2 · Rust host-binding feasibility
 
-**Status:** Throwaway Phase A prototype. Execution results pending.
+**Status:** Throwaway Phase A prototype in review.
 
 **Prepared with:** Codex (GPT-6, tier C). Human review pending.
 
@@ -14,6 +14,14 @@ Run the platform-specific commands in the [A2 workflow](../../.github/workflows/
 from this directory. CI uses Swift on macOS, Kotlin/JVM on Linux and .NET on
 Windows. The experiment does not cover Android/Swift app packaging, mobile
 devices, cancellation, callback lifetime under concurrent work or product sync.
+
+## First CI run
+
+On 2026-11-29, [CI run 46310800312](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46310800312)
+built the Rust library on all three runners. Kotlin/JVM and C# passed both
+host checks. Swift's first build stopped because its generated callback
+protocol is class-bound. The Swift client now uses a final class, and the
+next run will verify its behavior.
 
 ## Dependencies and comparison
 

@@ -1,4 +1,5 @@
-private struct Transform: ProbeCallback {
+// UniFFI's generated callback protocol requires a reference type.
+private final class Transform: ProbeCallback {
     func transform(value: Int32) -> Int32 {
         precondition(value == 21, "callback input differs")
         return value * 2
