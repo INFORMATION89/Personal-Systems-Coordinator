@@ -226,10 +226,11 @@ Every PR ends with:
 
 ## 7. Keeping the plan current
 
-### Merged Phase A steps (2026-11-28)
+### Phase A progress (2026-11-28–29)
 
 - **A0a — owner test-resource guide:** [PR #4](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/4), merged 2026-11-28. The tier C post-merge review is recorded on the PR; no blocking findings. It noted Google's seven-day expiry for Testing-mode test-user authorizations and refresh tokens as a practical caveat.
 - **A7 — specification files:** [PR #5](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/5), merged 2026-11-28.
+- **A3 — Nextcloud WebDAV probe:** [PR #8](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8), executed in [GitHub Actions run #46205677790](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46205677790) against Nextcloud **34.0.6.2** on 2026-11-29. **21 checks passed; 0 failed.** Observed HTTP 401 for unauthenticated access, 404 for a missing file, 409 when creating below a missing parent, 412 for stale If-Match and MOVE with `Overwrite: F`, and 201 for MOVE to an absent destination. The parent collection ETag changed after both child creation and content update. The stale write left the newer content intact; rejected MOVE left both resources intact. This confirms the tested WebDAV behavior on this Nextcloud version; other WebDAV servers remain untested. PR review and owner merge are pending.
 
 - When a step's PR merges, mark it here with the PR link and date.
 - If an experiment or review changes the design, update `ARCHITECTURE.md` first (in its own PR), then continue.
