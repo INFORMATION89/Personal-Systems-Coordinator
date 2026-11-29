@@ -51,7 +51,7 @@ Open questions are settled by the Phase A experiments in the [Implementation pla
 - Commonplace is the lead client and drives the first research and development; Solstice follows.
 - Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
 - Decided: Rust; macOS first, then Android; GitHub and local-folder routes in the first release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
-- Not yet done: the Phase A experiments, the spec files and the test scenarios. No product code until Design Freeze ([Implementation plan](docs/IMPLEMENTATION_PLAN.md)).
+- Done: A7 specification files and A3 WebDAV probe. Still pending: A2 Rust host-binding experiment, A4 GitHub experiment, A1/A5 Drive experiments, A6 design update, and A8 deterministic scenario suite. No product code until Design Freeze ([Implementation plan](docs/IMPLEMENTATION_PLAN.md)).
 - An independent design review (R1) by ChatGPT, and a security review (R2) by Claude Opus before release, are planned.
 
 ## Non-goals
