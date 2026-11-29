@@ -54,7 +54,7 @@ Every turn re-sends the whole conversation, so waste compounds. Claude Code reus
 
 **Rules for agents (enforced where marked):**
 
-1. **One task per session.** Unrelated work starts a fresh session (or `/clear`), after the handoff (§4.5) is written in the PR or docs.
+1. **One task per session.** Unrelated work starts a fresh session (or `/clear`), after the handoff (§4.5) is written in the PR or `docs/HANDOFF.md`.
 2. **Don't resume a cold session.** If a session has been idle for about an hour or more, write or reuse the handoff and start fresh rather than resuming. Resuming re-reads the whole history at full price.
 3. **Don't change model or effort mid-session.** Pick the tier at the start (table below). A change breaks the cache. If the task turns out to need another tier, stop, hand off and start a new session on that tier.
 4. **Compact only an active session** that is continuing the same task. Never compact a cold or finished one; start fresh instead.
