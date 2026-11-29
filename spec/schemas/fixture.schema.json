@@ -41,7 +41,113 @@
     },
     "config_overrides": {
       "type": "object",
-      "additionalProperties": true
+      "additionalProperties": false,
+      "propertyNames": {
+        "enum": [
+          "workspace_root_name",
+          "psc_metadata_dir_name",
+          "supported_format_version",
+          "conflict_timestamp_format",
+          "hash_algorithm",
+          "allowed_extensions",
+          "ignored_names",
+          "tombstone_retention_days",
+          "mass_delete_percent_threshold",
+          "mass_delete_count_threshold",
+          "max_file_size_bytes",
+          "default_sync_budget_ms",
+          "request_timeout_ms",
+          "max_retries",
+          "initial_backoff_ms",
+          "max_backoff_ms",
+          "max_concurrent_transfers",
+          "github_default_branch"
+        ]
+      },
+      "properties": {
+        "workspace_root_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "psc_metadata_dir_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "supported_format_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "conflict_timestamp_format": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hash_algorithm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allowed_extensions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\.[a-z0-9]+$"
+          }
+        },
+        "ignored_names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "tombstone_retention_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mass_delete_percent_threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "mass_delete_count_threshold": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_file_size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "default_sync_budget_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "request_timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_retries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "initial_backoff_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_backoff_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_concurrent_transfers": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "github_default_branch": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "initial_state": {
       "$ref": "#/$defs/initialState"
@@ -281,7 +387,37 @@
           "minimum": 100,
           "maximum": 599
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "fault": {
+                "const": "provider_5xx"
+              }
+            },
+            "required": [
+              "fault"
+            ]
+          },
+          "then": {
+            "properties": {
+              "http_status": {
+                "type": "integer",
+                "minimum": 500,
+                "maximum": 599
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "http_status"
+              ]
+            }
+          }
+        }
+      ]
     },
     "operation": {
       "oneOf": [
@@ -330,18 +466,24 @@
       }
     },
     "advanceClock": {
-      "oneOf": [
+      "allOf": [
         {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["op", "days"],
-          "properties": {"op": {"const": "advance_clock"}, "days": {"type": "integer", "minimum": 0}}
+          "$ref": "#/$defs/opOnly"
         },
         {
           "type": "object",
-          "additionalProperties": false,
-          "required": ["op", "seconds"],
-          "properties": {"op": {"const": "advance_clock"}, "seconds": {"type": "integer", "minimum": 0}}
+          "required": [
+            "days"
+          ],
+          "properties": {
+            "op": {
+              "const": "advance_clock"
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       ]
     },
