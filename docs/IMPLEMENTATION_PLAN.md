@@ -48,7 +48,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 | **A5** | **Drive details** (only if A1 passes): does the file metadata include `sha256Checksum`; how to update only if unchanged; what files created in the Drive web UI look like to the app | Sonnet | Confirms the Drive design |
 | **A6** | Update `ARCHITECTURE.md` with A1–A5 results; list any changes | Sonnet | Design updated |
 | **A7** | **Specification files:** JSON Schemas for every file in §3 of the architecture (`spec/schemas/`); `spec/CONFIG.md` with every configuration value, default, unit and reason; `spec/ERRORS.md` with every error code; `spec/FIXTURES.md` describing the scenario format | ChatGPT (tier C) | Exact, checkable spec |
-| **A8** | **Scenario suite:** create deterministic files under `fixtures/` covering every row of `ARCHITECTURE.md` §5 and required cases in `RULES.md` §5 and §10. Validate each file with the strict fixture schema, including format assertions, using a small checker wired into CI. Include initial states, operations, faults, expected device/remote state, errors, and checkpoint/invariant outcomes. | ChatGPT (tier C) | Every required case maps to one or more fixtures; all fixtures pass the CI schema checker; expected behavior is not presented as an architecture decision without evidence |
+| **A8** | **Scenario suite:** after A6 and the fixture-contract correction have merged, create deterministic files under `fixtures/` covering every row of `ARCHITECTURE.md` §5 and required cases in `RULES.md` §5 and §10. Validate each file with the strict fixture schema, including format assertions, using a small checker wired into CI. Include initial states, operations, faults, expected device/remote state, errors, and checkpoint/invariant outcomes. | ChatGPT (tier C) | Every required case maps to one or more fixtures; all fixtures pass the CI schema checker; expected behavior is not presented as an architecture decision without evidence |
 | **R1** | **Optional Opus review** of the architecture, spec and scenarios together, in one session (by ChatGPT, with the strongest reasoning model on the owner's plan, to save the Claude Pro allowance) | ChatGPT | Findings fixed in a Sonnet session or accepted by the owner |
 | **Design Freeze** | Owner confirms: decisions answered, experiments done, spec and scenarios approved | Owner | `DECISIONS.md` records Design Freeze; `AGENTS.md` "Current phase" changes to "Build" |
 
@@ -247,11 +247,12 @@ This is a dependency-aware target sequence, not a promise that provider access, 
 
 | Window | Work | Gate / owner input |
 |---|---|---|
-| Days 1–4 | Finish fixture-contract correction in this PR; run A2 as a Rust-to-Swift/Kotlin/C# CI spike; create A8 scenarios and CI validation | Required CI passes; Sonnet reviews each ChatGPT PR |
+| Days 1–4 | Finish fixture-contract correction in this PR; start A2 as a Rust-to-Swift/Kotlin/C# CI spike | Required CI passes; Sonnet reviews each ChatGPT PR |
 | Days 1–7 (in parallel) | Owner completes A0b using the test-resource guide | Test accounts/app registrations exist; credentials remain outside the repository |
 | Days 5–12 | A4 GitHub experiment; A1 Drive E1 only when A0b is ready | Dedicated test resources; owner/Sonnet handles manual sign-in and live-provider steps |
 | Days 13–16 | A5 only if A1 passes; then A6 records A1–A5 outcomes | Architecture/spec changes follow measured results |
-| Days 17–21 | ChatGPT performs R1 after A6 and A8; resolve findings; owner decides whether to declare Design Freeze | No product code before the owner records Freeze |
+| Days 17–20 | Create the A8 scenario suite and CI validator against the updated architecture and fixture contract | A6/A7 prerequisites merged; Sonnet reviews the PR |
+| Days 21–24 | ChatGPT performs R1 after A6 and A8; resolve findings; owner decides whether to declare Design Freeze | No product code before the owner records Freeze |
 | Days 22–30 | If Freeze is recorded: start B0, then B1/B2 and continue only through merged prerequisites. If Freeze is not recorded: finish Phase A evidence and unblock owner dependencies; do not start product code | CI remains green; required checks are unchanged |
 
 If Plus usage becomes constrained, finish and verify the active PR first, then take the next smallest Ready tier-C task. Avoid half-finished parallel branches and never weaken verification.
