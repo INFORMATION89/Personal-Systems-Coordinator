@@ -1,0 +1,53 @@
+name: WebDAV integration
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/webdav-integration.yml"
+      - "tools/webdav_probe.py"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/webdav-integration.yml"
+      - "tools/webdav_probe.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webdav-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nextcloud-webdav:
+    name: Probe Nextcloud WebDAV
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      nextcloud:
+        image: nextcloud:34-apache
+        env:
+          SQLITE_DATABASE: nextcloud
+          NEXTCLOUD_ADMIN_USER: psc-ci
+          NEXTCLOUD_ADMIN_PASSWORD: psc-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          NEXTCLOUD_TRUSTED_DOMAINS: "127.0.0.1 localhost"
+        ports:
+          - 8080:80
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Run WebDAV probe against Nextcloud
+        run: python3 tools/webdav_probe.py
+        env:
+          WEBDAV_SERVER_URL: http://127.0.0.1:8080
+          WEBDAV_USERNAME: psc-ci
+          WEBDAV_PASSWORD: psc-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          WEBDAV_STARTUP_TIMEOUT_SECONDS: "420"
+          WEBDAV_REQUEST_TIMEOUT_SECONDS: "20"
+          WEBDAV_POLL_INTERVAL_SECONDS: "5"
