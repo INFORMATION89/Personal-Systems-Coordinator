@@ -1,7 +1,8 @@
 # Disposable Phase A experiment. Run only against a dedicated empty private repository.
 param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9]+$')][string]$ClientId,
-    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$')][string]$TestRepository
+    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$')][string]$TestRepository,
+    [switch]$UploadsOnly
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -22,7 +23,9 @@ function Invoke-GitHubApi($Method, $Route, $Payload = $null, [switch]$NoCache) {
         $request.Body = ConvertTo-Json -InputObject $Payload -Depth 8 -Compress
     }
     $response = Invoke-WebRequest @request
-    return @{ Code = [int]$response.StatusCode; Data = ($response.Content | ConvertFrom-Json) }
+    $json = $null
+    if ($response.Headers['Content-Type'] -like '*json*') { $json = $response.Content | ConvertFrom-Json }
+    return @{ Code = [int]$response.StatusCode; Data = $json; GitHubRequestId = [bool]$response.Headers['X-GitHub-Request-Id'] }
 }
 
 function Require-Code($Response, $Expected, $Step) {
@@ -35,6 +38,25 @@ function New-ProbeCommit($Parent, $Entries, $Message) {
     $commit = Invoke-GitHubApi POST '/git/commits' @{ message = $Message; tree = $tree.Data.sha; parents = @($Parent.sha) }
     Require-Code $commit 201 'Create commit'
     return $commit.Data
+}
+
+function Test-ProbeUploads {
+    $control = Invoke-GitHubApi POST '/git/blobs' @{ encoding = 'utf-8'; content = "Synthetic A4 upload control $suffix" }
+    Write-Output "Small Git blob control: HTTP $($control.Code); GitHub request ID present=$($control.GitHubRequestId)."
+    Require-Code $control 201 'Small Git blob control'
+    foreach ($mb in @(10, 30, 60)) {
+        $bytes = [byte[]]::new($mb * 1000000)
+        [Random]::new(1042).NextBytes($bytes)
+        $blob = Invoke-GitHubApi POST '/git/blobs' @{ encoding = 'base64'; content = [Convert]::ToBase64String($bytes) }
+        Write-Output "Git Data API blob upload ${mb} MB: HTTP $($blob.Code); object returned=$([bool]$blob.Data.sha); GitHub request ID present=$($blob.GitHubRequestId)."
+        $bytes = $null
+        if ($blob.Code -in 401, 403) {
+            $access = Invoke-GitHubApi GET '' -NoCache
+            Write-Output "Repository access after failed upload: HTTP $($access.Code); GitHub request ID present=$($access.GitHubRequestId)."
+            throw 'Stopped after access response; upload size remains unverified.'
+        }
+        if ($blob.Code -eq 429) { throw 'Stopped after a rate-limit response.' }
+    }
 }
 
 $device = Invoke-RestMethod 'https://github.com/login/device/code' -Method Post -Headers $loginHeaders -Body @{ client_id = $ClientId } -TimeoutSec 20
@@ -67,6 +89,12 @@ try {
     Require-Code $repo 200 'Read repository'
     if ($repo.Data.full_name -ine $TestRepository -or $repo.Data.private -ne $true -or $repo.Data.permissions.push -ne $true) {
         throw 'Expected the exact private test repository with write access.'
+    }
+    if ($UploadsOnly) {
+        Require-Code (Invoke-GitHubApi GET "/git/ref/heads/$branch" -NoCache) 200 'Verify existing experiment branch'
+        Test-ProbeUploads
+        Write-Output 'A4 upload-only probe finished.'
+        return
     }
     $empty = Invoke-GitHubApi GET '/commits?per_page=1' -NoCache
     Require-Code $empty 409 'Confirm empty repository'
@@ -140,14 +168,7 @@ try {
     Write-Output "Compare showed $(@($capped.Data.files).Count) of $fullCount paths; tree truncated=$($manyTree.Data.truncated)."
     if ($fullCount -ne 301 -or $manyTree.Data.truncated) { throw 'Could not establish the comparison ground truth.' }
 
-    foreach ($mb in @(10, 30, 60)) {
-        $bytes = [byte[]]::new($mb * 1000000)
-        [Random]::new(1042).NextBytes($bytes)
-        $blob = Invoke-GitHubApi POST '/git/blobs' @{ encoding = 'base64'; content = [Convert]::ToBase64String($bytes) }
-        Write-Output "Git Data API blob upload $mb MB: HTTP $($blob.Code); object returned=$([bool]$blob.Data.sha)."
-        $bytes = $null
-        if ($blob.Code -in 401, 403, 429) { throw 'Stopped after access or rate-limit response.' }
-    }
+    Test-ProbeUploads
     Write-Output "A4 probe finished. Test branch: $branch."
 } finally {
     $apiHeaders.Clear()
