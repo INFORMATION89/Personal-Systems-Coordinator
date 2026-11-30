@@ -12,4 +12,14 @@ Sign in to both clients with the same dedicated test account. The probe verifies
 
 Client A must list and read back its file as a control. Client B is tested by both listing and downloading it. If the result is mixed, or includes unexpected errors, investigate before drawing a design conclusion. This experiment does not test a different Google Cloud project or establish Android support.
 
+## Live desktop result, 2026-11-30
+
+The owner ran the probe on macOS with two distinct Desktop app clients from one Google Cloud project and the same dedicated Google test account. Both clients requested only `drive.file`.
+
+- Client A listed the synthetic file and read matching content.
+- Client B also listed the file. The download returned HTTP 200 and the content matched.
+- The same-project desktop probe reported PASS. No file picker or explicit file-sharing step was used.
+
+This establishes same-project access for the two desktop clients tested. Android behavior, a client from a different Cloud project (E3), and broader sharing or production support remain unverified.
+
 Sources checked 2026-11-30: [Google desktop OAuth flow](https://developers.google.com/identity/protocols/oauth2/native-app), [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), [file creation](https://developers.google.com/workspace/drive/api/guides/create-file), and [file listing](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list).
