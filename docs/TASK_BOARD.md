@@ -22,8 +22,8 @@
 | A3 | WebDAV probe, run in CI against Nextcloud | C | Done | — | #8 |
 | A2 | Rust host-binding feasibility experiment (Swift, Kotlin, C#); Rust is already selected | C | In review | Owner merge | #10 |
 | A4 | GitHub experiment (first online route) | C (owner-authorized) | In review | PR #13 review and merge | #12, #13 |
-| A1 | Google Drive experiment (for version 1.1) | C (owner-authorized) | In review | Desktop E1 and E3 results in PR #14 | #14 |
-| A5 | Google Drive details (only if A1 passes) | S | Waiting | A1 | — |
+| A1 | Google Drive experiment (for version 1.1) | C (owner-authorized) | Done | — | #14 |
+| A5 | Google Drive details (only if A1 passes) | S (balanced model) | In review | Live observations recorded in PR #15 | #15 |
 | A6 | Update ARCHITECTURE.md with A1–A5 results | S | Waiting | A1–A5 | — |
 | A8 | Deterministic sync scenario files and CI schema validation | C | Waiting | A6 architecture update | — |
 | A8-R | Second review of the A8 scenarios | C | Waiting | A8 | — |
