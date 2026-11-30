@@ -30,6 +30,10 @@ The owner ran the probe on macOS with two distinct Desktop app clients from one 
 - Client B also listed the file. The download returned HTTP 200 and the content matched.
 - The same-project desktop probe reported PASS. No file picker or explicit file-sharing step was used.
 
-This establishes same-project access for the two desktop clients tested. Android behavior, a client from a different Cloud project (E3), and broader sharing or production support remain unverified.
+This establishes same-project access for the two desktop clients tested. Android behavior, additional user accounts, and production support remain unverified.
+
+### Cross-project result, 2026-11-30
+
+The owner ran the three-client desktop probe on macOS with the same dedicated test account and only `drive.file`. Client A created the file and verified it. Client B, from A's project, listed the file and downloaded matching bytes (HTTP 200). Client C, from a separate Cloud project, did not list the file and received HTTP 404 on download. The result supports project isolation for this test, without a picker or explicit sharing.
 
 Sources checked 2026-11-30: [Google desktop OAuth flow](https://developers.google.com/identity/protocols/oauth2/native-app), [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), [file creation](https://developers.google.com/workspace/drive/api/guides/create-file), and [file listing](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list).
