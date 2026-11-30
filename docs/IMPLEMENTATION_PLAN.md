@@ -247,7 +247,7 @@ This is a dependency-aware target sequence, not a promise that provider access, 
 
 | Window | Work | Gate / owner input |
 |---|---|---|
-| Days 1–4 | Finish fixture-contract correction in this PR; start A2 as a Rust-to-Swift/Kotlin/C# CI spike | Required CI passes; independent review recommended when risk warrants it |
+| Days 1–4 | Finish the fixture contract in PR #9 and run the A2 Rust host binding experiment in PR #10 | Required CI passes; independent review recommended when risk warrants it |
 | Days 1–7 (in parallel) | Owner completes A0b using the test-resource guide | Test accounts/app registrations exist; credentials remain outside the repository |
 | Days 5–12 | A4 GitHub experiment; A1 Drive E1 only when A0b is ready | Dedicated test resources; owner/Sonnet handles manual sign-in and live-provider steps |
 | Days 13–16 | A5 only if A1 passes; then A6 records A1–A5 outcomes | Architecture/spec changes follow measured results |
