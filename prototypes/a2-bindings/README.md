@@ -15,13 +15,11 @@ from this directory. CI uses Swift on macOS, Kotlin/JVM on Linux and .NET on
 Windows. The experiment does not cover Android/Swift app packaging, mobile
 devices, cancellation, callback lifetime under concurrent work or product sync.
 
-## First CI run
+## CI results
 
-On 2026-11-29, [CI run 46310800312](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46310800312)
-built the Rust library on all three runners. Kotlin/JVM and C# passed both
-host checks. Swift's first build stopped because its generated callback
-protocol is class-bound. The Swift client now uses a final class, and the
-next run will verify its behavior.
+On 2026-11-29, [run 46311170199](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46311170199) passed both host checks on Swift (macOS 15), Kotlin/JVM (Ubuntu 24.04), and C#/.NET (Windows Server 2025). Each caller awaited Rust, received its callback result, and caught the typed Rust error on a separate call.
+
+[The first run](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46310800312) exposed a Swift compile error: the generated callback protocol requires a class. The passing run used a final class for the Swift callback.
 
 ## Dependencies and comparison
 
