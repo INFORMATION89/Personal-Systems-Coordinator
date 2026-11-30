@@ -227,7 +227,9 @@ The host app decides **when** to sync: on app start, after edits (debounced), on
 When both sides changed the same file differently:
 - The version **already in the workspace keeps the original name.**
 - The local version is saved next to it as **`<name> (conflict <device label> <YYYY-MM-DD HHmm>).<ext>`** and uploaded like any other new file.
-- Both devices end up with both files. The app can show them to the user; deleting the unwanted copy is an ordinary delete.
+- Both devices end up with both files. PSC reports the original and conflict-copy paths through `list_conflicts()`. Unresolved conflicts do not block sync for other files.
+- The consuming app presents both versions and lets the user keep the workspace version, use the conflict copy as the original, keep both as separate files, or decide later. Use ordinary edits, moves and explicit deletes to apply a choice. When replacing the original, save the chosen content before removing the conflict copy. If either version has changed since review, show the current versions before applying the choice.
+- V1 resolves conflicts at the whole-file level. Line-by-line and automatic merging are deferred.
 - The pattern is fixed by the format, so it is the same on every device and language. The device label comes from the host app.
 
 ### 5.4 Deletions and safety guards
