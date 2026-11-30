@@ -68,7 +68,7 @@ The goal "my phone syncs to the cloud, then to my PC" needs a phone in the first
 
 ### D5. What happens if Google Drive fails experiment E1
 
-Experiment E1 (`IMPLEMENTATION_PLAN.md`, step A1) tests whether two sign-in clients in one Google project can see the same files. If they can't, Commonplace on a phone and on a PC cannot share files through Drive under the least-privilege permission.
+A1 verified file access between two desktop clients in the same Google project and account. A client from a different project did not see the file. Android and other host environments still need their own verification (see §11).
 
 | Option | Pros | Cons |
 |---|---|---|
@@ -232,7 +232,7 @@ When both sides changed the same file differently:
 
 ### 5.4 Deletions and safety guards
 
-- **Confirmed deletes only.** A file missing from a remote listing counts as deleted only if the listing is complete (an adapter capability) or a tombstone confirms it. A partial or failed listing never deletes anything.
+- **Confirmed deletes only.** Apply a remote deletion locally only when an explicit tombstone confirms it. Absence alone never authorizes deletion, even when the listing completed successfully (`RULES.md` §5.3).
 - **Tombstones** are kept for **90 days** (configuration). A device offline for longer does a safe full reconcile: it re-uploads what it has instead of applying deletions it can no longer verify. Resurrecting a file is preferred over losing one.
 - **Mass-deletion guard:** if a cycle would delete more than **25% of an app's files, or more than 50 files** (configuration), PSC pauses and reports `confirmation_required`. The app asks the user before continuing.
 - **Newer formats:** if `workspace.json` or a registry or device file has a `min_reader_format` higher than this PSC version supports, PSC stops syncing that workspace and reports `update_required`. It never writes to a newer format it doesn't understand.
@@ -267,11 +267,11 @@ A Cargo workspace:
 
 | Capability | Folder | WebDAV | Google Drive | GitHub |
 |---|---|---|---|---|
-| Conditional write | Local only (temp file and atomic rename) | `If-Match` / `If-None-Match` | Revision check before update (behaviour confirmed in step A5) | Commit on top of the expected parent; the ref update fails if it moved |
+| Conditional write | Local only (temp file and atomic rename) | `If-Match` / `If-None-Match` | Unverified for media updates (A5 found no strong ETag) | Commit on top of observed tip; non-force ref update rejects a divergent candidate |
 | Change feed | No (scan) | No (folder ETag walk) | Yes (`changes.list`) | Yes (compare commits) |
-| Complete listing | Yes | Yes, when the walk succeeds | Yes, through a paged listing | Yes (tree) |
+| Complete listing | Yes | Yes, when the walk succeeds | Paged listing of files visible under the client's grant; may omit files inside the folder | Yes, when the tree walk is complete |
 | Server-side move | Yes | `MOVE` | Yes (change the parent) | Within a commit |
-| Content hash from provider | Computed locally | No (ETag only) | Possibly (`sha256Checksum` to be confirmed in A5; otherwise download and hash) | Git blob hash, computed locally to compare |
+| Content hash from provider | Computed locally | No (ETag only) | `sha256Checksum` matched the A5 fixture when present; otherwise download and hash | Git blob hash, computed locally to compare |
 | Batch commit | n/a | No | No | Yes: one commit per cycle |
 
 ## 7. Providers and sign-in
@@ -286,9 +286,9 @@ A Cargo workspace:
 **GitHub route details** (first online route; lessons from Obsidian plugins and Konode in `research/GITHUB_SYNC_PATTERNS.md`):
 - **REST API only, no Git engine on the device.** Real Git on phones is fragile (Obsidian Git's own docs call mobile "very unstable").
 - **Connection checks:** the repository is private, the token can write, and the chosen branch exists. An empty repository is bootstrapped with a verified first commit on that branch.
-- **One commit per sync cycle,** and only when something changed: blobs, a tree on top of the base tree, a commit, then a branch update that fails if the branch moved (the conditional write).
-- **Reads that feed a write bypass caches,** so stale responses can't cause false conflicts. A 409 or a moved branch means "re-read and re-classify", never "overwrite".
-- **Change detection:** compare the base commit with the branch tip; use a tree comparison when the comparison is too large.
+- **One commit per sync cycle,** and only when something changed: blobs, a tree on top of the base tree, a commit, then a non-force branch update. A4 verified that a competing update from the old tip was rejected and the winning commit remained in place.
+- **Reads that feed a write request fresh data.** Treat a competing ref update as "re-read and re-classify", and use a non-force update. A4 observed HTTP 422 for the stale candidate; matching ordinary and no-cache reads in a single run did not settle intermittent caching.
+- **Change detection:** compare the base commit with the branch tip. At 300 changed paths, or if the comparison is otherwise incomplete, fall back to a complete tree comparison. If the tree response is truncated, walk subtrees until all required paths are covered before applying changes or advancing the checkpoint.
 - **First sync with files on both sides works:** identical files match, different ones become conflict copies. Nothing is refused or lost.
 - **Commits made outside PSC are ordinary remote changes.** PSC has no hidden metadata file that must stay in step.
 - **Disclosed limitation:** deleted notes remain in the repository's history.
@@ -366,7 +366,7 @@ Thin provider clients are written in-house only where no maintained library cove
 
 ### 9.2 No hard-coded values
 
-Every limit, interval, threshold, file type and name pattern is a named configuration value, with a default, a unit and a reason, documented in one place (`psc-core` configuration module and `spec/CONFIG.md`). Defaults in this document: tombstone retention 90 days; mass-deletion guard 25% or 50 files; maximum file size 50 MB (revised after provider tests); allowed types and ignore list as in §3.
+Every limit, interval, threshold, file type and name pattern is a named configuration value, with a default, a unit and a reason, documented in one place (`psc-core` configuration module and `spec/CONFIG.md`). Defaults in this document: tombstone retention 90 days; mass-deletion guard 25% or 50 files; provisional maximum file size as defined in `spec/CONFIG.md` (see the GitHub recommendation in §11); allowed types and ignore list as in §3.
 
 ### 9.3 Guardrails (enforced in CI)
 
@@ -401,13 +401,16 @@ PSC has no UI, but its behaviour must let apps follow each platform's rules:
 - Multi-person sharing (never: one person's devices only).
 - Rename tracking beyond hash-matched moves within one cycle.
 
-## 11. How certain the routes are (before Phase A experiments)
+## 11. Phase A evidence and design follow-up
 
-| Route | Technical certainty | Average-user fit | Settled by |
-|---|---|---|---|
-| Google Drive | Medium: sharing between sign-in clients unknown | High | A1 |
-| GitHub | High | Low | A4 confirms |
-| WebDAV (Nextcloud) | Medium-high | Low-medium | A3 |
-| Local folder, desktop | High | Medium | — |
-| Local folder, phones | Low; phones use an API route instead | Low | — |
-| C# binding | Medium: young generator | n/a | A2 |
+| Step | Observed in the experiment | Still open |
+|---|---|---|
+| [A1: Drive access](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/14) | Two desktop clients in one Cloud project and test account could list and read an app-created file under `drive.file`. A desktop client in another project under the same account got zero list matches and HTTP 404 on download. | Android, separate accounts and the remaining cross-app scenarios. |
+| [A2: Rust bindings](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10) | Swift on macOS, Kotlin/JVM on Linux and C# on Windows passed the standalone async call, callback and typed error tests. | App packaging, Android integration and the untested C ABI fallback. |
+| [A3: WebDAV](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8) | Nextcloud 34.0.6.2 passed all 21 checks, including collection ETag changes, a stale write rejected with 412, and MOVE with overwrite disabled. | Other WebDAV servers and versions. |
+| A4: GitHub ([sync](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/12), [sizes](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/13)) | Non-default branch bootstrap succeeded. Two files landed in one commit. A divergent ref update received HTTP 422 and preserved the winner. Compare showed 300 of 301 paths; a complete tree read showed all 301. The Mac probe created 10 MB and 30 MB blobs, while 60 MB received HTTP 422. | Exact size ceiling, the cause of the rejected large requests and intermittent stale reads. Blob creation was tested separately from a commit and download. |
+| [A5: Drive details](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/15) | The SHA-256 checksum matched. Metadata and media reads had no strong ETag, so the conditional PATCH was skipped. A browser-uploaded file was visible by exact name in Drive, while both clients found zero matches in three listings. | A verified atomic condition for writing over an existing file, delayed indexing and visibility after explicit file selection. |
+
+**Proposed for review:** use 30,000,000 bytes per file as a conservative starting cap for the GitHub route. It is the largest verified successful blob creation in A4. Keep `spec/CONFIG.md` provisional until the cap is confirmed during design review. A4 measured a single blob request, so the result places no tested bound on the combined files in a sync cycle.
+
+**Drive safety before write support:** verify an atomic precondition on the supported update path before allowing in-place overwrites. A locally checked checksum or revision can change between the read and the write. For files uploaded through the website, design around explicit access and verify that path before promising import support. The first-release provider choices remain as recorded in `DECISIONS.md`.
