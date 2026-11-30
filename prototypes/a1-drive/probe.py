@@ -1,4 +1,4 @@
-"""Disposable PSC A1 experiment. Run with a dedicated Google test account."""
+"""Disposable PSC A1/A5 probe. Run with a dedicated Google test account."""
 import argparse
 import base64
 import hashlib
@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 import sys
+import tempfile
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -25,8 +26,8 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 
-def request(url, *, token=None, body=None, content_type=None, method=None):
-    headers = {}
+def request_with_headers(url, *, token=None, body=None, content_type=None, method=None, extra_headers=None):
+    headers = dict(extra_headers or {})
     if token:
         headers["Authorization"] = "Bearer " + token
     if content_type:
@@ -35,10 +36,14 @@ def request(url, *, token=None, body=None, content_type=None, method=None):
         with build_opener(NoRedirect()).open(
             Request(url, data=body, headers=headers, method=method), timeout=20
         ) as response:
-            return response.status, response.read()
+            return response.status, response.read(), response.headers
     except HTTPError as error:
         with error:
-            return error.code, b""
+            return error.code, b"", error.headers
+
+def request(url, **kwargs):
+    status, body, _ = request_with_headers(url, **kwargs)
+    return status, body
 
 def require_json(response, label):
     status, body = response
@@ -131,11 +136,78 @@ def observe_file(token, label, folder_id, filename, file_id, download, payload):
     print(f"Client {label}: listed={visible}; download HTTP {status}; content matched={matched}.")
     return visible, status, matched
 
+def drive_details(first, second, folder_id, file_id, payload, run_id):
+    encoded_id = quote(file_id, safe="")
+    fresh = {"Cache-Control": "no-cache"}
+    metadata_url = DRIVE + "/files/" + encoded_id + "?fields=sha256Checksum"
+    status, body, original_headers = request_with_headers(metadata_url, token=first, extra_headers=fresh)
+    checksum = require_json((status, body), "Read A5 checksum").get("sha256Checksum")
+    print(f"A5 checksum: present={bool(checksum)}; matches={checksum == hashlib.sha256(payload).hexdigest()}.")
+
+    download = DRIVE + "/files/" + encoded_id + "?alt=media"
+    update = UPLOAD + "/files/" + encoded_id + "?uploadType=media"
+    original_tag = original_headers.get("ETag")
+    tag_url = metadata_url
+    if not original_tag or original_tag.startswith("W/"):
+        status, content, media_headers = request_with_headers(download, token=first, extra_headers=fresh)
+        if status != 200 or content != payload:
+            raise RuntimeError("A5 could not verify the original synthetic bytes.")
+        original_tag = media_headers.get("ETag")
+        tag_url = download
+    if not original_tag or original_tag.startswith("W/"):
+        print("A5 stale write: no strong ETag on metadata or media; conditional PATCH skipped.")
+    else:
+        fresh_bytes = b"PSC synthetic newer version"
+        status, _ = request(update, token=second, body=fresh_bytes,
+                            method="PATCH", content_type="text/plain")
+        if status != 200:
+            raise RuntimeError(f"Client B control write: HTTP {status}")
+        status, new_bytes, _ = request_with_headers(download, token=first, extra_headers=fresh)
+        tag_status, _, updated_headers = request_with_headers(tag_url, token=first, extra_headers=fresh)
+        updated_tag = updated_headers.get("ETag")
+        if status != 200 or new_bytes != fresh_bytes or tag_status != 200 or not updated_tag or updated_tag.startswith("W/") or updated_tag == original_tag:
+            print("A5 stale write: changed bytes and a new strong ETag could not both be verified; conditional PATCH skipped.")
+        else:
+            for label, etag in (("current control", updated_tag), ("stale", original_tag)):
+                candidate = f"PSC synthetic {label} write".encode()
+                status, _ = request(update, token=first, body=candidate, method="PATCH",
+                                    content_type="text/plain", extra_headers={"If-Match": etag})
+                get_status, actual = request(download, token=first, extra_headers=fresh)
+                if get_status != 200:
+                    raise RuntimeError(f"Verify A5 {label} content: HTTP {get_status}")
+                if label == "current control":
+                    current_accepted = status == 200 and actual == candidate
+                    print(f"A5 current If-Match control: HTTP {status}; bytes match={current_accepted}.")
+                    if not current_accepted:
+                        print("A5 stale write: current-tag control failed; stale PATCH skipped.")
+                        break
+                    fresh_bytes = candidate
+                else:
+                    print(f"A5 stale If-Match: HTTP {status}; newer bytes preserved={actual == fresh_bytes}; stale bytes present={actual == candidate}.")
+
+    web_filename = f"psc-a5-web-{run_id}.txt"
+    with tempfile.TemporaryDirectory(prefix="psc-a5-") as directory:
+        fixture = Path(directory) / web_filename
+        fixture.write_text("Synthetic PSC A5 web upload.\n", encoding="utf-8")
+        print("A5 web test: Drive will open the synthetic test folder.")
+        print(f"Upload this local file using Drive's New > File upload: {fixture}")
+        webbrowser.open("https://drive.google.com/drive/folders/" + quote(folder_id, safe=""))
+        response = input("Press Enter after the upload finishes, or type skip to skip this check: ")
+        if response.strip().lower() == "skip":
+            print("A5 web test skipped.")
+            return
+        first_count = len(list_file(first, folder_id, web_filename))
+        second_count = len(list_file(second, folder_id, web_filename))
+        print(f"A5 web upload: client A matches={first_count}; client B matches={second_count}.")
+        visible_in_web = input("Is the file visible in the Drive website? Type yes or no: ")
+        print(f"A5 web upload: owner confirmed visible on the website={visible_in_web.strip().lower() == 'yes'}.")
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client_a", type=Path)
     parser.add_argument("client_b", type=Path)
     parser.add_argument("--client-c", type=Path, help="Desktop app JSON from a different Cloud project")
+    parser.add_argument("--a5", action="store_true", help="Run the Drive details checks after the E1 control")
     args = parser.parse_args()
     paths = [args.client_a, args.client_b]
     if args.client_c:
@@ -206,6 +278,10 @@ def main():
         print("A1 E1 desktop probe: client B could not see or read client A's file.")
     else:
         print("A1 E1 desktop probe: mixed or inconclusive result.")
+    if args.a5:
+        if not same_project_passed:
+            raise RuntimeError("A5 needs the same-project read control to pass.")
+        drive_details(first, second, folder_id, file_id, payload, run_id)
     if args.client_c:
         visible, status, matched = observe_file(tokens[2], "C", folder_id, filename, file_id, download, payload)
         if visible and matched:
