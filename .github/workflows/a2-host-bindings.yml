@@ -1,0 +1,69 @@
+name: A2 host bindings
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/a2-host-bindings.yml"
+      - "prototypes/a2-bindings/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a2-host-bindings-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: ${{ matrix.host }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: Swift
+            runner: macos-15
+          - host: Kotlin
+            runner: ubuntu-24.04
+          - host: C#
+            runner: windows-2025
+    defaults:
+      run:
+        working-directory: prototypes/a2-bindings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build Rust probe
+        run: |
+          rustc --version
+          cargo build --lib
+      - name: Generate and run Swift bindings
+        if: matrix.host == 'Swift'
+        run: |
+          swift --version
+          cargo run --features bindgen --bin a2-bindgen -- generate --language swift --out-dir generated src/a2_probe.udl
+          swiftc -I generated -Xcc -fmodule-map-file=generated/a2_probeFFI.modulemap \
+            -L target/debug -la2_probe -Xlinker -rpath -Xlinker "$PWD/target/debug" \
+            generated/a2_probe.swift hosts/Probe.swift -o generated/swift-probe
+          DYLD_LIBRARY_PATH="$PWD/target/debug" generated/swift-probe
+      - name: Generate and run Kotlin bindings
+        if: matrix.host == 'Kotlin'
+        run: |
+          kotlinc -version
+          cargo run --features bindgen --bin a2-bindgen -- generate --language kotlin --config uniffi.toml --out-dir generated src/a2_probe.udl
+          copy_plugin=org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy
+          mvn -B "$copy_plugin" -Dartifact=net.java.dev.jna:jna:5.17.0 -DoutputDirectory=generated/deps
+          mvn -B "$copy_plugin" -Dartifact=org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2 -DoutputDirectory=generated/deps
+          deps=generated/deps/jna-5.17.0.jar:generated/deps/kotlinx-coroutines-core-jvm-1.10.2.jar
+          kotlinc generated/uniffi/a2_probe/a2_probe.kt hosts/Probe.kt -cp "$deps" -include-runtime -d generated/kotlin-probe.jar
+          java "-Djna.library.path=$PWD/target/debug" -cp "generated/kotlin-probe.jar:$deps" ProbeKt
+      - name: Generate and run C# bindings
+        if: matrix.host == 'C#'
+        run: |
+          dotnet --list-sdks
+          cargo install --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.10.0+v0.29.4 uniffi-bindgen-cs
+          uniffi-bindgen-cs src/a2_probe.udl --config uniffi.toml
+          dotnet run --project hosts/csharp/Probe.csproj

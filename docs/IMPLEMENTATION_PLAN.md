@@ -54,7 +54,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 
 A1–A5 are throwaway experiments that settle decisions. They are not product code, and nothing in `prototypes/` is reused in Phase B.
 
-**A2/A8 readiness checked 2026-11-29:** A2 is a narrow binding validation under the owner's already-approved Rust direction; it tests the Swift, Kotlin and C# call paths and determines whether C# uses `uniffi-bindgen-cs` or the documented `csbindgen` fallback. It does not reopen the language decision and has no dependency on A0b or A8. A8 is unblocked by the merged A7 specification (PR #5); `spec/FIXTURES.md` and `spec/schemas/fixture.schema.json` define its format and validation contract. Neither `prototypes/a2-bindings/` nor `fixtures/` exists on `main` yet, so both tasks remain Ready and unstarted. A2 and A8 remain Sonnet tasks; ChatGPT performs A8-R after A8 is submitted.
+**A2/A8 readiness checked 2026-11-29.** PR #9 cleared the tier-C assignment for A2. A2 tests the Swift, Kotlin and C# call paths without A0b resources. A8 also belongs to tier C and waits for A6's architecture update. ChatGPT performs A8-R after A8 is submitted.
 
 **If A1 fails:** apply the owner's D5 choice, then continue. **If A2's C# path fails:** use `csbindgen` and record it.
 
@@ -237,6 +237,7 @@ Every PR ends with:
 - **A3 — Nextcloud WebDAV probe:** [PR #8](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8) merged 2026-11-29. GitHub Actions run [#46205677790](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46205677790) against Nextcloud **34.0.6.2** passed **21 checks**. It observed HTTP 401 for unauthenticated access, 404 for a missing file, 409 when creating below a missing parent, 412 for stale If-Match and MOVE with `Overwrite: F`, and 201 for MOVE to an absent destination. Parent collection ETags changed after child creation and content update. Stale writes and rejected MOVE preserved newer content. This confirms tested behavior on this Nextcloud version; other servers remain untested.
 
 - When a step's PR merges, mark it here with the PR link and date.
+- At the end of a major batch (for example a Phase A milestone, Design Freeze, a working sync route, or a release), refresh the root `README.md` with what landed, what was verified, and what comes next. Use the milestone's closing PR or the next docs PR. Keep individual task updates in `docs/TASK_BOARD.md`.
 - If an experiment or review changes the design, update `ARCHITECTURE.md` first (in its own PR), then continue.
 - New work becomes a new step with dependencies and a "done when". It is never added silently to another step.
 
@@ -247,7 +248,7 @@ This is a dependency-aware target sequence, not a promise that provider access, 
 
 | Window | Work | Gate / owner input |
 |---|---|---|
-| Days 1–4 | Finish fixture-contract correction in this PR; start A2 as a Rust-to-Swift/Kotlin/C# CI spike | Required CI passes; independent review recommended when risk warrants it |
+| Days 1–4 | Finish the fixture contract in PR #9 and run the A2 Rust host binding experiment in PR #10 | Required CI passes; independent review recommended when risk warrants it |
 | Days 1–7 (in parallel) | Owner completes A0b using the test-resource guide | Test accounts/app registrations exist; credentials remain outside the repository |
 | Days 5–12 | A4 GitHub experiment; A1 Drive E1 only when A0b is ready | Dedicated test resources; owner/Sonnet handles manual sign-in and live-provider steps |
 | Days 13–16 | A5 only if A1 passes; then A6 records A1–A5 outcomes | Architecture/spec changes follow measured results |

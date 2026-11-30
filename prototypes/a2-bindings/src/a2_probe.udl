@@ -1,0 +1,11 @@
+namespace a2_probe {
+    [Async, Throws=ProbeException]
+    i32 run_probe(i32 value, ProbeCallback callback);
+};
+
+callback interface ProbeCallback {
+    i32 transform(i32 value);
+};
+
+[Error]
+enum ProbeException { "Rejected" };

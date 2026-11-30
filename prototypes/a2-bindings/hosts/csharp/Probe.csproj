@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/a2_probe.cs" />
+    <None Include="../../target/debug/a2_probe.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
