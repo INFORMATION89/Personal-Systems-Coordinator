@@ -41,9 +41,15 @@ function New-ProbeCommit($Parent, $Entries, $Message) {
 }
 
 function Test-ProbeUploads {
-    $control = Invoke-GitHubApi POST '/git/blobs' @{ encoding = 'utf-8'; content = "Synthetic A4 upload control $suffix" }
-    Write-Output "Small Git blob control: HTTP $($control.Code); GitHub request ID present=$($control.GitHubRequestId)."
-    Require-Code $control 201 'Small Git blob control'
+    $controlBytes = [Text.Encoding]::UTF8.GetBytes("Synthetic A4 upload control $suffix")
+    $control = Invoke-GitHubApi POST '/git/blobs' @{
+        encoding = 'base64'
+        content = [Convert]::ToBase64String($controlBytes)
+    }
+    $controlHasObject = [bool]$control.Data.sha
+    Write-Output "Small Base64 Git blob control: HTTP $($control.Code); object returned=$controlHasObject; GitHub request ID present=$($control.GitHubRequestId)."
+    Require-Code $control 201 'Small Base64 Git blob control'
+    if (-not $controlHasObject) { throw 'Small Base64 control returned no blob SHA.' }
     foreach ($mb in @(10, 30, 60)) {
         $bytes = [byte[]]::new($mb * 1000000)
         [Random]::new(1042).NextBytes($bytes)
@@ -56,6 +62,9 @@ function Test-ProbeUploads {
             throw 'Stopped after access response; upload size remains unverified.'
         }
         if ($blob.Code -eq 429) { throw 'Stopped after a rate-limit response.' }
+        if ($mb -eq 10 -and ($blob.Code -ne 201 -or -not $blob.Data.sha)) {
+            throw 'Stopped after the 10 MB upload could not be verified.'
+        }
     }
 }
 
