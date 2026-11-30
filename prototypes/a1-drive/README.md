@@ -10,7 +10,17 @@ python3 probe.py "/path/to/client-a.json" "/path/to/client-b.json"
 
 Sign in to both clients with the same dedicated test account. The probe verifies that both sign-ins refer to the same account before writing. It creates one uniquely named folder and one synthetic text file in that account. The folder stays available for inspection. The probe prints a result and HTTP status without printing credentials, tokens, or account identities.
 
-Client A must list and read back its file as a control. Client B is tested by both listing and downloading it. If the result is mixed, or includes unexpected errors, investigate before drawing a design conclusion. This experiment does not test a different Google Cloud project or establish Android support.
+Client A must list and read back its file as a control. Client B is tested by both listing and downloading it. If the result is mixed, or includes unexpected errors, investigate before drawing a design conclusion. The two-client run covers the same project. Add `--client-c` for the cross-project comparison. The probe does not establish Android support.
+
+## Cross-project comparison (E3)
+
+Create one Desktop app OAuth client in a separate test project with the Drive API enabled. Add the same dedicated test account under the new project's External/Testing audience. Keep the three downloaded JSON files outside the repository.
+
+```sh
+python3 probe.py "/path/to/client-a.json" "/path/to/client-b.json" --client-c "/path/to/client-c.json"
+```
+
+Approve all three sign-ins as the same dedicated user. The run creates one fresh synthetic file. Client B is the same-project control, and Client C attempts to list and download the exact same file from the separate project. An empty listing and HTTP 404 for Client C show isolation in this case when Client B succeeded. Other errors or partial visibility are inconclusive. Save the Client B, Client C, and E3 result lines without paths or account details.
 
 ## Live desktop result, 2026-11-30
 
