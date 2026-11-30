@@ -20,12 +20,12 @@
 | A0b | Create test Google project, two OAuth clients, test accounts, test GitHub App and test repository | Owner | **Ready** | — | — |
 | A7 | Spec files: JSON Schemas, CONFIG, ERRORS, FIXTURES | C | Done | — | #5 |
 | A3 | WebDAV probe, run in CI against Nextcloud | C | Done | — | #8 |
-| A2 | Rust host-binding feasibility experiment (Swift, Kotlin, C#); Rust is already selected | C | In review | CI results | #10 |
+| A2 | Rust host-binding feasibility experiment (Swift, Kotlin, C#); Rust is already selected | C | In review | Owner merge | #10 |
 | A4 | GitHub experiment (first online route) | S | Waiting | A0b (test GitHub App and repository) | — |
 | A1 | Google Drive experiment E1 (for version 1.1) | S | Waiting | A0b (test Google project) | — |
 | A5 | Google Drive details (only if A1 passes) | S | Waiting | A1 | — |
 | A6 | Update ARCHITECTURE.md with A1–A5 results | S | Waiting | A1–A5 | — |
-| A8 | Deterministic sync scenario files and CI schema validation | C | Waiting | PR #9 fixture contract and A6 architecture update | — |
+| A8 | Deterministic sync scenario files and CI schema validation | C | Waiting | A6 architecture update | — |
 | A8-R | Second review of the A8 scenarios | C | Waiting | A8 | — |
 | R1 | Design review: architecture, spec and scenarios | C | Waiting | A6, A8 | — |
 | Freeze | Design Freeze | Owner | Waiting | R1 | — |
