@@ -24,13 +24,13 @@
 | A4 | GitHub experiment (first online route) | C (owner-authorized) | Done | — | #12, #13 |
 | A1 | Google Drive experiment (for version 1.1) | C (owner-authorized) | Done | — | #14 |
 | A5 | Google Drive details | S (balanced model) | Done | — | #15 |
-| A6 | Update ARCHITECTURE.md with A1–A5 results | S (balanced model) | In review | Design review of the proposed changes | #16 |
-| A8 | Deterministic sync scenario files and CI schema validation | C | Waiting | A6 architecture update | — |
+| A6 | Update ARCHITECTURE.md with A1–A5 results | S (balanced model) | Done | — | #16 |
+| A8 | Deterministic sync scenario files and CI schema validation | C | In review | Fixture and checker review | — |
 | A8-R | Second review of the A8 scenarios | C | Waiting | A8 | — |
 | R1 | Design review: architecture, spec and scenarios | C | Waiting | A6, A8 | — |
 | Freeze | Design Freeze | Owner | Waiting | R1 | — |
 
-**Readiness checked 2026-11-30.** A1–A5 experiment evidence is on `main`. A8 follows the A6 architecture update. A8-R follows the fixture suite.
+**Readiness checked 2026-11-30.** A1–A5 experiment evidence is on `main`. The A6 architecture update merged and unblocked A8. A8-R follows the fixture suite.
 
 ## Phase B — Build (first release)
 

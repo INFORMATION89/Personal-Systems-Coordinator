@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "row_9_edit_beats_remote_delete",
+  "title": "Local edits survive a tombstone",
+  "covers": [
+    "ARCHITECTURE §5.1 row 9 (local edit wins)",
+    "RULES §5.1"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {},
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/a.md": "local edit"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        }
+      }
+    },
+    "tombstones": [
+      {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb02",
+        "path": "notes/a.md",
+        "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+        "deleted_at": "2026-01-01T12:00:00Z"
+      }
+    ]
+  },
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/a.md": {
+        "content": "local edit"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/a.md": "local edit"
+        },
+        "last_error": null
+      }
+    },
+    "invariants": [
+      "no_data_loss"
+    ]
+  }
+}
