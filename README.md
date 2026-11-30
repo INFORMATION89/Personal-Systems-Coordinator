@@ -52,7 +52,7 @@ Open questions are settled by the Phase A experiments in the [Implementation pla
 - Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
 - Decided: Rust; macOS first, then Android; GitHub and local-folder routes in the first release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
 - Verified in stand-alone experiments: [Rust host bindings](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10), [Nextcloud behavior](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8), [GitHub sync and uploads](prototypes/a4-github/README.md), and [Google Drive access](prototypes/a5-drive/README.md).
-- Next: review the design updates and build the deterministic offline scenarios. Product implementation starts after the owner records Design Freeze in the [implementation plan](docs/IMPLEMENTATION_PLAN.md).
+- Next: review the design updates and build the deterministic offline scenarios. Product implementation starts after the owner records Design Freeze in the [decision register](docs/DECISIONS.md).
 - An independent design review (R1) by ChatGPT, and a security review (R2) by Claude Opus before release, are planned.
 
 ## Non-goals
