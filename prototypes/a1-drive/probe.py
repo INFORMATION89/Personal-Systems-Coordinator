@@ -136,7 +136,7 @@ def observe_file(token, label, folder_id, filename, file_id, download, payload):
     print(f"Client {label}: listed={visible}; download HTTP {status}; content matched={matched}.")
     return visible, status, matched
 
-def drive_details(first, second, folder_id, file_id, payload, run_id):
+def drive_details(first, second, file_id, payload):
     encoded_id = quote(file_id, safe="")
     fresh = {"Cache-Control": "no-cache"}
     metadata_url = DRIVE + "/files/" + encoded_id + "?fields=sha256Checksum"
@@ -185,6 +185,7 @@ def drive_details(first, second, folder_id, file_id, payload, run_id):
                 else:
                     print(f"A5 stale If-Match: HTTP {status}; newer bytes preserved={actual == fresh_bytes}; stale bytes present={actual == candidate}.")
 
+def check_web_upload(first, second, folder_id, run_id):
     web_filename = f"psc-a5-web-{run_id}.txt"
     with tempfile.TemporaryDirectory(prefix="psc-a5-") as directory:
         fixture = Path(directory) / web_filename
@@ -192,22 +193,28 @@ def drive_details(first, second, folder_id, file_id, payload, run_id):
         print("A5 web test: Drive will open the synthetic test folder.")
         print(f"Upload this local file using Drive's New > File upload: {fixture}")
         webbrowser.open("https://drive.google.com/drive/folders/" + quote(folder_id, safe=""))
-        response = input("Press Enter after the upload finishes, or type skip to skip this check: ")
-        if response.strip().lower() == "skip":
-            print("A5 web test skipped.")
+        print(f"Wait for {web_filename} to appear in the Drive folder. The existing probe-*.txt is the API-created control.")
+        observed = input("Type the exact name of the new file shown in Drive, or type skip: ").strip()
+        if observed != web_filename:
+            print("A5 web test unverified: the exact browser upload was not confirmed.")
             return
-        first_count = len(list_file(first, folder_id, web_filename))
-        second_count = len(list_file(second, folder_id, web_filename))
-        print(f"A5 web upload: client A matches={first_count}; client B matches={second_count}.")
-        visible_in_web = input("Is the file visible in the Drive website? Type yes or no: ")
-        print(f"A5 web upload: owner confirmed visible on the website={visible_in_web.strip().lower() == 'yes'}.")
+        for attempt in range(3):
+            first_count = len(list_file(first, folder_id, web_filename))
+            second_count = len(list_file(second, folder_id, web_filename))
+            print(f"A5 web upload: browser confirmed=True; attempt={attempt + 1}; client A matches={first_count}; client B matches={second_count}.")
+            if first_count and second_count:
+                break
+            if attempt < 2:
+                time.sleep(2)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client_a", type=Path)
     parser.add_argument("client_b", type=Path)
     parser.add_argument("--client-c", type=Path, help="Desktop app JSON from a different Cloud project")
-    parser.add_argument("--a5", action="store_true", help="Run the Drive details checks after the E1 control")
+    a5_mode = parser.add_mutually_exclusive_group()
+    a5_mode.add_argument("--a5", action="store_true", help="Run all Drive details checks after the E1 control")
+    a5_mode.add_argument("--a5-web-only", action="store_true", help="Run only the browser-upload check after the E1 control")
     args = parser.parse_args()
     paths = [args.client_a, args.client_b]
     if args.client_c:
@@ -278,10 +285,12 @@ def main():
         print("A1 E1 desktop probe: client B could not see or read client A's file.")
     else:
         print("A1 E1 desktop probe: mixed or inconclusive result.")
-    if args.a5:
+    if args.a5 or args.a5_web_only:
         if not same_project_passed:
             raise RuntimeError("A5 needs the same-project read control to pass.")
-        drive_details(first, second, folder_id, file_id, payload, run_id)
+        if args.a5:
+            drive_details(first, second, file_id, payload)
+        check_web_upload(first, second, folder_id, run_id)
     if args.client_c:
         visible, status, matched = observe_file(tokens[2], "C", folder_id, filename, file_id, download, payload)
         if visible and matched:
