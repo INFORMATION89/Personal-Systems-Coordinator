@@ -97,6 +97,10 @@ A first pass, for Commonplace to confirm (WP10 in the [Research plan](RESEARCH_P
 
 Commonplace explicitly requires that no note, attachment, location, credential or private-space content is shared with another app merely because both apps use PSC.
 
+## Resolving a note conflict in v1
+
+Commonplace previews the workspace note and the conflict copy. Show device labels where available. The user can keep the workspace version, use the conflict copy as the main note, keep both as separate notes, or decide later. If both become standalone notes, give the second note its own ID so links to the original still point to the original note. Preserve both files while the choice is pending. Other files can keep syncing.
+
 ## What Commonplace expects from PSC
 
 From `PREPLAN.md` §6.4:
