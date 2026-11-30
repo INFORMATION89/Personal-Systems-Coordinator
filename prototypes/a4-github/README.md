@@ -12,6 +12,8 @@ $testRepository = Read-Host 'Dedicated private repository (owner/name)'
 
 Approve the device code in the test account. The script keeps the resulting token in memory and prints the check results. It verifies the authenticated user, exact private repository, push permission, and empty history before writing. It leaves the synthetic commits and experiment branch in the test repository. If non-default initialization is rejected, the fallback creates one seed commit on the test repository's default branch and then creates the experiment branch. A full rerun needs a fresh empty test repository. Add `-UploadsOnly` to reuse the same private test repository for the size checks after the experiment branch exists.
 
+For the size follow-up, run with `-UploadsOnly` from a different authorized workstation or runner. A small Base64 blob must be created before the 10 MB request. The 30 MB and 60 MB requests are sent only after the 10 MB request returns HTTP 201 with a blob SHA. Record the HTTP status for each attempted size and whether a blob SHA was returned.
+
 The probe measures bootstrap, a two-file single commit, stale branch-tip rejection with force disabled, ordinary versus no-cache reads after a write, commit comparison against 301 changed paths, and raw Git Blob API submissions at 10, 30 and 60 decimal MB. The bulk compare case and the size checks create Git objects without adding those objects to the experiment branch's history.
 
 ## Live results
