@@ -5,7 +5,7 @@ These Phase A inputs record expected behavior for the future engine. Validate th
 | Requirement | Scenarios |
 | --- | --- |
 | All nine rows of the three-way comparison | `row_1_unchanged` through `row_9_edit_beats_remote_delete` |
-| Conflict naming and convergence | `row_5_conflict_converges` |
+| Conflict naming, collision safety and convergence after interruption | `row_5_conflict_converges`, `conflict_copy_upload_interrupted`, `conflict_copy_checkpoint_interrupted` |
 | Rejected conditional write and reclassification | `stale_upload_conflict` |
 | Explicit deletion and complete or partial listings without a tombstone | `row_7_tombstone`, `missing_without_tombstone`, `partial_listing_keeps_local` |
 | Tombstone expiry and safe stale-device reconcile | `expired_tombstone_resurrects` |

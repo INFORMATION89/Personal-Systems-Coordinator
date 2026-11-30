@@ -1,6 +1,6 @@
 # Decision Register
 
-**Last updated:** 2026-11-29
+**Last updated:** 2026-11-30
 
 This register separates the direction already agreed in product discussions from technical questions that remain open. A research finding is not automatically a decision.
 
@@ -21,11 +21,13 @@ This register separates the direction already agreed in product discussions from
 | First online route (D5) | GitHub first; Google Drive follows if experiment E1 passes | Agreed (2026-11-28) |
 | License (D6) | Apache-2.0 for PSC. Clean-room policy option B: code may be copied from permissively licensed projects (MIT, Apache-2.0, BSD and similar) with notices kept in THIRD_PARTY_NOTICES.md; never from copyleft, MPL or unclear sources. No formal two-step clean-room process | Agreed (2026-11-28) |
 | Repository (D7) | Public, open source, so users can see how their data is processed | Agreed (2026-11-28); the owner changes the visibility on GitHub |
+| File conflicts in v1 | PSC syncs both versions. The consuming app lets the user keep the workspace version, use the conflict copy, keep both, or decide later. Automatic merging is deferred. See ARCHITECTURE.md §5.3. | Agreed (2026-11-30) |
+| GitHub file size | 30,000,000 bytes (30 MB) per file on the GitHub route. | Owner approved (2026-11-30) |
 | Design Freeze | No product code until all decisions for the first viable product are made (IMPLEMENTATION_PLAN.md Phase A). | Agreed (2026-11-28) |
 | AI usage | ChatGPT/Codex is the primary contributor for CI-verifiable coding and documentation during the owner's one-month ChatGPT Plus period (2026-11-29 to 2026-12-29); the plan is finite and is not assumed unlimited. Claude Code Sonnet reviews every ChatGPT PR and handles owner-device, credential, test-account, and live-provider work; Opus is reserved for security/design review or owner request. No AI-generated art (icons, mockups and suggestions allowed); structural choices are presented with pros and cons. | Agreed at owner request (2026-11-29) |
 | Provider registrations | One family-level registration per provider (Google Cloud project, Apple team, Entra app, Dropbox app, GitHub App), owned by the owner and registered as **Personal Systems Coordinator**. Google's shared workspace still depends on experiments E1/E2. | Agreed (2026-11-28) |
 | First release scope | GitHub and local-folder routes, on macOS and Android. WebDAV, Google Drive and Windows follow in version 1.1. At launch, self-hosting is the folder route (desktop); WebDAV restores self-hosting from phones in 1.1. | Agreed (2026-11-28) |
-| First-release providers | Google Drive, GitHub and self-hosted (WebDAV and the user-selected folder). Dropbox, OneDrive, iCloud and others are deferred, not rejected; the owner judged more options too much for average users. | Agreed (2026-11-28) |
+| Later providers | WebDAV and Google Drive are planned for v1.1. Drive remains subject to its safety checks. Dropbox, OneDrive, iCloud and other providers are deferred. | Agreed (2026-11-28) |
 | Minimum providers | Google Drive and GitHub are the accepted minimum, alongside the always-available user-selected folder. Further providers are ordered in research/PROVIDER_CANDIDATES.md for owner review. | Agreed minimum (2026-11-28) |
 | Self-hosting | Self-hosted storage (user-selected folder, WebDAV, later self-hosted Git) always remains available; no managed provider is ever the only option. | Agreed (2026-11-28) |
 | GitHub | Considered as an optional provider for Commonplace, following Konode's single-private-repository model; a PSC GitHub App is the preferred route to evaluate. | Research direction (2026-11-28) |
@@ -55,7 +57,7 @@ This register separates the direction already agreed in product discussions from
 - Whether Google Drive, iCloud Drive, OneDrive, Dropbox, WebDAV, GitHub or local folders can share one abstraction without unacceptable limitations.
 - For Google Drive: whether one family project can share a workspace across apps and platforms (experiments E1/E2).
 - Shared folder layout, file formats and manifest format.
-- Sync transport, change journal and conflict resolution algorithms.
+- Sync transport and change journal. Content-aware merge strategies beyond the v1 whole-file conflict decision are open.
 - Whether a later version adds optional end-to-end encryption (none in v1).
 - Data categories eligible for synchronization in each application (within the Markdown/image/JSON limit).
 - Background-sync expectations on each platform.
