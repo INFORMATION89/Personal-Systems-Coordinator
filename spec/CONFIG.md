@@ -53,7 +53,8 @@ These values are supplied by the host application at startup (`ARCHITECTURE.md` 
 | `tombstone_retention_days` | integer | `90` | days | Keeps deletion tombstones for 90 days; devices offline longer perform a safe full reconcile rather than applying unverified deletions (§5.4). |
 | `mass_delete_percent_threshold` | integer | `25` | percent (`1..=100`) | Pauses sync with `confirmation_required` if a cycle would delete more than 25% of an app's files (§5.4). |
 | `mass_delete_count_threshold` | integer | `50` | files | Pauses sync with `confirmation_required` if a cycle would delete more than 50 files (§5.4). |
-| `max_file_size_bytes` | integer | `52428800` | bytes (50 MiB) | Provisional upper bound per synced file (§9.2); subject to confirmation/adjustment after GitHub experiment `A4` (`IMPLEMENTATION_PLAN.md` §2). |
+| `max_file_size_bytes` | integer | `52428800` | bytes (50 MiB) | Default per-file ceiling where no lower route ceiling applies (§9.2). |
+| `github_max_file_size_bytes` | integer | `30000000` | bytes (30 MB) | GitHub-specific per-file ceiling. Apply the lower of this ceiling and `max_file_size_bytes`. This is the largest successful blob creation in A4 (§11). |
 
 ---
 

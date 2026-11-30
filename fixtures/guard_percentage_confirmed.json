@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "id": "guard_percentage_confirmed",
+  "title": "Explicit confirmation completes the percentage deletion",
+  "covers": [
+    "ARCHITECTURE §5.4",
+    "RULES §5.8"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {
+      "notes/a.md": {
+        "content": "base",
+        "revision": "r1"
+      },
+      "notes/b.md": {
+        "content": "keep one",
+        "revision": "r1"
+      },
+      "notes/c.md": {
+        "content": "keep two",
+        "revision": "r1"
+      },
+      "notes/d.md": {
+        "content": "base",
+        "revision": "r1"
+      }
+    },
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/a.md": "base",
+          "notes/b.md": "keep one",
+          "notes/c.md": "keep two",
+          "notes/d.md": "base"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          },
+          "notes/b.md": {
+            "content_hash": "sha256:d83955c9b50db2725387727ab6096dbdd2ec117299a33b98cd93a929d77d690f",
+            "revision": "r1"
+          },
+          "notes/c.md": {
+            "content_hash": "sha256:7cbf11fbe7cd8fcf2444a45a0fb580ffcd8d391e464045c045564afec52a42d6",
+            "revision": "r1"
+          },
+          "notes/d.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        },
+        "checkpoint": "before-delete"
+      }
+    }
+  },
+  "operations": [
+    {
+      "op": "local_delete",
+      "device": "mac",
+      "path": "notes/a.md"
+    },
+    {
+      "op": "local_delete",
+      "device": "mac",
+      "path": "notes/b.md"
+    },
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": "confirmation_required"
+    },
+    {
+      "op": "confirm_pending_deletions",
+      "device": "mac"
+    },
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/c.md": {
+        "content": "keep two"
+      },
+      "notes/d.md": {
+        "content": "base"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/c.md": "keep two",
+          "notes/d.md": "base"
+        },
+        "last_error": null
+      }
+    },
+    "tombstones_count": 2
+  }
+}

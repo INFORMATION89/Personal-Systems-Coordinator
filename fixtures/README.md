@@ -1,0 +1,20 @@
+# PSC offline sync scenarios
+
+These Phase A inputs record expected behavior for the future engine. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. It does not execute a sync. B1 adds the runner.
+
+| Requirement | Scenarios |
+| --- | --- |
+| All nine rows of the three-way comparison | `row_1_unchanged` through `row_9_edit_beats_remote_delete` |
+| Conflict naming, collision safety and convergence after interruption | `row_5_conflict_converges`, `conflict_copy_upload_interrupted`, `conflict_copy_checkpoint_interrupted` |
+| Rejected conditional write and reclassification | `stale_upload_conflict` |
+| Explicit deletion and complete or partial listings without a tombstone | `row_7_tombstone`, `missing_without_tombstone`, `partial_listing_keeps_local` |
+| Tombstone expiry and safe stale-device reconcile | `expired_tombstone_resurrects` |
+| Mass deletion percentage and count triggers; explicit confirmation | `guard_percentage_*`, `guard_count_*` (count uses an override to isolate the branch) |
+| Newer format rejected and unknown metadata preserved | `newer_format_refuses_writes` |
+| Same-cycle rename uses a move; route mismatch is refused | `rename_uses_move`, `route_mismatch` |
+| Crash, retry, duplicate delivery and lost cursor | `crash_before_checkpoint`, `crash_recovery`, `duplicate_listing`, `lost_cursor_full_reconcile` |
+| Offline, revoked sign-in and access, throttling, 503, quota and cancellation | `fault_*` |
+
+Fixtures use synthetic text, fixed IDs and a fake clock. Error fixtures disable retries so a single injected fault can reach the asserted result. Paths in the expected file maps are exact when a map is provided. Omitted assertion fields are unconstrained.
+
+The checker uses [jsonschema 4.26.0](https://pypi.org/project/jsonschema/4.26.0/), MIT, maintained by the Python JSON Schema project and distributed as a 90.6 kB platform-independent wheel for Python 3.10+. Its pinned transitive packages in the requirements file report MIT licenses. These dependencies are for fixture validation only, outside the PSC runtime.

@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "lost_cursor_full_reconcile",
+  "title": "A lost cursor falls back to a safe reconcile",
+  "covers": [
+    "RULES §10.2",
+    "ARCHITECTURE §5.2"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {
+      "notes/a.md": {
+        "content": "remote edit",
+        "revision": "r2"
+      }
+    },
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/a.md": "base"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        },
+        "checkpoint": "old-cursor"
+      }
+    }
+  },
+  "faults": [
+    {
+      "id": "lost",
+      "on_action": "list",
+      "fault": "lost_cursor"
+    }
+  ],
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/a.md": {
+        "content": "remote edit"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/a.md": "remote edit"
+        },
+        "last_error": null
+      }
+    },
+    "invariants": [
+      "no_data_loss"
+    ]
+  }
+}

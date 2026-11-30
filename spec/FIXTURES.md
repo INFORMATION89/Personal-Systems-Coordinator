@@ -42,18 +42,20 @@ Step `A8` writes deterministic, offline scenarios under `fixtures/` using this f
 - `tombstones`: initial tombstone records `{ "device_id", "path", "content_hash", "deleted_at" }`.
 - `devices`: map of `<device-key> -> { "device_id" (uuid), "label", "platform", "bound_route", "local_files", "base_state", "checkpoint" }`.
 - `base_state`: map of path to `{ "content_hash": "sha256:<64 lowercase hex>", "revision": "<non-empty revision>" }`, representing the device's last-known common version.
+- `last_sync_at`: optional UTC time of the last completed sync, for scenarios that compare device age with retention.
 - `checkpoint`: an opaque string or `null`; fixtures compare it only for equality and must not encode provider-specific cursor formats.
 
 ---
 
 ## 4. Fault injection (`faults`)
 
-Each fault entry is consumed by the first matching adapter action during the scenario; `occurrence` counts matching actions from the start of the scenario. A fault is injected before that action changes remote state. `partial_listing` and `lost_cursor` apply only to `list`; `crash_process` simulates process interruption at the matching action; `cancel_token` returns the normal cancellation result. Each fault entry specifies:
+Each fault entry is consumed by the first matching adapter action during the scenario; `occurrence` counts matching actions from the start of the scenario. A fault is injected before that action changes remote state. `partial_listing`, `lost_cursor`, and `duplicate_listing` apply only to `list`; a `partial_listing` supplies `omitted_paths` and marks the result incomplete; `duplicate_listing` repeats each visible entry in the result; `crash_process` simulates process interruption at the matching action; `cancel_token` returns the normal cancellation result. Each fault entry specifies:
 - `id`: unique fault label within the scenario.
 - `on_action`: `"list"`, `"get"`, `"put"`, `"delete"`, `"move"`, `"checkpoint"`, or `"any"`.
 - `path`: optional path filter (omit to match any path).
 - `occurrence`: `1`-based call count on which to trigger (default `1`).
-- `fault`: one of `offline`, `auth_expired`, `rate_limited`, `quota_exceeded`, `permission_denied`, `provider_5xx`, `precondition_failed`, `partial_listing`, `lost_cursor`, `crash_process`, `cancel_token`.
+- `fault`: one of `offline`, `auth_expired`, `rate_limited`, `quota_exceeded`, `permission_denied`, `provider_5xx`, `precondition_failed`, `partial_listing`, `lost_cursor`, `duplicate_listing`, `crash_process`, `cancel_token`.
+- For a `precondition_failed` content write with a `path`, optional `concurrent_content` replaces that remote file with a fresh revision immediately before the stale write is rejected. The attempted stale bytes never land.
 - Optional `retry_after_seconds` (for `rate_limited`) or `http_status` (for `provider_5xx`).
 
 ---
@@ -72,19 +74,21 @@ Supported `op` values:
 - `connect_route`: `{ "op": "connect_route", "device": "mac", "route": "github", "expect_error": "route_mismatch" }`
 - `cancel_sync`: `{ "op": "cancel_sync", "device": "mac" }` (requests cancellation before the following `sync`; cancellation during an in-flight sync is injected with a `cancel_token` fault).
 
-The schema defines the required fields for each operation and rejects extra fields. `sync.expect_error` is the error expected from that operation; the same result must be asserted in `expected.devices.<key>.last_error`.
+The schema defines the required fields for each operation and rejects extra fields. `sync.expect_error` is the error expected from that operation; the final result, when asserted, must match the last sync or route connection for that device. Earlier operation errors can differ from the final status.
 
 ---
 
 ## 6. Expected outcomes (`expected`)
 
-- `remote_files`: map of expected `path -> { "content": "..." }` on the remote.
-- `devices.<key>.local_files`: map of expected `path -> "<content>"` on that device.
+- `remote_files`: exact map of expected `path -> { "content": "..." }` on the remote.
+- `devices.<key>.local_files`: exact map of expected `path -> "<content>"` on that device.
 - `devices.<key>.conflicts`: expected conflict copy paths reported by `list_conflicts()`.
 - `devices.<key>.last_error`: expected error code (from `spec/ERRORS.md`) or `null`.
 - `devices.<key>.last_report`: expected counts/flags in `SyncReport`.
 - `devices.<key>.checkpoint`: expected opaque checkpoint value or `null` after the scenario.
 - `devices.<key>.base_state`: optional expected common-state map after the scenario.
+- `remote_metadata`: optional expected JSON objects by workspace path. Assert exact contents for the named objects only.
+- `adapter_action_counts`: optional expected counts for the listed user-content actions across the scenario. Count attempts, including rejected or interrupted calls. Workspace metadata operations are excluded. Omitted actions are not asserted.
 - `tombstones_count`: optional expected number of active tombstones.
 - `invariants`: optional named invariants, using the names defined by the A8 checker (initial set: `no_data_loss`, `checkpoint_not_advanced_on_error`, `idempotent_duplicate_delivery`, `unknown_metadata_preserved`). The checker must reject an unknown invariant name.
 

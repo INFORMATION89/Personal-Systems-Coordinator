@@ -226,7 +226,8 @@ The host app decides **when** to sync: on app start, after edits (debounced), on
 
 When both sides changed the same file differently:
 - The version **already in the workspace keeps the original name.**
-- The local version is saved next to it as **`<name> (conflict <device label> <YYYY-MM-DD HHmm>).<ext>`** and uploaded like any other new file.
+- Before replacing the local original, durably save its edit as **`<name> (conflict <device label> <YYYY-MM-DD HHmm>).<ext>`** and record the chosen path for retry. Upload the copy using create-if-absent semantics. When a name is already taken by another file, keep that file and try a numeric suffix inside the parentheses, starting at `2` and taking the first available number. For example, `note (conflict Mac 2026-01-01 1200 2).md`.
+- On retry, reuse the recorded path even if the clock has advanced. If the recorded remote copy already contains the pending edit, reuse it. If a different file took the path, preserve that file and record a new available name before retrying.
 - Both devices end up with both files. PSC reports the original and conflict-copy paths through `list_conflicts()`. Unresolved conflicts do not block sync for other files.
 - The consuming app presents both versions and lets the user keep the workspace version, use the conflict copy as the original, keep both as separate files, or decide later. Use ordinary edits, moves and explicit deletes to apply a choice. When replacing the original, save the chosen content before removing the conflict copy. If either version has changed since review, show the current versions before applying the choice.
 - V1 resolves conflicts at the whole-file level. Line-by-line and automatic merging are deferred.
@@ -368,7 +369,7 @@ Thin provider clients are written in-house only where no maintained library cove
 
 ### 9.2 No hard-coded values
 
-Every limit, interval, threshold, file type and name pattern is a named configuration value, with a default, a unit and a reason, documented in one place (`psc-core` configuration module and `spec/CONFIG.md`). Defaults in this document: tombstone retention 90 days; mass-deletion guard 25% or 50 files; provisional maximum file size as defined in `spec/CONFIG.md` (see the GitHub recommendation in §11); allowed types and ignore list as in §3.
+Every limit, interval, threshold, file type and name pattern is a named configuration value, with a default, a unit and a reason, documented in one place (`psc-core` configuration module and `spec/CONFIG.md`). Defaults in this document: tombstone retention 90 days; mass-deletion guard 25% or 50 files; maximum file sizes by route as defined in `spec/CONFIG.md`; allowed types and ignore list as in §3.
 
 ### 9.3 Guardrails (enforced in CI)
 
@@ -413,6 +414,6 @@ PSC has no UI, but its behaviour must let apps follow each platform's rules:
 | A4: GitHub ([sync](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/12), [sizes](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/13)) | Non-default branch bootstrap succeeded. Two files landed in one commit. A divergent ref update received HTTP 422 and preserved the winner. Compare showed 300 of 301 paths; a complete tree read showed all 301. The Mac probe created 10 MB and 30 MB blobs, while 60 MB received HTTP 422. | Exact size ceiling, the cause of the rejected large requests and intermittent stale reads. Blob creation was tested separately from a commit and download. |
 | [A5: Drive details](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/15) | The SHA-256 checksum matched. Metadata and media reads had no strong ETag, so the conditional PATCH was skipped. A browser-uploaded file was visible by exact name in Drive, while both clients found zero matches in three listings. | A verified atomic condition for writing over an existing file, delayed indexing and visibility after explicit file selection. |
 
-**Proposed for review:** use 30,000,000 bytes per file as a conservative starting cap for the GitHub route. It is the largest verified successful blob creation in A4. Keep `spec/CONFIG.md` provisional until the cap is confirmed during design review. A4 measured a single blob request, so the result places no tested bound on the combined files in a sync cycle.
+**Approved on 2026-11-30:** cap GitHub at 30,000,000 bytes per file. A4 verified blob creation at that size. It measured a single request, so it provides no tested bound on the combined files in a sync cycle.
 
 **Drive safety before write support:** verify an atomic precondition on the supported update path before allowing in-place overwrites. A locally checked checksum or revision can change between the read and the write. For files uploaded through the website, design around explicit access and verify that path before promising import support. The first-release provider choices remain as recorded in `DECISIONS.md`.

@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "id": "row_7_tombstone",
+  "title": "A remote tombstone confirms a local deletion",
+  "covers": [
+    "ARCHITECTURE §5.1 row 7 (confirmed remote deletion)",
+    "ARCHITECTURE §5.4"
+  ],
+  "config_overrides": {
+    "mass_delete_percent_threshold": 100,
+    "mass_delete_count_threshold": 50
+  },
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {},
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/a.md": "base"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        }
+      }
+    },
+    "tombstones": [
+      {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb02",
+        "path": "notes/a.md",
+        "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+        "deleted_at": "2026-01-01T12:00:00Z"
+      }
+    ]
+  },
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {},
+    "devices": {
+      "mac": {
+        "local_files": {},
+        "last_error": null
+      }
+    },
+    "tombstones_count": 1
+  }
+}

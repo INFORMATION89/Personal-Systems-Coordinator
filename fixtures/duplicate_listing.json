@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "duplicate_listing",
+  "title": "Repeated delivery of the same revision adds no duplicate",
+  "covers": [
+    "RULES §5.6",
+    "RULES §10.2"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {
+      "notes/a.md": {
+        "content": "base",
+        "revision": "r1"
+      }
+    },
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {},
+        "base_state": {}
+      }
+    }
+  },
+  "faults": [
+    {
+      "id": "duplicate",
+      "on_action": "list",
+      "fault": "duplicate_listing"
+    }
+  ],
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    },
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/a.md": {
+        "content": "base"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/a.md": "base"
+        },
+        "last_error": null
+      }
+    },
+    "adapter_action_counts": {
+      "put": 0
+    },
+    "invariants": [
+      "idempotent_duplicate_delivery"
+    ]
+  }
+}

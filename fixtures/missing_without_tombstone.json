@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "missing_without_tombstone",
+  "title": "A complete listing without a tombstone never deletes locally",
+  "covers": [
+    "ARCHITECTURE §5.4",
+    "RULES §5.3"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {},
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/a.md": "base"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        }
+      }
+    }
+  },
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/a.md": "base"
+        }
+      }
+    },
+    "invariants": [
+      "no_data_loss"
+    ]
+  }
+}
