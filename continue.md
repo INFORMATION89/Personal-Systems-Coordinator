@@ -11,7 +11,7 @@ Updated 2026-11-30. Use the [task board](docs/TASK_BOARD.md) and [implementation
 ## Resume here
 
 1. Review PR #13. In A6, consider a conservative GitHub upload cap of 30,000,000 bytes for v1, the largest size verified by A4. The 60 MB rejection leaves the exact provider ceiling undetermined.
-2. A1 can proceed independently once the [Google test setup](docs/agent-guides/TEST_RESOURCES_FOR_OWNER.md) is ready. A5 follows only if A1 passes.
+2. A1 merged in [PR #14](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/14). A5's checksum, revision and browser-upload observations are in [PR #15](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/15). A6 is drafted in [PR #16](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/16).
 3. Fold the Phase A findings into the design in A6, then build the A8 offline fixture suite from the updated specification.
 
 Keep account identifiers and credentials out of repository handoff notes. Record evidence in the experiment report and refresh the main README at major milestones.
