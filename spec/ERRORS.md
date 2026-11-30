@@ -29,7 +29,7 @@
 | `route_mismatch` | `expected_route: string`, `requested_route: string` | No | Workspace is already bound to a different route in `psc-state` (§5.6). | Refuse combining routes; offer to disconnect first or use the bound route. |
 | `folder_name_conflict` | `folder: string`, `owner_app_id: string` | No | App tried to register a `folder` name already claimed by another app in `PSC/apps/` (§3 rule 4). | Fix app configuration or choose a different folder name. |
 | `public_repo_rejected` | — | No | User selected a public GitHub repository; PSC refuses public repositories (§3 table, §7). | Ask the user to select or create a **private** repository. |
-| `file_too_large` | `path: string`, `size_bytes: u64`, `max_bytes: u64` | No | A local or remote file exceeds `max_file_size_bytes` (`spec/CONFIG.md` §4). | Inform the user which file exceeded the size limit (skip or resize it). |
+| `file_too_large` | `path: string`, `size_bytes: u64`, `max_bytes: u64` | No | A local or remote file exceeds the effective per-file limit for the active route (`spec/CONFIG.md` §4). | Inform the user which file exceeded the size limit (skip or resize it). |
 
 ### Lifecycle, configuration, and local storage errors
 
