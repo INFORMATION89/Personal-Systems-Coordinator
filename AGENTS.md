@@ -34,7 +34,7 @@ Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). **
 
 ## Current phase
 
-**Phase A: Decide. No product code until Design Freeze** (`docs/IMPLEMENTATION_PLAN.md` §2). The design is in `docs/ARCHITECTURE.md`. The owner's decisions D1–D7 are answered (Rust, macOS first, Android, plain files, GitHub first, Apache-2.0, public repository). A3 (WebDAV probe) and A7 (spec files) are complete. A2 (Rust host bindings), A4 (GitHub), A1/A5 (Drive), A6 (architecture update), and A8 (scenario suite) remain in Phase A. Rust is selected; host-language binding details remain under evaluation. The one-month ChatGPT/Codex assignments are in `docs/IMPLEMENTATION_PLAN.md` §3a.
+**Phase A: Decide. No product code until Design Freeze** (`docs/IMPLEMENTATION_PLAN.md` §2). The design is in `docs/ARCHITECTURE.md`. The owner's decisions D1–D7 are answered (Rust, macOS first, Android, plain files, GitHub first, Apache-2.0, public repository). A2 (Rust host bindings), A3 (WebDAV probe), and A7 (spec files) are complete. A4 (GitHub), A1/A5 (Drive), A6 (architecture update), and A8 (scenario suite) remain in Phase A. Rust is selected; host-language binding details remain under evaluation. The one-month ChatGPT/Codex assignments are in `docs/IMPLEMENTATION_PLAN.md` §3a.
 
 Allowed now:
 - research reports, specifications and decision memos under `docs/`;

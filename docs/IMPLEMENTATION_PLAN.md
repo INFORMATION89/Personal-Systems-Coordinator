@@ -54,7 +54,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 
 A1–A5 are throwaway experiments that settle decisions. They are not product code, and nothing in `prototypes/` is reused in Phase B.
 
-**A2/A8 readiness checked 2026-11-29.** PR #9 cleared the tier-C assignment for A2. A2 tests the Swift, Kotlin and C# call paths without A0b resources. A8 also belongs to tier C and waits for A6's architecture update. ChatGPT performs A8-R after A8 is submitted.
+**A2/A8 readiness checked 2026-11-29.** A2 is complete in PR #10, with passing Swift, Kotlin/JVM, and C# runs. A8 also belongs to tier C and waits for A6's architecture update. ChatGPT performs A8-R after A8 is submitted.
 
 **If A1 fails:** apply the owner's D5 choice, then continue. **If A2's C# path fails:** use `csbindgen` and record it.
 
@@ -235,6 +235,8 @@ Every PR ends with:
 - **A0a — owner test-resource guide:** [PR #4](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/4), merged 2026-11-28. The tier C post-merge review is recorded on the PR; no blocking findings. It noted Google's seven-day expiry for Testing-mode test-user authorizations and refresh tokens as a practical caveat.
 - **A7 — specification files:** [PR #5](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/5), merged 2026-11-28.
 - **A3 — Nextcloud WebDAV probe:** [PR #8](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8) merged 2026-11-29. GitHub Actions run [#46205677790](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46205677790) against Nextcloud **34.0.6.2** passed **21 checks**. It observed HTTP 401 for unauthenticated access, 404 for a missing file, 409 when creating below a missing parent, 412 for stale If-Match and MOVE with `Overwrite: F`, and 201 for MOVE to an absent destination. Parent collection ETags changed after child creation and content update. Stale writes and rejected MOVE preserved newer content. This confirms tested behavior on this Nextcloud version; other servers remain untested.
+
+- **A2 — Rust host bindings:** [PR #10](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10) merged on 2026-11-29. [CI](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46343068510) verified an async call, host callback and typed Rust error in Swift on macOS, Kotlin/JVM on Linux, and C# on Windows. Mobile packaging, the C ABI fallback, and product sync remain outside the experiment.
 
 - When a step's PR merges, mark it here with the PR link and date.
 - At the end of a major batch (for example a Phase A milestone, Design Freeze, a working sync route, or a release), refresh the root `README.md` with what landed, what was verified, and what comes next. Use the milestone's closing PR or the next docs PR. Keep individual task updates in `docs/TASK_BOARD.md`.

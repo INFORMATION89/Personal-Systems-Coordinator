@@ -2,7 +2,7 @@
 
 A provider-neutral foundation for optional data synchronization and interoperability across a family of personal applications.
 
-**Status: design drafted and the owner's key decisions made (Rust, macOS first, Android, GitHub first, plain files). Phase A experiments are next; coding starts at Design Freeze.**
+**Status: design drafted and the owner's key decisions made (Rust, macOS first, Android, GitHub first, plain files). Phase A experiments are underway. Product coding starts at Design Freeze.**
 
 Licensed under the [Apache License 2.0](LICENSE); third-party code credits are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). PSC is open source so that anyone can see exactly how their data is handled.
 
@@ -51,7 +51,8 @@ Open questions are settled by the Phase A experiments in the [Implementation pla
 - Commonplace is the lead client and drives the first research and development; Solstice follows.
 - Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
 - Decided: Rust; macOS first, then Android; GitHub and local-folder routes in the first release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
-- Done: A7 specification files and A3 WebDAV probe. Still pending: A2 Rust host-binding experiment, A4 GitHub experiment, A1/A5 Drive experiments, A6 design update, and A8 deterministic scenario suite. No product code until Design Freeze ([Implementation plan](docs/IMPLEMENTATION_PLAN.md)).
+- Complete: the A7 specifications, the A3 WebDAV experiment on Nextcloud, and the [A2 Rust binding prototype](prototypes/a2-bindings/README.md). [CI verified](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46343068510) that Swift, Kotlin/JVM, and C# can await a Rust call, receive a callback, and catch a typed Rust error.
+- Next: the GitHub and Google Drive experiments once their [test resources](docs/agent-guides/TEST_RESOURCES_FOR_OWNER.md) are ready. The [implementation plan](docs/IMPLEMENTATION_PLAN.md) tracks the architecture update and offline scenarios that follow.
 - An independent design review (R1) by ChatGPT, and a security review (R2) by Claude Opus before release, are planned.
 
 ## Non-goals
