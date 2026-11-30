@@ -124,21 +124,37 @@ def list_file(token, folder_id, filename):
             return ids
         params["pageToken"] = data["nextPageToken"]
 
+def observe_file(token, label, folder_id, filename, file_id, download, payload):
+    visible = file_id in list_file(token, folder_id, filename)
+    status, content = request(download, token=token)
+    matched = status == 200 and content == payload
+    print(f"Client {label}: listed={visible}; download HTTP {status}; content matched={matched}.")
+    return visible, status, matched
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client_a", type=Path)
     parser.add_argument("client_b", type=Path)
+    parser.add_argument("--client-c", type=Path, help="Desktop app JSON from a different Cloud project")
     args = parser.parse_args()
-    clients = [credentials(path) for path in (args.client_a, args.client_b)]
-    if clients[0]["client_id"] == clients[1]["client_id"]:
-        raise RuntimeError("Choose two distinct Desktop app clients.")
-    if not clients[0].get("project_id") or clients[0]["project_id"] != clients[1].get("project_id"):
-        raise RuntimeError("Both Desktop app clients must come from the same PSC Test project.")
-    first = authorize(clients[0], "A")
-    second = authorize(clients[1], "B")
-    first_account, second_account = account(first), account(second)
-    if not first_account or first_account != second_account:
-        raise RuntimeError("Both clients must use the same dedicated test account. No files were created.")
+    paths = [args.client_a, args.client_b]
+    if args.client_c:
+        paths.append(args.client_c)
+    clients = [credentials(path) for path in paths]
+    if len({client["client_id"] for client in clients}) != len(clients):
+        raise RuntimeError("Choose distinct Desktop app clients.")
+    main_project = clients[0].get("project_id")
+    if not main_project or clients[1].get("project_id") != main_project:
+        raise RuntimeError("Clients A and B must come from the same PSC Test project.")
+    if args.client_c:
+        other_project = clients[2].get("project_id")
+        if not other_project or other_project == main_project:
+            raise RuntimeError("Client C must come from a separate Google Cloud test project.")
+    tokens = [authorize(client, label) for client, label in zip(clients, "ABC")]
+    accounts = [account(token) for token in tokens]
+    if not accounts[0] or any(value != accounts[0] for value in accounts):
+        raise RuntimeError("All clients must use the same dedicated test account. No files were created.")
+    first, second = tokens[:2]
 
     run_id = secrets.token_hex(8)
     folder_name = f"PSC A1 test {run_id}"
@@ -182,16 +198,22 @@ def main():
         raise RuntimeError("Client A control failed. The test is inconclusive.")
     print("Client A control: listed the synthetic file and read matching content.", flush=True)
 
-    visible = file_id in list_file(second, folder_id, filename)
-    status, content = request(download, token=second)
-    matched = status == 200 and content == payload
-    print(f"Client B: listed={visible}; download HTTP {status}; content matched={matched}.")
-    if visible and matched:
+    visible, status, matched = observe_file(second, "B", folder_id, filename, file_id, download, payload)
+    same_project_passed = visible and matched
+    if same_project_passed:
         print("A1 E1 desktop probe: PASS.")
     elif not visible and status in {403, 404}:
         print("A1 E1 desktop probe: client B could not see or read client A's file.")
     else:
         print("A1 E1 desktop probe: mixed or inconclusive result.")
+    if args.client_c:
+        visible, status, matched = observe_file(tokens[2], "C", folder_id, filename, file_id, download, payload)
+        if visible and matched:
+            print("A1 E3 desktop probe: cross-project client could list and read the file.")
+        elif same_project_passed and not visible and status == 404:
+            print("A1 E3 desktop probe: cross-project client could not see or read the file.")
+        else:
+            print("A1 E3 desktop probe: mixed or inconclusive result.")
     print("The synthetic folder remains in the test account for inspection.")
 
 if __name__ == "__main__":
