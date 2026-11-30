@@ -237,6 +237,7 @@ Every PR ends with:
 - **A3 — Nextcloud WebDAV probe:** [PR #8](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8) merged 2026-11-29. GitHub Actions run [#46205677790](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46205677790) against Nextcloud **34.0.6.2** passed **21 checks**. It observed HTTP 401 for unauthenticated access, 404 for a missing file, 409 when creating below a missing parent, 412 for stale If-Match and MOVE with `Overwrite: F`, and 201 for MOVE to an absent destination. Parent collection ETags changed after child creation and content update. Stale writes and rejected MOVE preserved newer content. This confirms tested behavior on this Nextcloud version; other servers remain untested.
 
 - When a step's PR merges, mark it here with the PR link and date.
+- At the end of a major batch (for example a Phase A milestone, Design Freeze, a working sync route, or a release), refresh the root `README.md` with what landed, what was verified, and what comes next. Use the milestone's closing PR or the next docs PR. Keep individual task updates in `docs/TASK_BOARD.md`.
 - If an experiment or review changes the design, update `ARCHITECTURE.md` first (in its own PR), then continue.
 - New work becomes a new step with dependencies and a "done when". It is never added silently to another step.
 
