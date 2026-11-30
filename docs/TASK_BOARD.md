@@ -25,8 +25,8 @@
 | A1 | Google Drive experiment (for version 1.1) | C (owner-authorized) | Done | — | #14 |
 | A5 | Google Drive details | S (balanced model) | Done | — | #15 |
 | A6 | Update ARCHITECTURE.md with A1–A5 results | S (balanced model) | Done | — | #16 |
-| A8 | Deterministic sync scenario files and CI schema validation | C | In review | Fixture and checker review | — |
-| A8-R | Second review of the A8 scenarios | C | Waiting | A8 | — |
+| A8 | Deterministic sync scenario files and CI schema validation | C | In review | Fixture and checker review | #17 |
+| A8-R | Second review of the A8 scenarios | C | **Ready** | — | #17 |
 | R1 | Design review: architecture, spec and scenarios | C | Waiting | A6, A8 | — |
 | Freeze | Design Freeze | Owner | Waiting | R1 | — |
 
