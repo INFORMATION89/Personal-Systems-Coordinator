@@ -23,7 +23,7 @@ The first run used the dedicated private test repository on 2026-11-29.
 - Two changed files were published in one commit. A competing commit based on the old tip was rejected with HTTP 422 when force was disabled. Re-reading the branch verified that the winning commit remained in place.
 - The first ordinary read and the first read with `Cache-Control: no-cache` both saw the new tip. A single run cannot establish whether intermittent stale reads require the header.
 - The compare endpoint returned 300 of 301 changed paths, while a recursive Git tree read returned all 301 and reported no truncation. Treat a result at the compare limit as potentially incomplete and reconcile using a complete tree or another verified path.
-- The first 10 MB blob submission returned HTTP 401. The probe stopped before the 30 and 60 MB requests. An access failure provides no evidence of a provider size limit.
+- Both 10 MB Base64 blob submissions returned HTTP 401. In the fresh sign-in retry, a small UTF-8 upload returned HTTP 201 first, and a repository read still returned HTTP 200 afterward. All three retry responses carried a GitHub request ID. The probe stopped before sending 30 or 60 MB. These results establish access to the endpoint but leave the cause of the 10 MB failure and the supported upload size unresolved. For a follow-up, start with a small Base64 control and compare the 10 MB request from a different authorized runner. Keep the provisional cap until measured evidence supports a decision.
 
 ## Sources
 
