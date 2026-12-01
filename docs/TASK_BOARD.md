@@ -40,6 +40,7 @@
 | B1 | Offline scenario runner and test infrastructure | S (Codex, owner-authorized) | Done | — | #24 |
 | B2 | Core configuration, error codes, and workspace metadata models | C | Done | — | #22 |
 | B3 | Device-local SQLite state, migrations, and crash-safety tests | S (Codex, owner-authorized) | Done | — | #25 |
-| B4 | Local scanner and same-cycle rename detection | S (Codex, owner-authorized) | In review | Workspace CI and review | #26 |
+| B4 | Local scanner and same-cycle rename detection | S (Codex, owner-authorized) | Done | — | #26 |
+| B5 | Basic sync cycle with guarded writes and safe checkpoints | S (Codex, owner-authorized) | **Ready** | — | — |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
