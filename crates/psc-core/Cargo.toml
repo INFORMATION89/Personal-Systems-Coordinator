@@ -6,12 +6,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-cap-fs-ext = "4.0.3"
-cap-std = "4.0.3"
-globset = "0.4"
-psc-state = { version = "0.1.0", path = "../psc-state" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["arbitrary_precision"] }
+
+[target.'cfg(unix)'.dependencies]
+globset = "0.4"
+psc-state = { version = "0.1.0", path = "../psc-state" }
+rustix = { version = "1.1", features = ["fs"] }
 sha2 = "0.11"
 
 [dev-dependencies]

@@ -5,4 +5,5 @@
 pub mod config;
 pub mod error;
 pub mod metadata;
+#[cfg(unix)]
 pub mod scanner;

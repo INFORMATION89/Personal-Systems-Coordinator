@@ -1,7 +1,7 @@
 //! Scanner behavior with synthetic files and property tests for rename matching.
 
 use std::fs;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use proptest::prelude::*;
 use proptest::test_runner::RngSeed;

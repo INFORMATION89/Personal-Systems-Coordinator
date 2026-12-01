@@ -2,22 +2,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
+use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(unix)]
-use cap_fs_ext::OpenOptionsSyncExt;
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::ambient_authority;
-use cap_std::fs::{Dir, Metadata, OpenOptions, ReadDir};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use psc_state::IndexEntry;
+use rustix::fd::BorrowedFd;
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, open, openat, statat};
+use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 
 use crate::config::{SHA256_ALGORITHM, Settings};
 
 const HASH_READ_BUFFER_BYTES: usize = 8192;
+const NANOS_PER_SECOND: i128 = 1_000_000_000;
+const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
 
 /// Why the scanner could not produce a complete observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +49,12 @@ impl From<io::Error> for ScanError {
             io::ErrorKind::NotFound | io::ErrorKind::WouldBlock => Self::SourceChanged,
             _ => Self::Storage,
         }
+    }
+}
+
+impl From<Errno> for ScanError {
+    fn from(error: Errno) -> Self {
+        io::Error::from(error).into()
     }
 }
 
@@ -95,8 +101,11 @@ pub fn scan_local(
     settings: &Settings,
 ) -> Result<ScanResult, ScanError> {
     let policy = ScanPolicy::new(settings)?;
-    let root = Dir::open_ambient_dir(root, ambient_authority()).map_err(|_| ScanError::Storage)?;
-    let mut directories = vec![Directory::new(root, String::new())?];
+    let root = open(root, DIRECTORY_FLAGS, Mode::empty()).map_err(|_| ScanError::Storage)?;
+    let mut directories = vec![Directory {
+        path: String::new(),
+        entries: Dir::new(root)?,
+    }];
     let mut result = ScanResult::default();
     let mut excluded = BTreeSet::new();
 
@@ -107,7 +116,14 @@ pub fn scan_local(
         };
         let entry = entry?;
         let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| portable_name(name)) else {
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let Ok(name) = name.to_str() else {
+            result.skipped_entries += 1;
+            continue;
+        };
+        if !portable_name(name) {
             result.skipped_entries += 1;
             continue;
         };
@@ -120,10 +136,12 @@ pub fn scan_local(
             excluded.insert(path);
             continue;
         }
-        let kind = entry.file_type()?;
+        let parent = directory.entries.fd()?;
+        let stat = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        let kind = FileType::from_raw_mode(stat.st_mode);
         if kind.is_dir() {
-            let child = directory.handle.open_dir_nofollow(name)?;
-            directories.push(Directory::new(child, path)?);
+            let child = openat(parent, name, DIRECTORY_FLAGS | OFlags::NOFOLLOW, Mode::empty())?;
+            directories.push(Directory { path, entries: Dir::new(child)? });
         } else if !kind.is_file() {
             excluded.insert(path);
             result.skipped_entries += 1;
@@ -131,7 +149,7 @@ pub fn scan_local(
             excluded.insert(path.clone());
             result.unsupported.push(path);
         } else {
-            let observed = index_file(&directory.handle, name, previous.get(&path))?;
+            let observed = index_file(parent, name, stat, previous.get(&path))?;
             if let Some(prior) = previous.get(&path) {
                 if prior.content_hash != observed.content_hash {
                     result.modified.push(path.clone());
@@ -161,20 +179,8 @@ pub fn scan_local(
 }
 
 struct Directory {
-    handle: Dir,
     path: String,
-    entries: ReadDir,
-}
-
-impl Directory {
-    fn new(handle: Dir, path: String) -> io::Result<Self> {
-        let entries = handle.entries()?;
-        Ok(Self {
-            handle,
-            path,
-            entries,
-        })
-    }
+    entries: Dir,
 }
 
 struct ScanPolicy<'a> {
@@ -240,16 +246,21 @@ fn is_excluded(path: &str, excluded: &BTreeSet<String>) -> bool {
 struct FileStamp {
     size: u64,
     modified_at_ns: i64,
+    device: i128,
+    inode: u64,
 }
 
 impl FileStamp {
-    fn from_metadata(metadata: Metadata) -> Result<Self, ScanError> {
-        if !metadata.is_file() {
+    fn from_stat(stat: Stat) -> Result<Self, ScanError> {
+        if !FileType::from_raw_mode(stat.st_mode).is_file() {
             return Err(ScanError::SourceChanged);
         }
+        let nanos = i128::from(stat.st_mtime) * NANOS_PER_SECOND + i128::from(stat.st_mtime_nsec);
         Ok(Self {
-            size: metadata.len(),
-            modified_at_ns: unix_nanoseconds(metadata.modified()?.into_std())?,
+            size: u64::try_from(stat.st_size).map_err(|_| ScanError::Storage)?,
+            modified_at_ns: i64::try_from(nanos).map_err(|_| ScanError::Storage)?,
+            device: stat.st_dev.into(),
+            inode: stat.st_ino,
         })
     }
 
@@ -258,32 +269,27 @@ impl FileStamp {
     }
 }
 
-fn unix_nanoseconds(modified: SystemTime) -> Result<i64, ScanError> {
-    let nanos = match modified.duration_since(UNIX_EPOCH) {
-        Ok(elapsed) => elapsed.as_nanos() as i128,
-        Err(before) => -(before.duration().as_nanos() as i128),
-    };
-    i64::try_from(nanos).map_err(|_| ScanError::Storage)
-}
-
 fn index_file(
-    directory: &Dir,
+    parent: BorrowedFd<'_>,
     name: &str,
+    stat: Stat,
     prior: Option<&IndexEntry>,
 ) -> Result<IndexEntry, ScanError> {
-    let observed = FileStamp::from_metadata(directory.symlink_metadata(name)?)?;
+    let observed = FileStamp::from_stat(stat)?;
     if let Some(cached) = prior.filter(|cached| observed.matches(cached)) {
         return Ok(cached.clone());
     }
 
-    let mut options = OpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
-    #[cfg(unix)]
-    options.nonblock(true);
-    let mut file = directory.open_with(name, &options)?;
-    if FileStamp::from_metadata(file.metadata()?)? != observed {
+    let opened = openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?;
+    if FileStamp::from_stat(fstat(&opened)?)? != observed {
         return Err(ScanError::SourceChanged);
     }
+    let mut file = File::from(opened);
     let mut content = (&mut file).take(observed.size.saturating_add(1));
     let mut hasher = Sha256::new();
     let mut buffer = [0; HASH_READ_BUFFER_BYTES];
@@ -299,8 +305,8 @@ fn index_file(
         hasher.update(&buffer[..count]);
     }
     if remaining != 0
-        || FileStamp::from_metadata(file.metadata()?)? != observed
-        || FileStamp::from_metadata(directory.symlink_metadata(name)?)? != observed
+        || FileStamp::from_stat(fstat(&file)?)? != observed
+        || FileStamp::from_stat(statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?)? != observed
     {
         return Err(ScanError::SourceChanged);
     }
