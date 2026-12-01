@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 
 use psc_core::error::PscError;
-use psc_core::metadata::{AppRegistryEntry, DeviceStatus, ReaderRequirement, Tombstone, WorkspaceMetadata};
+use psc_core::metadata::{
+    AppRegistryEntry, DeviceStatus, ReaderRequirement, Tombstone, WorkspaceMetadata,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -36,7 +38,8 @@ fn editing_a_known_field_preserves_nested_unknown_fields() -> Result<(), serde_j
 }
 
 #[test]
-fn minimum_reader_is_checked_even_if_a_future_file_changes_known_fields() -> Result<(), serde_json::Error> {
+fn minimum_reader_is_checked_even_if_a_future_file_changes_known_fields()
+-> Result<(), serde_json::Error> {
     let input = r#"{"min_reader_format": 2, "workspace_id": {"new_type": true}}"#;
     let requirement: ReaderRequirement = serde_json::from_str(input)?;
     assert_eq!(

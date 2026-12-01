@@ -62,7 +62,9 @@ impl HostConfig {
 
         for (field, valid) in checks {
             if !valid {
-                return Err(PscError::InvalidConfig { field: field.into() });
+                return Err(PscError::InvalidConfig {
+                    field: field.into(),
+                });
             }
         }
         Ok(())
@@ -127,12 +129,21 @@ impl Default for Settings {
             supported_format_version: 1,
             conflict_timestamp_format: "YYYY-MM-DD HHmm".into(),
             hash_algorithm: "sha256".into(),
-            allowed_extensions: [".md", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".svg"]
-                .map(String::from)
-                .to_vec(),
-            ignored_names: [".DS_Store", "Thumbs.db", "desktop.ini", "~$*", "*.tmp", ".~lock.*"]
-                .map(String::from)
-                .to_vec(),
+            allowed_extensions: [
+                ".md", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".svg",
+            ]
+            .map(String::from)
+            .to_vec(),
+            ignored_names: [
+                ".DS_Store",
+                "Thumbs.db",
+                "desktop.ini",
+                "~$*",
+                "*.tmp",
+                ".~lock.*",
+            ]
+            .map(String::from)
+            .to_vec(),
             tombstone_retention_days: 90,
             mass_delete_percent_threshold: 25,
             mass_delete_count_threshold: 50,
@@ -152,6 +163,7 @@ impl Default for Settings {
 impl Settings {
     /// Effective file size ceiling in bytes on the GitHub route.
     pub fn github_file_size_limit_bytes(&self) -> u64 {
-        self.max_file_size_bytes.min(self.github_max_file_size_bytes)
+        self.max_file_size_bytes
+            .min(self.github_max_file_size_bytes)
     }
 }

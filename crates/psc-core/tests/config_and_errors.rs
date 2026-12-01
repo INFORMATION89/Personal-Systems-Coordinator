@@ -28,14 +28,18 @@ fn validates_required_host_fields() {
     config.app_id = "Commonplace".into();
     assert_eq!(
         config.validate(),
-        Err(PscError::InvalidConfig { field: "app_id".into() })
+        Err(PscError::InvalidConfig {
+            field: "app_id".into()
+        })
     );
     config.app_id = "commonplace".into();
     for invalid in ["PSC", "", "..", "other/file", "other\\file", "C:other"] {
         config.app_folder_name = invalid.into();
         assert_eq!(
             config.validate(),
-            Err(PscError::InvalidConfig { field: "app_folder_name".into() })
+            Err(PscError::InvalidConfig {
+                field: "app_folder_name".into()
+            })
         );
     }
 }
@@ -51,9 +55,14 @@ fn github_uses_the_lower_of_the_two_configured_size_limits() {
 
 #[test]
 fn errors_use_stable_codes_and_machine_readable_fields() -> Result<(), serde_json::Error> {
-    let error = PscError::RateLimited { retry_after_seconds: Some(12) };
+    let error = PscError::RateLimited {
+        retry_after_seconds: Some(12),
+    };
     let encoded = serde_json::to_value(&error)?;
-    assert_eq!(encoded, json!({"code": "rate_limited", "retry_after_seconds": 12}));
+    assert_eq!(
+        encoded,
+        json!({"code": "rate_limited", "retry_after_seconds": 12})
+    );
     assert_eq!(serde_json::from_value::<PscError>(encoded)?, error);
     assert_eq!(
         serde_json::to_value(PscError::ProviderError { http_status: None })?,
