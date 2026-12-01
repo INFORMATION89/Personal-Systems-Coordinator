@@ -4,7 +4,7 @@
 **Schema:** [schemas/fixture.schema.json](schemas/fixture.schema.json)  
 **Authority:** [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) §5 and [RULES.md](../RULES.md) §5, §10.1–10.2.
 
-Step `A8` writes deterministic, offline scenarios under `fixtures/` using this format. Step `B1` (`psc-testkit`) executes every scenario against the in-memory fault-injecting adapter (`psc-adapter`), and `B10`/`B14`/`B15`/`B16` reuse the same suite against real adapters.
+Step `A8` writes deterministic, offline scenarios under `fixtures/` using this format. Step `B1` (`psc-testkit`) loads every scenario and prepares a deterministic clock and an in-memory fault-injecting adapter (`psc-adapter`). It reports execution as pending until later steps wire up the engine. `B10`/`B14`/`B15`/`B16` reuse the suite against real adapters.
 
 ---
 

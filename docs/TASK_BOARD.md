@@ -8,7 +8,7 @@
 - When the owner merges, the next session (any agent) marks it `Done` and moves the tasks that depended on it to `Ready`.
 - `Waiting` means a dependency, an owner action or test resources are missing; the "Waiting for" column says what.
 
-**Tiers:** C = ChatGPT/Codex (CI-verifiable coding and docs) · S = Claude Code Sonnet (independent review, live/manual experiments, or overflow) · O = Claude Opus (security/design review only) · Owner = you.
+**Tiers:** C = ChatGPT/Codex (CI-verifiable coding and docs) · S = Claude Code Sonnet or an owner-authorized equivalent for implementation (Codex qualifies for CI-verifiable build steps). Independent reviews and work requiring owner access follow their own assignments · O = Claude Opus (security/design review only) · Owner = you.
 
 ## Phase A — Decide
 
@@ -37,7 +37,8 @@
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
 | B0 | Rust workspace, lint and license configuration, and Linux and macOS build checks | C | Done | — | #21 |
-| B1 | Offline scenario runner and test infrastructure | S | **Ready** | — | — |
-| B2 | Core configuration, error codes, and workspace metadata models | C | In review | Workspace CI and review | #22 |
+| B1 | Offline scenario runner and test infrastructure | S (Codex, owner-authorized) | In review | Workspace CI and review | #24 |
+| B2 | Core configuration, error codes, and workspace metadata models | C | Done | — | #22 |
+| B3 | Device-local SQLite state, migrations, and crash-safety tests | S | **Ready** | — | — |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.

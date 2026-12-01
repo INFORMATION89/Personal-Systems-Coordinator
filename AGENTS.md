@@ -42,7 +42,7 @@ If a task crosses a product, privacy, legal, licensing, paid-cost, public-contra
 
 ## Rust crate boundaries
 
-Follow `docs/ARCHITECTURE.md` §6. Keep provider and network code out of `psc-core`. Adapters keep provider-specific details internal, and `psc-state` owns device-local persistence. Host bindings belong in `psc-ffi`, developer commands in `psc-cli`, and scenario infrastructure in `psc-testkit`. Declare dependencies when a task needs them. Forbid unsafe code in every crate except `psc-ffi`.
+Follow `docs/ARCHITECTURE.md` §6. Keep provider and network code out of `psc-core`. Adapters keep provider-specific details internal, and `psc-state` owns device-local persistence. Host bindings belong in `psc-ffi`, developer commands in `psc-cli`, and scenario infrastructure in `psc-testkit`. Declare dependencies when a task needs them. For workspace path dependencies, include the workspace package version in the manifest so the wildcard dependency guard can verify the requirement. Forbid unsafe code in every crate except `psc-ffi`.
 
 ## Working method
 
