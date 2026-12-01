@@ -11,5 +11,10 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.154"
 time = { version = "0.3.55", features = ["parsing"] }
 
+[target.'cfg(unix)'.dependencies]
+psc-core = { version = "0.1.0", path = "../psc-core" }
+psc-state = { version = "0.1.0", path = "../psc-state" }
+tempfile = "3.24"
+
 [lints]
 workspace = true

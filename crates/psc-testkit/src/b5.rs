@@ -1,0 +1,391 @@
+//! Execution and assertions for the basic offline sync scenarios.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::io;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
+use psc_adapter::AdapterError;
+use psc_adapter::memory::{Action, FaultKind, MemoryAdapter};
+use psc_core::config::Settings;
+use psc_core::scanner::ScanResult;
+use psc_core::sync::{self, LocalFiles, SyncError, content_hash};
+use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, Snapshot, StateStore};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{Scenario, ScenarioEnvironment};
+
+pub(crate) fn supports(id: &str) -> bool {
+    matches!(
+        id,
+        "row_1_unchanged"
+            | "row_2_upload"
+            | "row_3_download"
+            | "row_4_identical_edits"
+            | "create_local_upload"
+            | "create_remote_download"
+            | "create_race_matching_bytes"
+            | "download_interrupted_before_install"
+            | "crash_before_checkpoint"
+            | "crash_recovery"
+            | "duplicate_listing"
+    )
+}
+
+#[derive(Deserialize)]
+struct InitialDevice {
+    device_id: String,
+    #[serde(default)]
+    local_files: BTreeMap<String, String>,
+    #[serde(default)]
+    base_state: BTreeMap<String, FixtureBase>,
+    checkpoint: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FixtureBase {
+    content_hash: String,
+    revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Operation {
+    LocalWrite {
+        device: String,
+        path: String,
+        content: String,
+    },
+    Sync {
+        device: String,
+    },
+}
+
+struct Device {
+    files: FixtureLocal,
+    store: StateStore,
+    last_error: Value,
+    failed_sync: bool,
+}
+
+struct FixtureLocal {
+    files: BTreeMap<String, Vec<u8>>,
+    faults: MemoryAdapter,
+}
+
+impl LocalFiles for FixtureLocal {
+    fn scan(
+        &mut self,
+        _: &BTreeMap<String, IndexEntry>,
+        _: &Settings,
+    ) -> Result<ScanResult, SyncError> {
+        Ok(ScanResult {
+            index: self
+                .files
+                .iter()
+                .map(|(path, bytes)| (path.clone(), index_entry(bytes)))
+                .collect(),
+            ..ScanResult::default()
+        })
+    }
+
+    fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        Ok(self.files.get(path).cloned())
+    }
+
+    fn install(
+        &mut self,
+        path: &str,
+        expected: Option<&str>,
+        bytes: &[u8],
+        incoming_hash: &str,
+    ) -> Result<IndexEntry, SyncError> {
+        if let Some(fault) = self.faults.before_action(Action::ReplaceLocal, Some(path)) {
+            return interrupted(fault);
+        }
+        if self
+            .files
+            .get(path)
+            .map(|bytes| content_hash(bytes))
+            .as_deref()
+            != expected
+        {
+            return Err(SyncError::LocalChanged);
+        }
+        let entry = index_entry(bytes);
+        if entry.content_hash != incoming_hash {
+            return Err(SyncError::ContentMismatch);
+        }
+        self.files.insert(path.into(), bytes.to_vec());
+        Ok(entry)
+    }
+}
+
+fn index_entry(bytes: &[u8]) -> IndexEntry {
+    IndexEntry {
+        size_bytes: bytes.len() as u64,
+        modified_at_ns: 0,
+        content_hash: content_hash(bytes),
+    }
+}
+
+fn interrupted<T>(fault: FaultKind) -> Result<T, SyncError> {
+    match fault {
+        FaultKind::CrashProcess => Err(AdapterError::Interrupted.into()),
+        _ => Err(AdapterError::Storage.into()),
+    }
+}
+
+pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut devices = BTreeMap::new();
+    for (slot, (name, initial)) in scenario.initial_state.devices.iter().enumerate() {
+        let initial: InitialDevice = serde_json::from_value(initial.clone())?;
+        let app_id = env!("CARGO_PKG_NAME");
+        let mut store = StateStore::open(
+            &temp.path().join(slot.to_string()),
+            Scope {
+                workspace_id: &scenario.id,
+                app_id,
+            },
+            &initial.device_id,
+        )
+        .map_err(io::Error::other)?;
+        store
+            .try_sync()
+            .and_then(|mut session| {
+                session.commit_progress(&Progress {
+                    index: Vec::new(),
+                    bases: initial
+                        .base_state
+                        .into_iter()
+                        .map(|(path, base)| PathChange::Set {
+                            path,
+                            entry: BaseEntry {
+                                content_hash: base.content_hash,
+                                revision: base.revision,
+                            },
+                        })
+                        .collect(),
+                    checkpoint: initial.checkpoint,
+                })
+            })
+            .map_err(io::Error::other)?;
+        devices.insert(
+            name.as_str(),
+            Device {
+                files: FixtureLocal {
+                    files: initial
+                        .local_files
+                        .into_iter()
+                        .map(|(path, text)| (path, text.into_bytes()))
+                        .collect(),
+                    faults: MemoryAdapter::new(BTreeMap::new(), scenario.local_install_faults()),
+                },
+                store,
+                last_error: Value::Null,
+                failed_sync: false,
+            },
+        );
+    }
+    let settings = Settings::default();
+    if !scenario.config_overrides.is_empty() {
+        return Err(invalid("B5 scenario has an unsupported settings override"));
+    }
+    for operation in &scenario.operations {
+        match serde_json::from_value(operation.clone())? {
+            Operation::LocalWrite {
+                device,
+                path,
+                content,
+            } => {
+                let device = devices
+                    .get_mut(device.as_str())
+                    .ok_or_else(|| invalid("unknown device"))?;
+                device.files.files.insert(path, content.into_bytes());
+            }
+            Operation::Sync { device } => {
+                let device = devices
+                    .get_mut(device.as_str())
+                    .ok_or_else(|| invalid("unknown device"))?;
+                let before = device.store.snapshot().map_err(io::Error::other)?;
+                let result = complete(sync_once(
+                    device,
+                    &mut environment.remote,
+                    &settings,
+                    scenario.has_fault_on(Action::Checkpoint),
+                ))?;
+                device.last_error = match result {
+                    Ok(()) => {
+                        let after = device.store.snapshot().map_err(io::Error::other)?;
+                        if after.checkpoint.is_none() || after.checkpoint == before.checkpoint {
+                            return Err(invalid("completed sync did not commit its checkpoint"));
+                        }
+                        Value::Null
+                    }
+                    Err(SyncError::Adapter(AdapterError::Interrupted)) => {
+                        device.failed_sync = true;
+                        if device.store.snapshot().map_err(io::Error::other)? != before {
+                            return Err(invalid("interrupted sync committed device progress"));
+                        }
+                        json!("interrupted")
+                    }
+                    Err(error) => return Err(invalid(format!("sync failed: {error:?}"))),
+                };
+                if let Some(expected) = operation.get("expect_error") {
+                    equal("sync result", expected, &device.last_error)?;
+                }
+            }
+        }
+    }
+    assert_outcomes(scenario, &mut devices, &environment.remote)
+}
+
+async fn sync_once(
+    device: &mut Device,
+    remote: &mut MemoryAdapter,
+    settings: &Settings,
+    checkpoint_fault: bool,
+) -> Result<(), SyncError> {
+    let mut session = device.store.try_sync()?;
+    if checkpoint_fault {
+        let progress = sync::reconcile(&mut session, &mut device.files, remote, settings).await?;
+        if let Some(fault) = remote.before_action(Action::Checkpoint, None) {
+            return interrupted(fault);
+        }
+        session.commit_progress(&progress)?;
+        Ok(())
+    } else {
+        sync::sync(&mut session, &mut device.files, remote, settings).await
+    }
+}
+
+fn assert_outcomes(
+    scenario: &Scenario,
+    devices: &mut BTreeMap<&str, Device>,
+    remote: &MemoryAdapter,
+) -> io::Result<()> {
+    for (field, expected) in &scenario.expected {
+        match field.as_str() {
+            "remote_files" => {
+                let actual = remote
+                    .files()
+                    .iter()
+                    .map(|(path, file)| Ok((path, json!({"content": text(&file.bytes)?}))))
+                    .collect::<io::Result<BTreeMap<_, _>>>()?;
+                equal(field, expected, &json!(actual))?;
+            }
+            "devices" => {
+                for (name, expected) in object(expected)? {
+                    let device = devices
+                        .get_mut(name.as_str())
+                        .ok_or_else(|| invalid("unknown expected device"))?;
+                    assert_device(device, expected)?;
+                }
+            }
+            "adapter_action_counts" => {
+                for (name, value) in object(expected)? {
+                    let action = match name.as_str() {
+                        "get" => Action::Get,
+                        "put" => Action::Put,
+                        "delete" => Action::Delete,
+                        "move" => Action::Move,
+                        _ => return Err(invalid("unsupported adapter action assertion")),
+                    };
+                    equal(name, value, &json!(remote.attempts(action)))?;
+                }
+            }
+            "invariants" => {
+                let invariants = expected
+                    .as_array()
+                    .ok_or_else(|| invalid("invalid invariants"))?;
+                for invariant in invariants {
+                    match invariant.as_str() {
+                        // Exact local/remote maps assert file preservation. The same maps and
+                        // attempted-write counts assert convergence without duplicate writes.
+                        Some("no_data_loss" | "idempotent_duplicate_delivery") => {
+                            if !scenario.expected.contains_key("remote_files")
+                                || !scenario.expected.contains_key("devices")
+                            {
+                                return Err(invalid("invariant needs exact file maps"));
+                            }
+                        }
+                        Some("checkpoint_not_advanced_on_error") => {
+                            if !devices.values().any(|device| device.failed_sync) {
+                                return Err(invalid("expected an interrupted sync"));
+                            }
+                        }
+                        _ => return Err(invalid("unsupported invariant")),
+                    }
+                }
+            }
+            _ => return Err(invalid(format!("unsupported assertion: {field}"))),
+        }
+    }
+    Ok(())
+}
+
+fn assert_device(device: &mut Device, expected: &Value) -> io::Result<()> {
+    let Snapshot {
+        bases, checkpoint, ..
+    } = device.store.snapshot().map_err(io::Error::other)?;
+    for (field, expected) in object(expected)? {
+        let actual = match field.as_str() {
+            "checkpoint" => json!(checkpoint),
+            "last_error" => device.last_error.clone(),
+            "base_state" => json!(
+                bases
+                    .iter()
+                    .map(|(path, base)| (
+                        path,
+                        json!({
+                            "content_hash": base.content_hash,
+                            "revision": base.revision
+                        })
+                    ))
+                    .collect::<BTreeMap<_, _>>()
+            ),
+            "local_files" => json!(
+                device
+                    .files
+                    .files
+                    .iter()
+                    .map(|(path, bytes)| Ok((path, text(bytes)?)))
+                    .collect::<io::Result<BTreeMap<_, _>>>()?
+            ),
+            _ => return Err(invalid(format!("unsupported device assertion: {field}"))),
+        };
+        equal(field, expected, &actual)?;
+    }
+    Ok(())
+}
+
+fn complete<T>(future: impl Future<Output = T>) -> io::Result<T> {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(result) => Ok(result),
+        Poll::Pending => Err(invalid("in-memory sync unexpectedly yielded")),
+    }
+}
+
+fn object(value: &Value) -> io::Result<&serde_json::Map<String, Value>> {
+    value
+        .as_object()
+        .ok_or_else(|| invalid("expected a fixture object"))
+}
+
+fn text(bytes: &[u8]) -> io::Result<&str> {
+    std::str::from_utf8(bytes).map_err(io::Error::other)
+}
+
+fn equal(field: &str, expected: &Value, actual: &Value) -> io::Result<()> {
+    if expected != actual {
+        return Err(invalid(format!("{field} did not match the fixture")));
+    }
+    Ok(())
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}

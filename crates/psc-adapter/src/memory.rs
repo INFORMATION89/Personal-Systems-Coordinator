@@ -265,7 +265,12 @@ impl StorageAdapter for MemoryAdapter {
             Some(fault) => return Err(adapter_error(fault)),
             None => {}
         }
-        Ok(Listing { files, complete })
+        let checkpoint = complete.then(|| format!("memory-list:{}", self.attempts(Action::List)));
+        Ok(Listing {
+            files,
+            complete,
+            checkpoint,
+        })
     }
 
     async fn get(&mut self, path: &str) -> Result<Option<StoredFile>, AdapterError> {

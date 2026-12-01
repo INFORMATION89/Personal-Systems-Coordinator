@@ -70,6 +70,7 @@
       "put": 1
     },
     "invariants": [
+      "checkpoint_not_advanced_on_error",
       "idempotent_duplicate_delivery",
       "no_data_loss"
     ]

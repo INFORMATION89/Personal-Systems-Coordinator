@@ -1,0 +1,331 @@
+//! Provider-neutral create, update, and download reconciliation.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use psc_adapter::{AdapterError, StorageAdapter, StoredFile, WriteGuard};
+use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, StateError, SyncSession};
+use sha2::{Digest, Sha256};
+
+use crate::config::Settings;
+use crate::scanner::{ScanError, ScanPolicy, ScanResult, format_hash};
+
+/// Failures before a sync cycle can publish progress.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SyncError {
+    /// Read or write failed on the selected remote route.
+    Adapter(AdapterError),
+    /// Device-local progress could not be read or committed.
+    State(StateError),
+    /// The app folder could not be observed.
+    Scan(ScanError),
+    /// A local file changed after the scan or a guarded install was unavailable.
+    LocalChanged,
+    /// An observed listing could not be used to reconcile paths safely.
+    IncompleteListing,
+    /// Both sides changed and need the conflict handling from B6.
+    Conflict,
+    /// The installed content does not match the observed remote content.
+    ContentMismatch,
+}
+
+impl From<AdapterError> for SyncError {
+    fn from(error: AdapterError) -> Self {
+        Self::Adapter(error)
+    }
+}
+
+impl From<StateError> for SyncError {
+    fn from(error: StateError) -> Self {
+        Self::State(error)
+    }
+}
+
+impl From<ScanError> for SyncError {
+    fn from(error: ScanError) -> Self {
+        Self::Scan(error)
+    }
+}
+
+/// Device-local content operations supplied by the host or offline runner.
+pub trait LocalFiles {
+    /// Observe the current eligible paths using the previous index.
+    fn scan(
+        &mut self,
+        previous: &BTreeMap<String, IndexEntry>,
+        settings: &Settings,
+    ) -> Result<ScanResult, SyncError>;
+
+    /// Read the current bytes of an eligible path, if present.
+    fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>, SyncError>;
+
+    /// Verify the staged bytes against their incoming hash before publishing them.
+    ///
+    /// Require the expected destination hash (or absence) through durable installation.
+    /// If the guard cannot be enforced or fails, preserve the destination and return
+    /// an error. The engine publishes progress only after this operation succeeds.
+    fn install(
+        &mut self,
+        path: &str,
+        expected: Option<&str>,
+        bytes: &[u8],
+        incoming_hash: &str,
+    ) -> Result<IndexEntry, SyncError>;
+}
+
+/// Calculate the portable content hash of user bytes.
+pub fn content_hash(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format_hash(hasher)
+}
+
+/// Reconcile files with the sync lock held and commit their common progress.
+///
+/// The adapter is scoped to a single app folder. B5 uses complete listings and
+/// commits a checkpoint supplied by the adapter only after the file operations succeed.
+pub async fn sync(
+    session: &mut SyncSession<'_>,
+    local: &mut impl LocalFiles,
+    remote: &mut impl StorageAdapter,
+    settings: &Settings,
+) -> Result<(), SyncError> {
+    let progress = reconcile(session, local, remote, settings).await?;
+    session.commit_progress(&progress)?;
+    Ok(())
+}
+
+/// Apply guarded file operations and prepare the progress to commit with the same lock.
+///
+/// The offline runner uses this boundary to simulate interruption before the state commit.
+pub async fn reconcile(
+    session: &mut SyncSession<'_>,
+    local: &mut impl LocalFiles,
+    remote: &mut impl StorageAdapter,
+    settings: &Settings,
+) -> Result<Progress, SyncError> {
+    let previous = session.snapshot()?;
+    let observed = local.scan(&previous.index, settings)?;
+    let policy = ScanPolicy::new(settings)?;
+    let listed = remote.list().await?;
+    if !listed.complete {
+        return Err(SyncError::IncompleteListing);
+    }
+
+    let mut revisions = BTreeMap::new();
+    for file in &listed.files {
+        if policy.accepts(&file.path)
+            && revisions
+                .insert(file.path.as_str(), file.revision.as_str())
+                .is_some_and(|prior| prior != file.revision)
+        {
+            return Err(SyncError::IncompleteListing);
+        }
+    }
+    let deferred: BTreeSet<_> = observed.deferred.iter().map(String::as_str).collect();
+    let paths: BTreeSet<_> = observed
+        .index
+        .keys()
+        .map(String::as_str)
+        .chain(revisions.keys().copied())
+        .filter(|path| policy.accepts(path) && !deferred.contains(path))
+        .collect();
+    let mut progress = Progress {
+        index: Vec::new(),
+        bases: Vec::new(),
+        checkpoint: listed.checkpoint.or(previous.checkpoint),
+    };
+    let mut uploads = Vec::new();
+    let mut downloads = Vec::new();
+    for path in paths {
+        let local_entry = observed.index.get(path);
+        let base = previous.bases.get(path);
+        let remote_file = match (revisions.get(path), base) {
+            (None, _) => None,
+            (Some(&revision), Some(base)) if revision == base.revision => Some(ObservedRemote {
+                entry: base.clone(),
+                bytes: None,
+            }),
+            (Some(_), _) => remote.get(path).await?.map(ObservedRemote::from),
+        };
+        match classify(local_entry, remote_file, base)? {
+            Change::Common(local, remote) => record(&mut progress, path, local, remote),
+            Change::Download { expected, file } => downloads.push((path, expected, file)),
+            Change::Upload { local, revision } => uploads.push(Upload {
+                path,
+                entry: local,
+                revision,
+                base,
+            }),
+            Change::Deferred => {}
+        }
+    }
+
+    for (path, expected, file) in downloads {
+        install(local, &mut progress, path, expected, file)?;
+    }
+    for pending in uploads {
+        upload(local, remote, &mut progress, pending, settings.max_retries).await?;
+    }
+    Ok(progress)
+}
+
+struct ObservedRemote {
+    entry: BaseEntry,
+    bytes: Option<Vec<u8>>,
+}
+
+impl From<StoredFile> for ObservedRemote {
+    fn from(file: StoredFile) -> Self {
+        Self {
+            entry: BaseEntry {
+                content_hash: content_hash(&file.bytes),
+                revision: file.revision,
+            },
+            bytes: Some(file.bytes),
+        }
+    }
+}
+
+enum Change<'a> {
+    Common(&'a IndexEntry, BaseEntry),
+    Download {
+        expected: Option<&'a str>,
+        file: ObservedRemote,
+    },
+    Upload {
+        local: &'a IndexEntry,
+        revision: Option<String>,
+    },
+    Deferred,
+}
+
+fn classify<'a>(
+    local: Option<&'a IndexEntry>,
+    remote: Option<ObservedRemote>,
+    base: Option<&BaseEntry>,
+) -> Result<Change<'a>, SyncError> {
+    let change = match (local, remote, base) {
+        (Some(local), Some(remote), _) if local.content_hash == remote.entry.content_hash => {
+            Change::Common(local, remote.entry)
+        }
+        (Some(local), Some(file), Some(base)) if local.content_hash == base.content_hash => {
+            Change::Download {
+                expected: Some(&local.content_hash),
+                file,
+            }
+        }
+        (Some(local), Some(remote), Some(base))
+            if remote.entry.content_hash == base.content_hash =>
+        {
+            Change::Upload {
+                local,
+                revision: Some(remote.entry.revision),
+            }
+        }
+        (Some(_), Some(_), _) => return Err(SyncError::Conflict),
+        (None, Some(file), None) => Change::Download {
+            expected: None,
+            file,
+        },
+        (Some(local), None, None) => Change::Upload {
+            local,
+            revision: None,
+        },
+        _ => Change::Deferred,
+    };
+    Ok(change)
+}
+
+fn install(
+    local: &mut impl LocalFiles,
+    progress: &mut Progress,
+    path: &str,
+    expected: Option<&str>,
+    file: ObservedRemote,
+) -> Result<(), SyncError> {
+    let bytes = file.bytes.ok_or(SyncError::ContentMismatch)?;
+    let installed = local.install(path, expected, &bytes, &file.entry.content_hash)?;
+    if installed.content_hash != file.entry.content_hash {
+        return Err(SyncError::ContentMismatch);
+    }
+    record(progress, path, &installed, file.entry);
+    Ok(())
+}
+
+struct Upload<'a> {
+    path: &'a str,
+    entry: &'a IndexEntry,
+    revision: Option<String>,
+    base: Option<&'a BaseEntry>,
+}
+
+async fn upload(
+    local: &mut impl LocalFiles,
+    remote: &mut impl StorageAdapter,
+    progress: &mut Progress,
+    pending: Upload<'_>,
+    mut retries: u32,
+) -> Result<(), SyncError> {
+    let Upload {
+        path,
+        entry,
+        mut revision,
+        base,
+    } = pending;
+    if !remote.capabilities().conditional_write {
+        return Err(AdapterError::PreconditionFailed.into());
+    }
+    loop {
+        let bytes = local.read(path)?.ok_or(SyncError::LocalChanged)?;
+        if content_hash(&bytes) != entry.content_hash {
+            return Err(SyncError::LocalChanged);
+        }
+        let guard = revision
+            .as_deref()
+            .map_or(WriteGuard::Missing, WriteGuard::Match);
+        match remote.put(path, bytes, guard).await {
+            Ok(revision) => {
+                record(
+                    progress,
+                    path,
+                    entry,
+                    BaseEntry {
+                        content_hash: entry.content_hash.clone(),
+                        revision,
+                    },
+                );
+                return Ok(());
+            }
+            Err(AdapterError::PreconditionFailed) => {}
+            Err(other) => return Err(other.into()),
+        }
+        let fresh = remote.get(path).await?.map(ObservedRemote::from);
+        match classify(Some(entry), fresh, base)? {
+            Change::Common(local, remote) => {
+                record(progress, path, local, remote);
+                return Ok(());
+            }
+            Change::Download { expected, file } => {
+                return install(local, progress, path, expected, file);
+            }
+            Change::Upload {
+                revision: fresh, ..
+            } if retries > 0 => {
+                retries -= 1;
+                revision = fresh;
+            }
+            _ => return Err(AdapterError::PreconditionFailed.into()),
+        }
+    }
+}
+
+fn record(progress: &mut Progress, path: &str, local: &IndexEntry, remote: BaseEntry) {
+    progress.index.push(PathChange::Set {
+        path: path.into(),
+        entry: local.clone(),
+    });
+    progress.bases.push(PathChange::Set {
+        path: path.into(),
+        entry: remote,
+    });
+}

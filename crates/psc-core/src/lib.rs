@@ -7,3 +7,5 @@ pub mod error;
 pub mod metadata;
 #[cfg(unix)]
 pub mod scanner;
+#[cfg(unix)]
+pub mod sync;

@@ -154,6 +154,20 @@ impl From<&FixtureFault> for FaultRule {
 }
 
 impl Scenario {
+    #[cfg(unix)]
+    pub(crate) fn has_fault_on(&self, action: Action) -> bool {
+        self.faults.iter().any(|rule| rule.on_action == action)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn local_install_faults(&self) -> Vec<FaultRule> {
+        self.faults
+            .iter()
+            .filter(|rule| rule.on_action == Action::ReplaceLocal)
+            .map(FaultRule::from)
+            .collect()
+    }
+
     /// Seed a fresh clock and remote adapter without mutating the fixture.
     pub fn prepare(&self) -> Result<ScenarioEnvironment, Parse> {
         let clock = FakeClock::from_rfc3339(&self.initial_state.clock)?;

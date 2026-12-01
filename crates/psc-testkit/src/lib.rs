@@ -2,9 +2,13 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(unix)]
+mod b5;
 mod fixtures;
 
 pub use fixtures::{InitialState, Scenario, load_scenarios};
+
+use std::io;
 
 use psc_adapter::memory::MemoryAdapter;
 use time::{OffsetDateTime, SignedDuration, error::Parse, format_description::well_known::Rfc3339};
@@ -47,12 +51,20 @@ pub struct ScenarioEnvironment {
 /// Execution state reported by the runner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// The runner prepared the fixture and has no engine to execute it yet.
+    /// The runner executed the scenario and checked its outcomes.
+    Passed,
+    /// The scenario depends on work after the basic sync cycle.
     NotImplemented,
 }
 
-/// Prepare the scenario and report its current execution state.
-pub fn run_scenario(scenario: &Scenario) -> Result<Outcome, Parse> {
-    let _environment = scenario.prepare()?;
+/// Run supported offline scenarios or prepare fixtures for later engine steps.
+pub fn run_scenario(scenario: &Scenario) -> io::Result<Outcome> {
+    let environment = scenario.prepare().map_err(io::Error::other)?;
+    #[cfg(unix)]
+    if b5::supports(&scenario.id) {
+        b5::run(scenario, environment)?;
+        return Ok(Outcome::Passed);
+    }
+    let _ = environment;
     Ok(Outcome::NotImplemented)
 }
