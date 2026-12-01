@@ -2,7 +2,7 @@
 
 A provider-neutral foundation for optional data synchronization and interoperability across a family of personal applications.
 
-**Status: Design Freeze approved. Phase B begins with the Rust project setup and automated checks.**
+**Status: Phase B is underway.**
 
 Licensed under the [Apache License 2.0](LICENSE); third-party code credits are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). PSC is open source so that anyone can see exactly how their data is handled.
 
@@ -18,9 +18,9 @@ The intended model is permanently decentralized, local-first and provider-neutra
 - [Commonplace integration](docs/INTEGRATION_COMMONPLACE.md) — the notes app and lead client: Markdown notes, images and workspace JSON.
 - [Solstice integration](docs/INTEGRATION_SOLSTICE.md) — second client: small preference JSON.
 - [Decision register](docs/DECISIONS.md) — confirmed direction and unresolved choices.
-- [Architecture and design decisions](docs/ARCHITECTURE.md) — how PSC is built, and the decisions waiting for the owner (draft).
-- [Task board](docs/TASK_BOARD.md) — who does what next, and each task's status
-- [Implementation plan](docs/IMPLEMENTATION_PLAN.md) — every step from deciding to first release, with the Sonnet session prompt (draft).
+- [Architecture and design decisions](docs/ARCHITECTURE.md) — the approved design for PSC.
+- [Task board](docs/TASK_BOARD.md) — assignments and current task status.
+- [Implementation plan](docs/IMPLEMENTATION_PLAN.md) — build steps and prerequisites through the first release.
 - [Future integrations](docs/FUTURE_INTEGRATIONS.md) — far-future context: Clock Pomodoro sync, the Solstice menubar app, Calendar ↔ Commonplace mentions.
 - [Glossary](docs/GLOSSARY.md) — working vocabulary (PSC, Meridian, adapter, workspace, namespace...).
 
@@ -43,7 +43,7 @@ Initial provider and architecture research is documented:
 - [Calendar integrations](docs/research/CALENDAR_INTEGRATIONS.md) — boundary notes only; calendar services are the future Calendar app's responsibility
 - [Existing synchronization systems and reusable technologies](docs/research/EXISTING_SYSTEMS_AND_TECHNOLOGIES.md)
 
-Open questions are settled by the Phase A experiments in the [Implementation plan](docs/IMPLEMENTATION_PLAN.md), notably whether Google Drive's least-privilege access lets separate sign-in clients share one workspace (experiment A1, for version 1.1).
+The [Phase A experiments](docs/IMPLEMENTATION_PLAN.md#2-phase-a--decide-no-product-code) informed the approved design. Drive support is planned for version 1.1 and remains subject to the safety checks in the [decision register](docs/DECISIONS.md).
 
 ## Current status
 
@@ -52,8 +52,7 @@ Open questions are settled by the Phase A experiments in the [Implementation pla
 - Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
 - Decided: Rust; macOS first, then Android; GitHub and local-folder routes in the first release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
 - Verified in stand-alone experiments: [Rust host bindings](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10), [Nextcloud behavior](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8), [GitHub sync and uploads](prototypes/a4-github/README.md), and [Google Drive access](prototypes/a5-drive/README.md).
-- The [offline sync scenarios](fixtures/README.md) are defined and passed automated format validation. Engine tests follow during Phase B.
-- Next comes the Rust project setup and automated checks (B0). The security review (R2) is planned before release.
+- The Rust workspace, offline scenario runner, file models, and device-local state have merged. The [offline scenarios](fixtures/README.md) have passed format validation. The basic sync cycle will start exercising them after the local file scanner merges. See the [task board](docs/TASK_BOARD.md) and [session handoff](continue.md).
 
 ## Non-goals
 
