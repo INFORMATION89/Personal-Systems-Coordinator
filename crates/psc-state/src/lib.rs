@@ -133,7 +133,11 @@ impl StateStore {
     ///
     /// The caller supplies a stable path inside the host's device-local data directory,
     /// dedicated to the provided scope. The caller also supplies a device UUID for creation.
-    pub fn open(path: &Path, scope: Scope<'_>, initial_device_id: &str) -> Result<Self, StateError> {
+    pub fn open(
+        path: &Path,
+        scope: Scope<'_>,
+        initial_device_id: &str,
+    ) -> Result<Self, StateError> {
         let mut connection = Connection::open(path)?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         Migrations::new(vec![M::up(INITIAL_SCHEMA)])
@@ -159,7 +163,10 @@ impl StateStore {
         let canonical = std::fs::canonicalize(path).map_err(|_| StateError::Storage)?;
         let mut lock_path = canonical.into_os_string();
         lock_path.push(".sync-lock");
-        Ok(Self { connection, lock_path: lock_path.into() })
+        Ok(Self {
+            connection,
+            lock_path: lock_path.into(),
+        })
     }
 
     /// Read the checkpoint, index, and common states from the same SQLite snapshot.
@@ -170,25 +177,42 @@ impl StateStore {
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        let index = transaction.prepare(
-            "SELECT path, size_bytes, modified_at_ns, content_hash FROM local_index",
-        )?.query_map([], |row| {
-            let size: i64 = row.get(1)?;
-            let size_bytes = u64::try_from(size)
-                .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(1, size))?;
-            Ok((row.get(0)?, IndexEntry {
-                size_bytes,
-                modified_at_ns: row.get(2)?,
-                content_hash: row.get(3)?,
-            }))
-        })?.collect::<rusqlite::Result<_>>()?;
-        let bases = transaction.prepare(
-            "SELECT path, content_hash, revision FROM common_base",
-        )?.query_map([], |row| {
-            Ok((row.get(0)?, BaseEntry { content_hash: row.get(1)?, revision: row.get(2)? }))
-        })?.collect::<rusqlite::Result<_>>()?;
+        let index = transaction
+            .prepare("SELECT path, size_bytes, modified_at_ns, content_hash FROM local_index")?
+            .query_map([], |row| {
+                let size: i64 = row.get(1)?;
+                let size_bytes = u64::try_from(size)
+                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(1, size))?;
+                Ok((
+                    row.get(0)?,
+                    IndexEntry {
+                        size_bytes,
+                        modified_at_ns: row.get(2)?,
+                        content_hash: row.get(3)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let bases = transaction
+            .prepare("SELECT path, content_hash, revision FROM common_base")?
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    BaseEntry {
+                        content_hash: row.get(1)?,
+                        revision: row.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
         transaction.commit()?;
-        Ok(Snapshot { device_id, route, checkpoint, index, bases })
+        Ok(Snapshot {
+            device_id,
+            route,
+            checkpoint,
+            index,
+            bases,
+        })
     }
 
     /// Take the process-safe lock for this state file without waiting.
@@ -199,7 +223,10 @@ impl StateStore {
         let lock = Connection::open(&self.lock_path)?;
         lock.busy_timeout(Duration::ZERO)?;
         match lock.execute_batch("BEGIN IMMEDIATE") {
-            Ok(()) => Ok(SyncSession { state: self, _lock: lock }),
+            Ok(()) => Ok(SyncSession {
+                state: self,
+                _lock: lock,
+            }),
             Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => {
                 Err(StateError::SyncInProgress)
             }
@@ -222,8 +249,14 @@ impl SyncSession<'_> {
 
     /// Bind the first selected route, or verify the previously bound route.
     pub fn bind_route(&mut self, requested: &str) -> Result<(), StateError> {
-        let transaction = self.state.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let bound: Option<String> = transaction.query_row("SELECT route FROM scope WHERE slot = 1", [], |row| row.get(0))?;
+        let transaction = self
+            .state
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let bound: Option<String> =
+            transaction.query_row("SELECT route FROM scope WHERE slot = 1", [], |row| {
+                row.get(0)
+            })?;
         match bound {
             Some(expected_route) if expected_route != requested => {
                 return Err(StateError::RouteMismatch {
@@ -244,7 +277,10 @@ impl SyncSession<'_> {
     ///
     /// The engine calls this only after the corresponding file operations are durable.
     pub fn commit_progress(&mut self, progress: &Progress) -> Result<(), StateError> {
-        let transaction = self.state.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = self
+            .state
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         for change in &progress.index {
             apply_index(&transaction, change)?;
             #[cfg(test)]
@@ -255,7 +291,10 @@ impl SyncSession<'_> {
             #[cfg(test)]
             tests::crash_at("base");
         }
-        transaction.execute("UPDATE scope SET checkpoint = ?1 WHERE slot = 1", [&progress.checkpoint])?;
+        transaction.execute(
+            "UPDATE scope SET checkpoint = ?1 WHERE slot = 1",
+            [&progress.checkpoint],
+        )?;
         #[cfg(test)]
         tests::crash_at("checkpoint");
         transaction.commit()?;
@@ -265,7 +304,10 @@ impl SyncSession<'_> {
     }
 }
 
-fn apply_index(transaction: &Transaction<'_>, change: &PathChange<IndexEntry>) -> Result<(), StateError> {
+fn apply_index(
+    transaction: &Transaction<'_>,
+    change: &PathChange<IndexEntry>,
+) -> Result<(), StateError> {
     match change {
         PathChange::Set { path, entry } => {
             let size = i64::try_from(entry.size_bytes).map_err(|_| StateError::Storage)?;
@@ -284,7 +326,10 @@ fn apply_index(transaction: &Transaction<'_>, change: &PathChange<IndexEntry>) -
     Ok(())
 }
 
-fn apply_base(transaction: &Transaction<'_>, change: &PathChange<BaseEntry>) -> Result<(), StateError> {
+fn apply_base(
+    transaction: &Transaction<'_>,
+    change: &PathChange<BaseEntry>,
+) -> Result<(), StateError> {
     match change {
         PathChange::Set { path, entry } => {
             transaction.execute(

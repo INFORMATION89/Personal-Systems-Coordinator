@@ -54,7 +54,10 @@ pub enum PendingFileOperation {
 impl SyncSession<'_> {
     /// Load the pending journal after restart.
     pub fn pending_operations(&self) -> Result<BTreeMap<String, PendingFileOperation>, StateError> {
-        let mut statement = self.state.connection.prepare("SELECT id, record FROM pending_operation")?;
+        let mut statement = self
+            .state
+            .connection
+            .prepare("SELECT id, record FROM pending_operation")?;
         let rows = statement.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
@@ -62,13 +65,18 @@ impl SyncSession<'_> {
             let (id, record) = row?;
             let operation = serde_json::from_str(&record).map_err(|_| StateError::Storage)?;
             Ok((id, operation))
-        }).collect()
+        })
+        .collect()
     }
 
     /// Durably record an intention before touching the affected file.
     ///
     /// Repeating the same operation and ID succeeds. A conflicting record remains intact.
-    pub fn record_pending(&mut self, id: &str, operation: &PendingFileOperation) -> Result<(), StateError> {
+    pub fn record_pending(
+        &mut self,
+        id: &str,
+        operation: &PendingFileOperation,
+    ) -> Result<(), StateError> {
         let record = serialize(operation)?;
         let transaction = self.state.connection.transaction()?;
         let inserted = transaction.execute(
@@ -76,7 +84,13 @@ impl SyncSession<'_> {
             params![id, record],
         )?;
         if inserted == 0 {
-            let prior: Option<String> = transaction.query_row("SELECT record FROM pending_operation WHERE id = ?1", [id], |row| row.get(0)).optional()?;
+            let prior: Option<String> = transaction
+                .query_row(
+                    "SELECT record FROM pending_operation WHERE id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?;
             if prior.as_deref() != Some(record.as_str()) {
                 return Err(StateError::PendingOperationChanged);
             }
@@ -86,7 +100,12 @@ impl SyncSession<'_> {
     }
 
     /// Replace the record if its contents still match the observed operation.
-    pub fn replace_pending(&mut self, id: &str, expected: &PendingFileOperation, updated: &PendingFileOperation) -> Result<(), StateError> {
+    pub fn replace_pending(
+        &mut self,
+        id: &str,
+        expected: &PendingFileOperation,
+        updated: &PendingFileOperation,
+    ) -> Result<(), StateError> {
         let changed = self.state.connection.execute(
             "UPDATE pending_operation SET record = ?3 WHERE id = ?1 AND record = ?2",
             params![id, serialize(expected)?, serialize(updated)?],
@@ -98,7 +117,11 @@ impl SyncSession<'_> {
     }
 
     /// Retire a matching record after its corresponding file action is durable.
-    pub fn retire_pending(&mut self, id: &str, expected: &PendingFileOperation) -> Result<(), StateError> {
+    pub fn retire_pending(
+        &mut self,
+        id: &str,
+        expected: &PendingFileOperation,
+    ) -> Result<(), StateError> {
         let changed = self.state.connection.execute(
             "DELETE FROM pending_operation WHERE id = ?1 AND record = ?2",
             params![id, serialize(expected)?],

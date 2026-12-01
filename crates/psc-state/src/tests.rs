@@ -18,7 +18,10 @@ const CRASH_STEP: &str = "PSC_STATE_TEST_CRASH_STEP";
 const CRASH_DATABASE: &str = "PSC_STATE_TEST_CRASH_DATABASE";
 
 fn scope() -> Scope<'static> {
-    Scope { workspace_id: WORKSPACE_ID, app_id: "commonplace" }
+    Scope {
+        workspace_id: WORKSPACE_ID,
+        app_id: "commonplace",
+    }
 }
 
 fn progress(revision: &str, size_bytes: u64) -> Progress {
@@ -65,20 +68,30 @@ fn creation_and_reopen_keep_identity_route_and_scope() -> Result<(), Box<dyn std
         sync.bind_route("folder")?;
         assert_eq!(
             sync.bind_route("github"),
-            Err(StateError::RouteMismatch { expected_route: "folder".into(), requested_route: "github".into() }),
+            Err(StateError::RouteMismatch {
+                expected_route: "folder".into(),
+                requested_route: "github".into()
+            }),
         );
     }
     let mut state = StateStore::open(&path, scope(), OTHER_DEVICE)?;
     let snapshot = state.snapshot()?;
     assert_eq!(snapshot.device_id, DEVICE_ID);
     assert_eq!(snapshot.route.as_deref(), Some("folder"));
-    let wrong_scope = Scope { workspace_id: WORKSPACE_ID, app_id: "solstice" };
-    assert!(matches!(StateStore::open(&path, wrong_scope, DEVICE_ID), Err(StateError::WrongScope)));
+    let wrong_scope = Scope {
+        workspace_id: WORKSPACE_ID,
+        app_id: "solstice",
+    };
+    assert!(matches!(
+        StateStore::open(&path, wrong_scope, DEVICE_ID),
+        Err(StateError::WrongScope)
+    ));
     Ok(())
 }
 
 #[test]
-fn a_second_connection_cannot_sync_until_the_lock_is_released() -> Result<(), Box<dyn std::error::Error>> {
+fn a_second_connection_cannot_sync_until_the_lock_is_released()
+-> Result<(), Box<dyn std::error::Error>> {
     let directory = tempdir()?;
     let path = directory.path().join("state.sqlite");
     let mut first = StateStore::open(&path, scope(), DEVICE_ID)?;
@@ -95,7 +108,8 @@ fn a_second_connection_cannot_sync_until_the_lock_is_released() -> Result<(), Bo
 }
 
 #[test]
-fn journal_updates_are_durable_and_cannot_overwrite_a_changed_record() -> Result<(), Box<dyn std::error::Error>> {
+fn journal_updates_are_durable_and_cannot_overwrite_a_changed_record()
+-> Result<(), Box<dyn std::error::Error>> {
     let directory = tempdir()?;
     let path = directory.path().join("state.sqlite");
     let planned = deletion(DeletionStage::Planned);
@@ -105,9 +119,15 @@ fn journal_updates_are_durable_and_cannot_overwrite_a_changed_record() -> Result
         let mut sync = state.try_sync()?;
         sync.record_pending(OPERATION_ID, &planned)?;
         sync.record_pending(OPERATION_ID, &planned)?;
-        assert_eq!(sync.record_pending(OPERATION_ID, &staged), Err(StateError::PendingOperationChanged));
+        assert_eq!(
+            sync.record_pending(OPERATION_ID, &staged),
+            Err(StateError::PendingOperationChanged)
+        );
         sync.replace_pending(OPERATION_ID, &planned, &staged)?;
-        assert_eq!(sync.retire_pending(OPERATION_ID, &planned), Err(StateError::PendingOperationChanged));
+        assert_eq!(
+            sync.retire_pending(OPERATION_ID, &planned),
+            Err(StateError::PendingOperationChanged)
+        );
         sync.commit_progress(&progress("unrelated-checkpoint", 3))?;
     }
     let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
@@ -145,18 +165,27 @@ fn migration_failure_rolls_back_schema_and_version() -> Result<(), Box<dyn std::
     let before = state.snapshot()?;
     let broken = Migrations::new(vec![
         M::up(INITIAL_SCHEMA),
-        M::up("CREATE TABLE partial_migration(value TEXT); INSERT INTO missing_table VALUES ('x');"),
+        M::up(
+            "CREATE TABLE partial_migration(value TEXT); INSERT INTO missing_table VALUES ('x');",
+        ),
     ]);
     assert!(broken.to_latest(&mut state.connection).is_err());
-    let version: i64 = state.connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let version: i64 = state
+        .connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))?;
     assert_eq!(version, 1);
     let table_count: i64 = state.connection.query_row(
-        "SELECT count(*) FROM sqlite_schema WHERE name = 'partial_migration'", [], |row| row.get(0)
+        "SELECT count(*) FROM sqlite_schema WHERE name = 'partial_migration'",
+        [],
+        |row| row.get(0),
     )?;
     assert_eq!(table_count, 0);
     assert_eq!(state.snapshot()?, before);
     drop(state);
-    assert_eq!(StateStore::open(&path, scope(), DEVICE_ID)?.snapshot()?, before);
+    assert_eq!(
+        StateStore::open(&path, scope(), DEVICE_ID)?.snapshot()?,
+        before
+    );
     Ok(())
 }
 
@@ -168,7 +197,10 @@ fn a_future_schema_is_not_rewritten() -> Result<(), Box<dyn std::error::Error>> 
         let state = StateStore::open(&path, scope(), DEVICE_ID)?;
         state.connection.pragma_update(None, "user_version", 2)?;
     }
-    assert!(matches!(StateStore::open(&path, scope(), DEVICE_ID), Err(StateError::Storage)));
+    assert!(matches!(
+        StateStore::open(&path, scope(), DEVICE_ID),
+        Err(StateError::Storage)
+    ));
     let current = Connection::open(path)?;
     let version: i64 = current.pragma_query_value(None, "user_version", |row| row.get(0))?;
     assert_eq!(version, 2);
@@ -202,8 +234,18 @@ fn crash_worker() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn abrupt_process_exit_recovers_each_durability_boundary() -> Result<(), Box<dyn std::error::Error>> {
-    for step in ["locked", "planned", "staged", "index", "base", "checkpoint", "committed", "retired"] {
+fn abrupt_process_exit_recovers_each_durability_boundary() -> Result<(), Box<dyn std::error::Error>>
+{
+    for step in [
+        "locked",
+        "planned",
+        "staged",
+        "index",
+        "base",
+        "checkpoint",
+        "committed",
+        "retired",
+    ] {
         let directory = tempdir()?;
         let path = directory.path().join("state.sqlite");
         {
@@ -233,7 +275,11 @@ fn abrupt_process_exit_recovers_each_durability_boundary() -> Result<(), Box<dyn
             "planned" => Some(deletion(DeletionStage::Planned)),
             _ => Some(deletion(DeletionStage::Staged)),
         };
-        assert_eq!(sync.pending_operations()?.remove(OPERATION_ID), expected, "{step}");
+        assert_eq!(
+            sync.pending_operations()?.remove(OPERATION_ID),
+            expected,
+            "{step}"
+        );
     }
     Ok(())
 }
