@@ -6,6 +6,8 @@ on:
       - "fixtures/**"
       - "spec/**"
       - "tools/check_fixtures.py"
+      - "tools/check_metadata_samples.py"
+      - "crates/psc-core/tests/data/**"
       - "ci/fixture-requirements.txt"
       - ".github/workflows/fixture-validation.yml"
   workflow_dispatch:
@@ -27,3 +29,5 @@ jobs:
           "$RUNNER_TEMP/psc-fixture-venv/bin/python" -m pip install -r ci/fixture-requirements.txt
       - name: Validate offline scenarios
         run: '"$RUNNER_TEMP/psc-fixture-venv/bin/python" tools/check_fixtures.py'
+      - name: Validate Rust metadata round-trip samples
+        run: '"$RUNNER_TEMP/psc-fixture-venv/bin/python" tools/check_metadata_samples.py'

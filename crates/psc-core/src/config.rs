@@ -1,0 +1,169 @@
+//! Host configuration and the defaults defined in spec/CONFIG.md.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use crate::error::PscError;
+
+/// Host-supplied identity, paths, and provider registration details.
+pub struct HostConfig {
+    /// Stable lowercase application identifier.
+    pub app_id: String,
+    /// Application name recorded in the registry.
+    pub app_display_name: String,
+    /// Workspace folder owned by the app.
+    pub app_folder_name: String,
+    /// Version of the app-owned data format.
+    pub app_format: u32,
+    /// Version of the host application.
+    pub app_version: String,
+    /// Name of this device as supplied by the host.
+    pub device_label: String,
+    /// App content directory on this device.
+    pub local_folder: PathBuf,
+    /// Device-local PSC state directory.
+    pub data_dir: PathBuf,
+    /// Registration client IDs keyed by route. Connection checks the active route's entry.
+    pub provider_client_ids: BTreeMap<String, String>,
+    /// Workspace, sync, and transport settings.
+    pub settings: Settings,
+}
+
+impl HostConfig {
+    /// Check host-supplied field shape without accessing the filesystem or a provider.
+    pub fn validate(&self) -> Result<(), PscError> {
+        let folder = self.app_folder_name.as_str();
+        let checks = [
+            ("app_id", valid_app_id(&self.app_id)),
+            ("app_display_name", !self.app_display_name.is_empty()),
+            (
+                "app_folder_name",
+                !folder.is_empty()
+                    && !matches!(folder, "." | "..")
+                    && folder != self.settings.psc_metadata_dir_name
+                    && !folder.contains(['/', '\\', ':', '\0']),
+            ),
+            ("app_format", self.app_format > 0),
+            ("app_version", !self.app_version.is_empty()),
+            ("device_label", !self.device_label.is_empty()),
+            ("local_folder", !self.local_folder.as_os_str().is_empty()),
+            ("data_dir", !self.data_dir.as_os_str().is_empty()),
+            (
+                "provider_client_ids",
+                self.provider_client_ids
+                    .iter()
+                    .all(|(route, id)| !route.is_empty() && !id.is_empty()),
+            ),
+            (
+                "mass_delete_percent_threshold",
+                (1..=100).contains(&self.settings.mass_delete_percent_threshold),
+            ),
+        ];
+
+        for (field, valid) in checks {
+            if !valid {
+                return Err(PscError::InvalidConfig {
+                    field: field.into(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_app_id(id: &str) -> bool {
+    let mut bytes = id.bytes();
+    let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    bytes.next().is_some_and(alphanumeric)
+        && bytes.all(|byte| alphanumeric(byte) || matches!(byte, b'_' | b'-'))
+}
+
+/// Named PSC defaults. Durations and sizes use the units in their field names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// Visible workspace root name on folder-like routes.
+    pub workspace_root_name: String,
+    /// Visible directory reserved for PSC metadata.
+    pub psc_metadata_dir_name: String,
+    /// Highest PSC metadata version understood by this build.
+    pub supported_format_version: u32,
+    /// UTC timestamp pattern used in conflict copy names.
+    pub conflict_timestamp_format: String,
+    /// Content hash algorithm used for sync comparisons.
+    pub hash_algorithm: String,
+    /// Portable file extensions allowed for app content.
+    pub allowed_extensions: Vec<String>,
+    /// Globs for names that the scanner should ignore.
+    pub ignored_names: Vec<String>,
+    /// Days to keep deletion records.
+    pub tombstone_retention_days: u32,
+    /// Maximum percentage before a deletion batch requires confirmation.
+    pub mass_delete_percent_threshold: u8,
+    /// Maximum file count before a deletion batch requires confirmation.
+    pub mass_delete_count_threshold: u64,
+    /// Default maximum file size in bytes across routes.
+    pub max_file_size_bytes: u64,
+    /// Additional maximum file size in bytes on GitHub.
+    pub github_max_file_size_bytes: u64,
+    /// Default sync budget in milliseconds, if the host has set one.
+    pub default_sync_budget_ms: Option<u64>,
+    /// Timeout in milliseconds for a request.
+    pub request_timeout_ms: u64,
+    /// Maximum retries for transient failures.
+    pub max_retries: u32,
+    /// Initial retry backoff in milliseconds.
+    pub initial_backoff_ms: u64,
+    /// Maximum retry backoff in milliseconds.
+    pub max_backoff_ms: u64,
+    /// Maximum number of simultaneous transfers.
+    pub max_concurrent_transfers: u32,
+    /// Default branch for the GitHub route.
+    pub github_default_branch: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            workspace_root_name: "Personal Systems Coordinator".into(),
+            psc_metadata_dir_name: "PSC".into(),
+            supported_format_version: 1,
+            conflict_timestamp_format: "YYYY-MM-DD HHmm".into(),
+            hash_algorithm: "sha256".into(),
+            allowed_extensions: [
+                ".md", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".svg",
+            ]
+            .map(String::from)
+            .to_vec(),
+            ignored_names: [
+                ".DS_Store",
+                "Thumbs.db",
+                "desktop.ini",
+                "~$*",
+                "*.tmp",
+                ".~lock.*",
+            ]
+            .map(String::from)
+            .to_vec(),
+            tombstone_retention_days: 90,
+            mass_delete_percent_threshold: 25,
+            mass_delete_count_threshold: 50,
+            max_file_size_bytes: 50 * 1024 * 1024,
+            github_max_file_size_bytes: 30_000_000,
+            default_sync_budget_ms: None,
+            request_timeout_ms: 30_000,
+            max_retries: 3,
+            initial_backoff_ms: 1_000,
+            max_backoff_ms: 30_000,
+            max_concurrent_transfers: 4,
+            github_default_branch: "main".into(),
+        }
+    }
+}
+
+impl Settings {
+    /// Effective file size ceiling in bytes on the GitHub route.
+    pub fn github_file_size_limit_bytes(&self) -> u64 {
+        self.max_file_size_bytes
+            .min(self.github_max_file_size_bytes)
+    }
+}
