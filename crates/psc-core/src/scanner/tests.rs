@@ -10,7 +10,8 @@ use tempfile::tempdir;
 use super::*;
 
 #[test]
-fn scans_allowed_files_with_portable_paths_and_configured_ignore_globs() -> Result<(), Box<dyn std::error::Error>> {
+fn scans_allowed_files_with_portable_paths_and_configured_ignore_globs()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     fs::create_dir(root.path().join("notes"))?;
     fs::create_dir(root.path().join("scratch.tmp"))?;
@@ -37,7 +38,10 @@ fn reuses_a_hash_only_when_size_and_mtime_match() -> Result<(), Box<dyn std::err
     let root = tempdir()?;
     let path = root.path().join("note.md");
     fs::write(&path, b"base")?;
-    fs::File::options().write(true).open(&path)?.set_modified(UNIX_EPOCH + Duration::from_secs(10_000))?;
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(UNIX_EPOCH + Duration::from_secs(10_000))?;
     let settings = Settings::default();
     let original = scan_local(root.path(), &BTreeMap::new(), &settings)?;
 
@@ -46,22 +50,38 @@ fn reuses_a_hash_only_when_size_and_mtime_match() -> Result<(), Box<dyn std::err
     assert!(unchanged.added.is_empty() && unchanged.modified.is_empty());
 
     fs::write(&path, b"edit")?;
-    fs::File::options().write(true).open(&path)?.set_modified(UNIX_EPOCH + Duration::from_secs(10_001))?;
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(UNIX_EPOCH + Duration::from_secs(10_001))?;
     let edit = scan_local(root.path(), &original.index, &settings)?;
     assert_eq!(edit.modified, ["note.md"]);
-    assert_eq!(edit.index["note.md"].size_bytes, original.index["note.md"].size_bytes);
-    assert_ne!(edit.index["note.md"].content_hash, original.index["note.md"].content_hash);
+    assert_eq!(
+        edit.index["note.md"].size_bytes,
+        original.index["note.md"].size_bytes
+    );
+    assert_ne!(
+        edit.index["note.md"].content_hash,
+        original.index["note.md"].content_hash
+    );
 
     fs::write(&path, b"longer edit")?;
-    fs::File::options().write(true).open(&path)?.set_modified(UNIX_EPOCH + Duration::from_secs(10_001))?;
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(UNIX_EPOCH + Duration::from_secs(10_001))?;
     let longer_edit = scan_local(root.path(), &edit.index, &settings)?;
     assert_eq!(longer_edit.modified, ["note.md"]);
-    assert_ne!(longer_edit.index["note.md"].content_hash, edit.index["note.md"].content_hash);
+    assert_ne!(
+        longer_edit.index["note.md"].content_hash,
+        edit.index["note.md"].content_hash
+    );
     Ok(())
 }
 
 #[test]
-fn reports_real_rename_as_a_hint_and_respects_configuration_changes() -> Result<(), Box<dyn std::error::Error>> {
+fn reports_real_rename_as_a_hint_and_respects_configuration_changes()
+-> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let path = root.path().join("old.md");
     fs::write(&path, b"base")?;
@@ -71,9 +91,18 @@ fn reports_real_rename_as_a_hint_and_respects_configuration_changes() -> Result<
     let renamed = scan_local(root.path(), &original.index, &settings)?;
     assert_eq!(renamed.missing, ["old.md"]);
     assert_eq!(renamed.added, ["new.md"]);
-    assert_eq!(renamed.renames, [RenameCandidate { from: "old.md".into(), to: "new.md".into() }]);
+    assert_eq!(
+        renamed.renames,
+        [RenameCandidate {
+            from: "old.md".into(),
+            to: "new.md".into()
+        }]
+    );
 
-    let restricted = Settings { allowed_extensions: vec![".json".into()], ..settings };
+    let restricted = Settings {
+        allowed_extensions: vec![".json".into()],
+        ..settings
+    };
     let excluded = scan_local(root.path(), &renamed.index, &restricted)?;
     assert_eq!(excluded.deferred, ["new.md"]);
     assert!(excluded.missing.is_empty());
@@ -82,14 +111,18 @@ fn reports_real_rename_as_a_hint_and_respects_configuration_changes() -> Result<
 
 #[cfg(unix)]
 #[test]
-fn skips_linked_directories_and_files_without_marking_their_prior_contents_missing() -> Result<(), Box<dyn std::error::Error>> {
+fn skips_linked_directories_and_files_without_marking_their_prior_contents_missing()
+-> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::symlink;
 
     let root = tempdir()?;
     let external = tempdir()?;
     fs::write(external.path().join("outside.md"), b"outside")?;
     symlink(external.path(), root.path().join("linked"))?;
-    symlink(external.path().join("outside.md"), root.path().join("link.md"))?;
+    symlink(
+        external.path().join("outside.md"),
+        root.path().join("link.md"),
+    )?;
 
     let previous = BTreeMap::from([
         ("linked/old.md".into(), entry("prior")),
@@ -107,10 +140,17 @@ fn invalid_globs_and_unavailable_roots_produce_no_scan() -> Result<(), Box<dyn s
     let root = tempdir()?;
     let previous = BTreeMap::from([("note.md".into(), entry("prior"))]);
     assert_eq!(
-        scan_local(&root.path().join("missing"), &previous, &Settings::default()),
+        scan_local(
+            &root.path().join("missing"),
+            &previous,
+            &Settings::default()
+        ),
         Err(ScanError::Storage),
     );
-    let bad_config = Settings { ignored_names: vec!["[".into()], ..Settings::default() };
+    let bad_config = Settings {
+        ignored_names: vec!["[".into()],
+        ..Settings::default()
+    };
     assert_eq!(
         scan_local(root.path(), &previous, &bad_config),
         Err(ScanError::InvalidConfig("ignored_names")),
@@ -119,13 +159,19 @@ fn invalid_globs_and_unavailable_roots_produce_no_scan() -> Result<(), Box<dyn s
 }
 
 fn entry(hash: &str) -> IndexEntry {
-    IndexEntry { size_bytes: 4, modified_at_ns: 0, content_hash: hash.into() }
+    IndexEntry {
+        size_bytes: 4,
+        modified_at_ns: 0,
+        content_hash: hash.into(),
+    }
 }
 
 fn generated_index(prefix: &str, hashes: &[u8]) -> BTreeMap<String, IndexEntry> {
-    hashes.iter().enumerate().map(|(position, hash)| {
-        (format!("{prefix}-{position}.md"), entry(&hash.to_string()))
-    }).collect()
+    hashes
+        .iter()
+        .enumerate()
+        .map(|(position, hash)| (format!("{prefix}-{position}.md"), entry(&hash.to_string())))
+        .collect()
 }
 
 proptest! {

@@ -1,14 +1,14 @@
 //! Read-only local scanning and conservative rename detection.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 #[cfg(unix)]
 use cap_fs_ext::OpenOptionsSyncExt;
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata, OpenOptions, ReadDir};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
@@ -143,7 +143,10 @@ pub fn scan_local(
         }
     }
 
-    for path in previous.keys().filter(|path| !result.index.contains_key(*path)) {
+    for path in previous
+        .keys()
+        .filter(|path| !result.index.contains_key(*path))
+    {
         if policy.accepts(path) && !is_excluded(path, &excluded) {
             result.missing.push(path.clone());
         } else {
@@ -166,7 +169,11 @@ struct Directory {
 impl Directory {
     fn new(handle: Dir, path: String) -> io::Result<Self> {
         let entries = handle.entries()?;
-        Ok(Self { handle, path, entries })
+        Ok(Self {
+            handle,
+            path,
+            entries,
+        })
     }
 }
 
@@ -190,22 +197,31 @@ impl<'a> ScanPolicy<'a> {
             globs.add(glob);
         }
         Ok(Self {
-            ignored: globs.build().map_err(|_| ScanError::InvalidConfig("ignored_names"))?,
+            ignored: globs
+                .build()
+                .map_err(|_| ScanError::InvalidConfig("ignored_names"))?,
             extensions: &settings.allowed_extensions,
         })
     }
 
     fn supports(&self, path: &str) -> bool {
-        let Some(extension) = Path::new(path).extension().and_then(|extension| extension.to_str()) else {
+        let Some(extension) = Path::new(path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+        else {
             return false;
         };
         self.extensions.iter().any(|allowed| {
-            allowed.strip_prefix('.').is_some_and(|value| value.eq_ignore_ascii_case(extension))
+            allowed
+                .strip_prefix('.')
+                .is_some_and(|value| value.eq_ignore_ascii_case(extension))
         })
     }
 
     fn accepts(&self, path: &str) -> bool {
-        path.split('/').all(|name| portable_name(name) && !self.ignored.is_match(name)) && self.supports(path)
+        path.split('/')
+            .all(|name| portable_name(name) && !self.ignored.is_match(name))
+            && self.supports(path)
     }
 }
 
@@ -215,7 +231,9 @@ fn portable_name(name: &str) -> bool {
 
 fn is_excluded(path: &str, excluded: &BTreeSet<String>) -> bool {
     excluded.contains(path)
-        || path.match_indices('/').any(|(index, _)| excluded.contains(&path[..index]))
+        || path
+            .match_indices('/')
+            .any(|(index, _)| excluded.contains(&path[..index]))
 }
 
 #[derive(PartialEq, Eq)]
@@ -248,7 +266,11 @@ fn unix_nanoseconds(modified: SystemTime) -> Result<i64, ScanError> {
     i64::try_from(nanos).map_err(|_| ScanError::Storage)
 }
 
-fn index_file(directory: &Dir, name: &str, prior: Option<&IndexEntry>) -> Result<IndexEntry, ScanError> {
+fn index_file(
+    directory: &Dir,
+    name: &str,
+    prior: Option<&IndexEntry>,
+) -> Result<IndexEntry, ScanError> {
     let observed = FileStamp::from_metadata(directory.symlink_metadata(name)?)?;
     if let Some(cached) = prior.filter(|cached| observed.matches(cached)) {
         return Ok(cached.clone());
@@ -271,7 +293,9 @@ fn index_file(directory: &Dir, name: &str, prior: Option<&IndexEntry>) -> Result
         if count == 0 {
             break;
         }
-        remaining = remaining.checked_sub(count as u64).ok_or(ScanError::SourceChanged)?;
+        remaining = remaining
+            .checked_sub(count as u64)
+            .ok_or(ScanError::SourceChanged)?;
         hasher.update(&buffer[..count]);
     }
     if remaining != 0
@@ -280,10 +304,14 @@ fn index_file(directory: &Dir, name: &str, prior: Option<&IndexEntry>) -> Result
     {
         return Err(ScanError::SourceChanged);
     }
+    let mut content_hash = format!("{SHA256_ALGORITHM}:");
+    for byte in hasher.finalize().as_slice() {
+        write!(content_hash, "{byte:02x}").map_err(|_| ScanError::Storage)?;
+    }
     Ok(IndexEntry {
         size_bytes: observed.size,
         modified_at_ns: observed.modified_at_ns,
-        content_hash: format!("{SHA256_ALGORITHM}:{:x}", hasher.finalize()),
+        content_hash,
     })
 }
 
@@ -297,8 +325,12 @@ fn rename_candidates(
     let removals = paths_by_hash(missing, previous);
     let mut matches = Vec::new();
     for (hash, old_paths) in removals {
-        if let ([from], Some([to])) = (old_paths.as_slice(), additions.get(hash).map(Vec::as_slice)) {
-            matches.push(RenameCandidate { from: (*from).into(), to: (*to).into() });
+        if let ([from], Some([to])) = (old_paths.as_slice(), additions.get(hash).map(Vec::as_slice))
+        {
+            matches.push(RenameCandidate {
+                from: (*from).into(),
+                to: (*to).into(),
+            });
         }
     }
     matches.sort_unstable_by(|left, right| left.from.cmp(&right.from));
@@ -312,7 +344,10 @@ fn paths_by_hash<'a>(
     let mut grouped: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for path in paths {
         if let Some(entry) = entries.get(path) {
-            grouped.entry(entry.content_hash.as_str()).or_default().push(path);
+            grouped
+                .entry(entry.content_hash.as_str())
+                .or_default()
+                .push(path);
         }
     }
     grouped
