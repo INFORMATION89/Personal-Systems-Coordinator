@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "min_reader_format": 1,
+  "app_id": "commonplace",
+  "display_name": "Commonplace",
+  "folder": "Commonplace",
+  "app_format": 1,
+  "published": [
+    {
+      "path": "indexes/notes.json",
+      "readers": ["calendar"],
+      "future_entry": {"version": 2}
+    }
+  ],
+  "future_app_flag": true
+}
