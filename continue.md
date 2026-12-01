@@ -5,13 +5,13 @@ Updated 2026-12-01. The owner approved [Design Freeze](docs/DECISIONS.md) on 202
 ## Where work stands
 
 - **B0–B3, merged.** The Rust workspace and automated checks are in [PR #21](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/21), the offline scenario runner and in-memory storage are in [PR #24](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/24), the core configuration and file models are in [PR #22](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/22), and device-local SQLite state is in [PR #25](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/25).
-- **B4, in review.** [PR #26](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/26) adds the local file scanner and same-cycle rename detection. The [Ubuntu and macOS workspace checks](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46570832099) passed. The PR also updates the board to reflect the B1 and B3 merges.
+- **B4, merged.** [PR #26](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/26) added the local file scanner and same-cycle rename detection. The [Ubuntu and macOS workspace checks](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46570832099) passed.
 
 ## Resume here
 
-1. Check the review and merge status of B4 in PR #26.
-2. Once B4 merges, mark it done and make B5 ready on the task board. B5 depends on B1 and B4.
-3. Build and verify the basic sync cycle against in-memory storage. B5 covers creating, updating and downloading files, with conditional writes and durable checkpoints. The [sync cycle design](docs/ARCHITECTURE.md#52-sync-cycle) and [offline scenarios](fixtures/README.md) define the expected behavior.
+The B1 and B4 prerequisites for B5 have merged.
+
+Build and verify the basic sync cycle against in-memory storage. B5 covers creating, updating and downloading files, with conditional writes and durable checkpoints. The [sync cycle design](docs/ARCHITECTURE.md#52-sync-cycle) and [offline scenarios](fixtures/README.md) define the expected behavior.
 
 ## Phase A evidence
 
