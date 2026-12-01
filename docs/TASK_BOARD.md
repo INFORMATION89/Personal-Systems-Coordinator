@@ -25,12 +25,12 @@
 | A1 | Google Drive experiment (for version 1.1) | C (owner-authorized) | Done | — | #14 |
 | A5 | Google Drive details | S (balanced model) | Done | — | #15 |
 | A6 | Update ARCHITECTURE.md with A1–A5 results | S (balanced model) | Done | — | #16 |
-| A8 | Deterministic sync scenario files and CI schema validation | C | In review | Fixture and checker review | #17 |
-| A8-R | Second review of the A8 scenarios | C | In review | Verify conflict-copy recovery scenarios on the updated PR | #17 |
-| R1 | Design review: architecture, spec and scenarios | C | Waiting | A6, A8 | — |
-| Freeze | Design Freeze | Owner | Waiting | R1 | — |
+| A8 | Deterministic sync scenario files and CI schema validation | C | Done | — | #17 |
+| A8-R | Second review of the A8 scenarios | C | Done | — | #17; [review record](DESIGN_REVIEW_R1.md) |
+| R1 | Design review: architecture, spec and scenarios | C | In review | Approved rules and recovery scenarios in PR #19 | [R1 review](DESIGN_REVIEW_R1.md) |
+| Freeze | Design Freeze | Owner | Waiting | R1 update merged and owner sign-off | — |
 
-**Readiness checked 2026-11-30.** A1–A5 experiment evidence is on `main`. The A6 architecture update merged and unblocked A8. A8-R follows the fixture suite.
+**Readiness checked 2026-11-30.** The Phase A experiment evidence, architecture reconciliation, and A8 fixture suite are on `main`. See the R1 review for the remaining Design Freeze work.
 
 ## Phase B — Build (first release)
 

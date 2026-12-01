@@ -214,13 +214,19 @@ What "PSC can give the information needed to other apps" means in v1:
 3. Ask the adapter for remote changes since the stored checkpoint (a change feed where available; otherwise a listing).
 4. Read new tombstones from other devices.
 5. Classify every changed path using the table above.
-6. Apply downloads and local deletions. Each download goes to a temporary file, is hash-checked, then atomically renamed into place.
+6. Stage and hash-check downloads. Apply replacements and removals only with the destination checks below.
 7. Apply uploads and remote deletions with conditional writes. If a conditional write fails because the remote moved on, re-read that file and classify it again; never overwrite.
-8. Write this device's tombstones and device file.
+8. Publish confirmed tombstones as part of deletion recovery and write this device's file.
 9. **Advance the base and checkpoint only after everything above is durably done.** A crash at any point leaves a state the next cycle can safely resume from.
 10. Release the lock and publish a sync report (counts, conflicts, errors, next suggested sync time).
 
 The host app decides **when** to sync: on app start, after edits (debounced), on a timer while open, and when the operating system allows background work. PSC accepts a time budget and a cancellation token.
+
+#### Guarded destination writes
+
+Creating a file requires a no-overwrite operation. Replacing an existing file requires an atomic revision check and replacement, or enforced coordination covering every writer from the check through durable replacement. A temporary file and atomic rename alone do not provide that guarantee. This applies to local editor saves during a download and to the folder adapter's destination.
+
+If the destination changed or the guard is unavailable, keep the destination at its original path and save the incoming bytes as a conflict copy. If safe copy creation is unavailable, keep the incoming bytes in recoverable staging and report the conflict. Persist the pending conflict so retries reuse the same copy and keep that file's common base unadvanced until the user resolves it. Other paths can continue to sync. Conflicts found during the initial three-way comparison still follow §5.3.
 
 ### 5.3 Conflicts
 
@@ -236,6 +242,8 @@ When both sides changed the same file differently:
 ### 5.4 Deletions and safety guards
 
 - **Confirmed deletes only.** Apply a remote deletion locally only when an explicit tombstone confirms it. Absence alone never authorizes deletion, even when the listing completed successfully (`RULES.md` §5.3).
+- **Deletion recovery.** On GitHub, publish the removal and tombstone together in one guarded commit. Recompute both if the branch tip changed. On the folder route, durably journal the path, expected revision and hash, and a unique staging destination before touching the file. Move the matching file to recoverable staging on the same storage using a guarded, no-overwrite move outside the content scan. Verify the staged bytes and make the move durable before publishing the tombstone. Apply a confirmed incoming deletion locally with the same guarded staging, without emitting another tombstone.
+- **Recovery after interruption.** Publish the original record idempotently only when durable staging proves the guarded move succeeded and the original path is still absent under coordination. If the path now contains a new file, preserve it, cancel the old pending removal and keep the staged bytes recoverable. If staging or verification is unavailable, leave any existing file in place and report the deletion as pending. Absence alone never establishes a completed removal. Keep pending work across checkpoints for unrelated paths. Retire completed journal entries only after the tombstone is durable.
 - **Tombstones** are kept for **90 days** (configuration). A device offline for longer does a safe full reconcile: it re-uploads what it has instead of applying deletions it can no longer verify. Resurrecting a file is preferred over losing one.
 - **Mass-deletion guard:** if a cycle would delete more than **25% of an app's files, or more than 50 files** (configuration), PSC pauses and reports `confirmation_required`. The app asks the user before continuing.
 - **Newer formats:** if `workspace.json` or a registry or device file has a `min_reader_format` higher than this PSC version supports, PSC stops syncing that workspace and reports `update_required`. It never writes to a newer format it doesn't understand.
@@ -255,7 +263,7 @@ A Cargo workspace:
 | Crate | Responsibility | Depends on |
 |---|---|---|
 | `psc-core` | Domain types, sync engine (§5), conflict and deletion rules, format handling. **No network or provider code.** | `psc-state`, adapter trait |
-| `psc-state` | Device-local state in SQLite: index, bases, checkpoints, lock, route, device ID | `rusqlite` |
+| `psc-state` | Device-local state in SQLite: index, bases, checkpoints, pending file operations, lock, route, device ID | `rusqlite` |
 | `psc-adapter` | The `StorageAdapter` trait and capability flags; a fault-injecting in-memory adapter for tests | — |
 | `psc-folder` | Local folder adapter | `psc-adapter` |
 | `psc-webdav` | WebDAV adapter (thin client: PROPFIND, GET, PUT, DELETE, MKCOL, MOVE) | `psc-transport` |
@@ -270,7 +278,7 @@ A Cargo workspace:
 
 | Capability | Folder | WebDAV | Google Drive | GitHub |
 |---|---|---|---|---|
-| Conditional write | Local only (temp file and atomic rename) | `If-Match` / `If-None-Match` | Unverified for media updates (A5 found no strong ETag) | Commit on top of observed tip; non-force ref update rejects a divergent candidate |
+| Conditional write | Only with atomic preconditions or enforced coordination (§5.2) | `If-Match` / `If-None-Match` | Unverified for media updates (A5 found no strong ETag) | Commit on top of observed tip; non-force ref update rejects a divergent candidate |
 | Change feed | No (scan) | No (folder ETag walk) | Yes (`changes.list`) | Yes (compare commits) |
 | Complete listing | Yes | Yes, when the walk succeeds | Paged listing of files visible under the client's grant; may omit files inside the folder | Yes, when the tree walk is complete |
 | Server-side move | Yes | `MOVE` | Yes (change the parent) | Within a commit |

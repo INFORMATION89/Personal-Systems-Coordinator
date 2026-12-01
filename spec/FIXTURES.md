@@ -27,7 +27,7 @@ Step `A8` writes deterministic, offline scenarios under `fixtures/` using this f
 | `covers` | array of strings | Yes | Exact references to `ARCHITECTURE.md` or `RULES.md` sections/rows covered (e.g. `"ARCHITECTURE §5.1 row 5 (Conflict)"`). |
 | `config_overrides` | object | No | Overrides for `spec/CONFIG.md` defaults (e.g. smaller `mass_delete_count_threshold` for fast tests). |
 | `initial_state` | object | Yes | Initial fake clock, route, remote files/metadata, tombstones, and per-device local/base state. |
-| `faults` | array | No | Fault-injection rules triggered by adapter actions (`list`, `get`, `put`, `delete`, `move`, `checkpoint`, `any`). |
+| `faults` | array | No | Fault-injection rules triggered by adapter actions (`list`, `get`, `put`, `delete`, `move`, `checkpoint`, `replace_local`, `stage_delete`, `publish_tombstone`, `any`). |
 | `operations` | array | Yes | Ordered list of actions to run (file edits, clock advances, `sync`, `confirm_pending_deletions`, etc.). |
 | `expected` | object | Yes | Assertions checked after all `operations` complete. |
 
@@ -51,11 +51,12 @@ Step `A8` writes deterministic, offline scenarios under `fixtures/` using this f
 
 Each fault entry is consumed by the first matching adapter action during the scenario; `occurrence` counts matching actions from the start of the scenario. A fault is injected before that action changes remote state. `partial_listing`, `lost_cursor`, and `duplicate_listing` apply only to `list`; a `partial_listing` supplies `omitted_paths` and marks the result incomplete; `duplicate_listing` repeats each visible entry in the result; `crash_process` simulates process interruption at the matching action; `cancel_token` returns the normal cancellation result. Each fault entry specifies:
 - `id`: unique fault label within the scenario.
-- `on_action`: `"list"`, `"get"`, `"put"`, `"delete"`, `"move"`, `"checkpoint"`, or `"any"`.
+- `on_action`: `"list"`, `"get"`, `"put"`, `"delete"`, `"move"`, `"checkpoint"`, `"replace_local"`, `"stage_delete"`, `"publish_tombstone"`, or `"any"`.
 - `path`: optional path filter (omit to match any path).
 - `occurrence`: `1`-based call count on which to trigger (default `1`).
 - `fault`: one of `offline`, `auth_expired`, `rate_limited`, `quota_exceeded`, `permission_denied`, `provider_5xx`, `precondition_failed`, `partial_listing`, `lost_cursor`, `duplicate_listing`, `crash_process`, `cancel_token`.
-- For a `precondition_failed` content write with a `path`, optional `concurrent_content` replaces that remote file with a fresh revision immediately before the stale write is rejected. The attempted stale bytes never land.
+- For a `precondition_failed` fault with `path`, optional `concurrent_content` simulates an external edit before the guarded action rejects its stale expectation. It changes the active device's local file for `replace_local`, or the remote file for `put` and `stage_delete`.
+- `replace_local` hooks the guarded install of a download. `stage_delete` hooks the guarded move of a remote folder file. `publish_tombstone` hooks publication after durable staging; its path filter uses the content path. A crash at publication leaves staging and journal intact. The in-memory runner can emulate these folder capabilities.
 - Optional `retry_after_seconds` (for `rate_limited`) or `http_status` (for `provider_5xx`).
 
 ---

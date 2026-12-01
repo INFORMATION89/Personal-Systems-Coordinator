@@ -355,6 +355,9 @@
             "delete",
             "move",
             "checkpoint",
+            "replace_local",
+            "stage_delete",
+            "publish_tombstone",
             "any"
           ]
         },
@@ -520,7 +523,11 @@
           "then": {
             "properties": {
               "on_action": {
-                "const": "put"
+                "enum": [
+                  "put",
+                  "replace_local",
+                  "stage_delete"
+                ]
               }
             }
           }
