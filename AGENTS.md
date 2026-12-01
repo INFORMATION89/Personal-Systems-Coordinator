@@ -40,6 +40,10 @@ Owner approval is still required for published packages, public API commitments,
 
 If a task crosses a product, privacy, legal, licensing, paid-cost, public-contract or strategic architecture boundary, stop and request owner review through the pull request.
 
+## Rust crate boundaries
+
+Follow `docs/ARCHITECTURE.md` §6. Keep provider and network code out of `psc-core`. Adapters keep provider-specific details internal, and `psc-state` owns device-local persistence. Host bindings belong in `psc-ffi`, developer commands in `psc-cli`, and scenario infrastructure in `psc-testkit`. Declare dependencies when a task needs them. Forbid unsafe code in every crate except `psc-ffi`.
+
 ## Working method
 
 1. Inspect the repository state and active branch before changing anything.

@@ -36,6 +36,6 @@
 
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
-| B0 | Rust workspace, lint and license configuration, and Linux and macOS build checks | C | **Ready** | — | — |
+| B0 | Rust workspace, lint and license configuration, and Linux and macOS build checks | C | In review | Workspace CI and review | #21 |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.

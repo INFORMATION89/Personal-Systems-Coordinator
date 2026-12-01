@@ -1,0 +1,56 @@
+name: Rust workspace
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-workspace-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workspace:
+    name: Workspace (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            deny-target: x86_64-unknown-linux-musl
+            deny-sha256: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+          - os: macos-15
+            deny-target: aarch64-apple-darwin
+            deny-sha256: 901e729e66a544985d85762b75d6e109e06a67372c8176a4faf7ef30ec2468cd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Activate the pinned Rust toolchain
+        run: cargo --version
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Lint all targets
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Run workspace tests
+        run: cargo test --workspace --all-features --locked
+      - name: Check dependency policy
+        shell: bash
+        env:
+          DENY_VERSION: "0.22.2"
+          DENY_TARGET: ${{ matrix.deny-target }}
+          DENY_SHA256: ${{ matrix.deny-sha256 }}
+        run: |
+          tool_dir="$(mktemp -d)"
+          archive="cargo-deny-${DENY_VERSION}-${DENY_TARGET}.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$tool_dir/$archive" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/$archive"
+          printf '%s  %s\n' "$DENY_SHA256" "$tool_dir/$archive" | shasum -a 256 --check
+          tar -xzf "$tool_dir/$archive" -C "$tool_dir" --strip-components=1
+          "$tool_dir/cargo-deny" --all-features check
