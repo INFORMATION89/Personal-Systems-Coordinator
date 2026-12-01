@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/psc-adapter",
+    "crates/psc-cli",
+    "crates/psc-core",
+    "crates/psc-ffi",
+    "crates/psc-folder",
+    "crates/psc-gdrive",
+    "crates/psc-github",
+    "crates/psc-state",
+    "crates/psc-testkit",
+    "crates/psc-transport",
+    "crates/psc-webdav",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unwrap_used = "deny"
