@@ -16,7 +16,12 @@ fn loads_and_reports_every_checked_in_scenario() -> Result<(), Box<dyn std::erro
     let json_count = std::fs::read_dir(&directory)?
         .collect::<io::Result<Vec<_>>>()?
         .iter()
-        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "json"))
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "json")
+        })
         .count();
     assert!(json_count > 0);
     assert_eq!(scenarios.len(), json_count);
@@ -24,10 +29,19 @@ fn loads_and_reports_every_checked_in_scenario() -> Result<(), Box<dyn std::erro
         assert_eq!(run_scenario(scenario)?, Outcome::NotImplemented);
     }
 
-    let output = Command::new(env!("CARGO_BIN_EXE_psc-testkit")).arg(directory).output()?;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let output = Command::new(env!("CARGO_BIN_EXE_psc-testkit"))
+        .arg(directory)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let stdout = String::from_utf8(output.stdout)?;
-    let mut expected = scenarios.iter().map(|scenario| format!("{}: not implemented", scenario.id)).collect::<Vec<_>>();
+    let mut expected = scenarios
+        .iter()
+        .map(|scenario| format!("{}: not implemented", scenario.id))
+        .collect::<Vec<_>>();
     expected.push(format!("{json_count} scenarios loaded"));
     assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
     Ok(())

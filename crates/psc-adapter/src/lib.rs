@@ -101,18 +101,31 @@ pub trait StorageAdapter {
     fn list(&mut self) -> impl Future<Output = Result<Listing, AdapterError>> + Send;
 
     /// Read an optional file at its current revision.
-    fn get(&mut self, path: &str)
-        -> impl Future<Output = Result<Option<StoredFile>, AdapterError>> + Send;
+    fn get(
+        &mut self,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<StoredFile>, AdapterError>> + Send;
 
     /// Create or replace a file under the supplied guard and return its new revision.
-    fn put(&mut self, path: &str, bytes: Vec<u8>, guard: WriteGuard<'_>)
-        -> impl Future<Output = Result<String, AdapterError>> + Send;
+    fn put(
+        &mut self,
+        path: &str,
+        bytes: Vec<u8>,
+        guard: WriteGuard<'_>,
+    ) -> impl Future<Output = Result<String, AdapterError>> + Send;
 
     /// Remove the specified revision of a file.
-    fn delete(&mut self, path: &str, expected_revision: &str)
-        -> impl Future<Output = Result<(), AdapterError>> + Send;
+    fn delete(
+        &mut self,
+        path: &str,
+        expected_revision: &str,
+    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
 
     /// Move the specified revision to an absent destination.
-    fn move_file(&mut self, from: &str, to: &str, expected_revision: &str)
-        -> impl Future<Output = Result<(), AdapterError>> + Send;
+    fn move_file(
+        &mut self,
+        from: &str,
+        to: &str,
+        expected_revision: &str,
+    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
 }

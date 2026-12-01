@@ -18,7 +18,9 @@ pub struct FakeClock {
 impl FakeClock {
     /// Start from an RFC 3339 fixture timestamp.
     pub fn from_rfc3339(origin: &str) -> Result<Self, Parse> {
-        Ok(Self { now: OffsetDateTime::parse(origin, &Rfc3339)? })
+        Ok(Self {
+            now: OffsetDateTime::parse(origin, &Rfc3339)?,
+        })
     }
 
     /// Get the current scenario time.

@@ -121,12 +121,23 @@ impl From<&FixtureFault> for FaultRule {
         let kind = match value.fault {
             FixtureFaultKind::Offline => FaultKind::Offline,
             FixtureFaultKind::AuthExpired => FaultKind::AuthExpired,
-            FixtureFaultKind::RateLimited => FaultKind::RateLimited { retry_after_seconds: value.retry_after_seconds },
+            FixtureFaultKind::RateLimited => FaultKind::RateLimited {
+                retry_after_seconds: value.retry_after_seconds,
+            },
             FixtureFaultKind::QuotaExceeded => FaultKind::QuotaExceeded,
             FixtureFaultKind::PermissionDenied => FaultKind::PermissionDenied,
-            FixtureFaultKind::Provider5xx => FaultKind::Provider5xx { http_status: value.http_status },
-            FixtureFaultKind::PreconditionFailed => FaultKind::PreconditionFailed { concurrent_content: value.concurrent_content.as_deref().map(|text| text.as_bytes().to_vec()) },
-            FixtureFaultKind::PartialListing => FaultKind::PartialListing { omitted_paths: value.omitted_paths.clone().unwrap_or_default() },
+            FixtureFaultKind::Provider5xx => FaultKind::Provider5xx {
+                http_status: value.http_status,
+            },
+            FixtureFaultKind::PreconditionFailed => FaultKind::PreconditionFailed {
+                concurrent_content: value
+                    .concurrent_content
+                    .as_deref()
+                    .map(|text| text.as_bytes().to_vec()),
+            },
+            FixtureFaultKind::PartialListing => FaultKind::PartialListing {
+                omitted_paths: value.omitted_paths.clone().unwrap_or_default(),
+            },
             FixtureFaultKind::LostCursor => FaultKind::LostCursor,
             FixtureFaultKind::DuplicateListing => FaultKind::DuplicateListing,
             FixtureFaultKind::CrashProcess => FaultKind::CrashProcess,
@@ -146,12 +157,23 @@ impl Scenario {
     /// Seed a fresh clock and remote adapter without mutating the fixture.
     pub fn prepare(&self) -> Result<ScenarioEnvironment, Parse> {
         let clock = FakeClock::from_rfc3339(&self.initial_state.clock)?;
-        let files = self.initial_state.remote_files.iter().map(|(path, file)| {
-            let stored = StoredFile { bytes: file.content.as_bytes().to_vec(), revision: file.revision.clone() };
-            (path.clone(), stored)
-        }).collect();
+        let files = self
+            .initial_state
+            .remote_files
+            .iter()
+            .map(|(path, file)| {
+                let stored = StoredFile {
+                    bytes: file.content.as_bytes().to_vec(),
+                    revision: file.revision.clone(),
+                };
+                (path.clone(), stored)
+            })
+            .collect();
         let faults = self.faults.iter().map(FaultRule::from).collect();
-        Ok(ScenarioEnvironment { clock, remote: MemoryAdapter::new(files, faults) })
+        Ok(ScenarioEnvironment {
+            clock,
+            remote: MemoryAdapter::new(files, faults),
+        })
     }
 }
 
@@ -161,21 +183,40 @@ pub fn load_scenarios(directory: &Path) -> io::Result<Vec<Scenario>> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().is_some_and(|extension| extension == "json") {
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
             paths.push(path);
         }
     }
     paths.sort_unstable();
     if paths.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: no scenario files", directory.display())));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: no scenario files", directory.display()),
+        ));
     }
-    paths.into_iter().map(|path| {
-        let bytes = fs::read(&path)?;
-        let invalid = |message: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {message}", path.display()));
-        let scenario: Scenario = serde_json::from_slice(&bytes).map_err(|error| invalid(&error.to_string()))?;
-        if scenario.schema_version != SCHEMA_VERSION || path.file_stem().and_then(|stem| stem.to_str()) != Some(scenario.id.as_str()) {
-            return Err(invalid("unsupported schema version or mismatched fixture ID"));
-        }
-        Ok(scenario)
-    }).collect()
+    paths
+        .into_iter()
+        .map(|path| {
+            let bytes = fs::read(&path)?;
+            let invalid = |message: &str| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {message}", path.display()),
+                )
+            };
+            let scenario: Scenario =
+                serde_json::from_slice(&bytes).map_err(|error| invalid(&error.to_string()))?;
+            if scenario.schema_version != SCHEMA_VERSION
+                || path.file_stem().and_then(|stem| stem.to_str()) != Some(scenario.id.as_str())
+            {
+                return Err(invalid(
+                    "unsupported schema version or mismatched fixture ID",
+                ));
+            }
+            Ok(scenario)
+        })
+        .collect()
 }

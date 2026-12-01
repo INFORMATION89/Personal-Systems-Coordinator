@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use crate::{AdapterError, Capabilities, ListedFile, Listing, StorageAdapter, StoredFile, WriteGuard};
+use crate::{
+    AdapterError, Capabilities, ListedFile, Listing, StorageAdapter, StoredFile, WriteGuard,
+};
 
 /// Adapter and runner boundaries that can be faulted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -108,7 +110,13 @@ impl MemoryAdapter {
             files,
             revisions,
             next_revision: 0,
-            faults: faults.into_iter().map(|rule| PendingFault { rule, matching_attempts: 0 }).collect(),
+            faults: faults
+                .into_iter()
+                .map(|rule| PendingFault {
+                    rule,
+                    matching_attempts: 0,
+                })
+                .collect(),
             attempts: BTreeMap::new(),
         }
     }
@@ -131,7 +139,11 @@ impl MemoryAdapter {
         let mut fault = None;
         for pending in &mut self.faults {
             if (pending.rule.action == Action::Any || pending.rule.action == action)
-                && pending.rule.path.as_deref().is_none_or(|filter| Some(filter) == path)
+                && pending
+                    .rule
+                    .path
+                    .as_deref()
+                    .is_none_or(|filter| Some(filter) == path)
                 && pending.matching_attempts < pending.rule.occurrence.get()
             {
                 pending.matching_attempts += 1;
@@ -146,7 +158,13 @@ impl MemoryAdapter {
     /// Simulate an external write without applying action faults or incrementing counters.
     pub fn external_write(&mut self, path: &str, bytes: Vec<u8>) -> Result<String, AdapterError> {
         let revision = self.new_revision()?;
-        self.files.insert(path.into(), StoredFile { bytes, revision: revision.clone() });
+        self.files.insert(
+            path.into(),
+            StoredFile {
+                bytes,
+                revision: revision.clone(),
+            },
+        );
         Ok(revision)
     }
 
@@ -157,7 +175,10 @@ impl MemoryAdapter {
 
     fn new_revision(&mut self) -> Result<String, AdapterError> {
         loop {
-            self.next_revision = self.next_revision.checked_add(1).ok_or(AdapterError::Storage)?;
+            self.next_revision = self
+                .next_revision
+                .checked_add(1)
+                .ok_or(AdapterError::Storage)?;
             let revision = format!("memory:{}", self.next_revision);
             if self.revisions.insert(revision.clone()) {
                 return Ok(revision);
@@ -181,7 +202,9 @@ impl MemoryAdapter {
     fn check_fault(&mut self, action: Action, path: &str) -> Result<(), AdapterError> {
         match self.before_action(action, Some(path)) {
             Some(FaultKind::PreconditionFailed { concurrent_content }) => {
-                if action == Action::Put && let Some(bytes) = concurrent_content {
+                if action == Action::Put
+                    && let Some(bytes) = concurrent_content
+                {
                     self.external_write(path, bytes)?;
                 }
                 Err(AdapterError::PreconditionFailed)
@@ -196,7 +219,11 @@ fn adapter_error(fault: FaultKind) -> AdapterError {
     match fault {
         FaultKind::Offline => AdapterError::Offline,
         FaultKind::AuthExpired => AdapterError::AuthExpired,
-        FaultKind::RateLimited { retry_after_seconds } => AdapterError::RateLimited { retry_after_seconds },
+        FaultKind::RateLimited {
+            retry_after_seconds,
+        } => AdapterError::RateLimited {
+            retry_after_seconds,
+        },
         FaultKind::QuotaExceeded => AdapterError::QuotaExceeded,
         FaultKind::PermissionDenied => AdapterError::PermissionDenied,
         FaultKind::Provider5xx { http_status } => AdapterError::ProviderError { http_status },
@@ -220,10 +247,14 @@ impl StorageAdapter for MemoryAdapter {
 
     async fn list(&mut self) -> Result<Listing, AdapterError> {
         let fault = self.before_action(Action::List, None);
-        let mut files: Vec<_> = self.files.iter().map(|(path, file)| ListedFile {
-            path: path.clone(),
-            revision: file.revision.clone(),
-        }).collect();
+        let mut files: Vec<_> = self
+            .files
+            .iter()
+            .map(|(path, file)| ListedFile {
+                path: path.clone(),
+                revision: file.revision.clone(),
+            })
+            .collect();
         let mut complete = true;
         match fault {
             Some(FaultKind::PartialListing { omitted_paths }) => {
@@ -242,7 +273,12 @@ impl StorageAdapter for MemoryAdapter {
         Ok(self.files.get(path).cloned())
     }
 
-    async fn put(&mut self, path: &str, bytes: Vec<u8>, guard: WriteGuard<'_>) -> Result<String, AdapterError> {
+    async fn put(
+        &mut self,
+        path: &str,
+        bytes: Vec<u8>,
+        guard: WriteGuard<'_>,
+    ) -> Result<String, AdapterError> {
         self.check_fault(Action::Put, path)?;
         self.check_guard(path, guard)?;
         self.external_write(path, bytes)
@@ -255,12 +291,20 @@ impl StorageAdapter for MemoryAdapter {
         Ok(())
     }
 
-    async fn move_file(&mut self, from: &str, to: &str, expected_revision: &str) -> Result<(), AdapterError> {
+    async fn move_file(
+        &mut self,
+        from: &str,
+        to: &str,
+        expected_revision: &str,
+    ) -> Result<(), AdapterError> {
         self.check_fault(Action::Move, from)?;
         self.check_guard(from, WriteGuard::Match(expected_revision))?;
         self.check_guard(to, WriteGuard::Missing)?;
         let revision = self.new_revision()?;
-        let mut file = self.files.remove(from).ok_or(AdapterError::PreconditionFailed)?;
+        let mut file = self
+            .files
+            .remove(from)
+            .ok_or(AdapterError::PreconditionFailed)?;
         file.revision = revision;
         self.files.insert(to.into(), file);
         Ok(())

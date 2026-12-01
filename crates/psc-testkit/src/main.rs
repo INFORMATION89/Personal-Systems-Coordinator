@@ -11,14 +11,25 @@ use psc_testkit::{Outcome, load_scenarios, run_scenario};
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
-    let directory = args.next().map_or_else(|| PathBuf::from("fixtures"), PathBuf::from);
+    let directory = args
+        .next()
+        .map_or_else(|| PathBuf::from("fixtures"), PathBuf::from);
     if args.next().is_some() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "usage: psc-testkit [fixture-directory]").into());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: psc-testkit [fixture-directory]",
+        )
+        .into());
     }
     let scenarios = load_scenarios(&directory)?;
     let mut stdout = io::stdout().lock();
     for scenario in &scenarios {
-        match run_scenario(scenario).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {error}", scenario.id)))? {
+        match run_scenario(scenario).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {error}", scenario.id),
+            )
+        })? {
             Outcome::NotImplemented => writeln!(stdout, "{}: not implemented", scenario.id)?,
         }
     }
