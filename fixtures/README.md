@@ -1,10 +1,12 @@
 # PSC offline sync scenarios
 
-These Phase A inputs record expected behavior for the future engine. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. The checker validates fixture data. Run `cargo run --locked -p psc-testkit -- fixtures` from the workspace root to load the suite and prepare each clock and in-memory adapter. B1 reports each scenario as `not implemented`. Later engine steps execute the operations and check outcomes.
+These offline scenarios record expected sync behavior. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. The checker validates fixture data. Run `cargo run --locked -p psc-testkit -- fixtures` from the workspace root to load the suite and prepare each clock and in-memory adapter. B1 reports each scenario as `not implemented`. Later engine steps execute the operations and check outcomes.
 
 | Requirement | Scenarios |
 | --- | --- |
 | All nine rows of the three-way comparison | `row_1_unchanged` through `row_9_edit_beats_remote_delete` |
+| B5 first-time upload and download | `create_local_upload`, `create_remote_download` |
+| B5 competing first upload and interrupted download install | `create_race_matching_bytes`, `download_interrupted_before_install` |
 | Conflict naming, collision safety and convergence after interruption | `row_5_conflict_converges`, `conflict_copy_upload_interrupted`, `conflict_copy_checkpoint_interrupted` |
 | Rejected conditional write and reclassification | `stale_upload_conflict` |
 | Destination races and interrupted folder deletion | `local_edit_during_download`, `folder_delete_staging_race`, `folder_delete_recovery`, `folder_delete_recreated` |

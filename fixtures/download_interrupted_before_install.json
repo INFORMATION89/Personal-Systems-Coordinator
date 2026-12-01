@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "id": "download_interrupted_before_install",
+  "title": "An interrupted download install keeps the prior file, base, and checkpoint",
+  "covers": [
+    "ARCHITECTURE §5.2 step 6",
+    "ARCHITECTURE §5.2 step 9",
+    "RULES §5.5"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {
+      "notes/new.md": {
+        "content": "remote edit",
+        "revision": "r2"
+      }
+    },
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/new.md": "new note"
+        },
+        "checkpoint": "before-download",
+        "base_state": {
+          "notes/new.md": {
+            "content_hash": "sha256:f83c43d111c79f797b88b0aa56256c2488d48847e242af7181fd33afd4c3f01a",
+            "revision": "r1"
+          }
+        }
+      }
+    }
+  },
+  "faults": [
+    {
+      "id": "interrupt-install",
+      "on_action": "replace_local",
+      "path": "notes/new.md",
+      "fault": "crash_process"
+    }
+  ],
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac"
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/new.md": {
+        "content": "remote edit"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/new.md": "new note"
+        },
+        "base_state": {
+          "notes/new.md": {
+            "content_hash": "sha256:f83c43d111c79f797b88b0aa56256c2488d48847e242af7181fd33afd4c3f01a",
+            "revision": "r1"
+          }
+        },
+        "checkpoint": "before-download"
+      }
+    },
+    "adapter_action_counts": {
+      "put": 0,
+      "delete": 0
+    },
+    "invariants": [
+      "checkpoint_not_advanced_on_error",
+      "no_data_loss"
+    ]
+  }
+}
