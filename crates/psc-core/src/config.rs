@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use crate::error::PscError;
 
+pub(crate) const SHA256_ALGORITHM: &str = "sha256";
+
 /// Host-supplied identity, paths, and provider registration details.
 pub struct HostConfig {
     /// Stable lowercase application identifier.
@@ -128,7 +130,7 @@ impl Default for Settings {
             psc_metadata_dir_name: "PSC".into(),
             supported_format_version: 1,
             conflict_timestamp_format: "YYYY-MM-DD HHmm".into(),
-            hash_algorithm: "sha256".into(),
+            hash_algorithm: SHA256_ALGORITHM.into(),
             allowed_extensions: [
                 ".md", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".svg",
             ]
