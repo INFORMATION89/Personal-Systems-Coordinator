@@ -1,3 +1,350 @@
-//! Device-local synchronization state.
+//! SQLite state for one app and workspace on the current device.
 
 #![forbid(unsafe_code)]
+
+mod journal;
+
+pub use journal::{DeletionStage, PendingFileOperation};
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
+use rusqlite_migration::{M, Migrations};
+
+const INITIAL_SCHEMA: &str = include_str!("../migrations/001_state.sql");
+
+/// Machine-readable state failures. Underlying storage details may contain private paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StateError {
+    /// SQLite or the local filesystem could not complete an operation.
+    Storage,
+    /// Another process or connection holds the sync lock for this scope.
+    SyncInProgress,
+    /// This state file belongs to a different app or workspace.
+    WrongScope,
+    /// The requested route differs from the route already recorded for this scope.
+    RouteMismatch {
+        /// Bound route identifier.
+        expected_route: String,
+        /// Requested route identifier.
+        requested_route: String,
+    },
+    /// A pending operation with the same ID has different contents.
+    PendingOperationChanged,
+}
+
+impl fmt::Display for StateError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(match self {
+            Self::Storage => "storage_error",
+            Self::SyncInProgress => "sync_in_progress",
+            Self::WrongScope => "wrong_scope",
+            Self::RouteMismatch { .. } => "route_mismatch",
+            Self::PendingOperationChanged => "pending_operation_changed",
+        })
+    }
+}
+
+impl std::error::Error for StateError {}
+
+impl From<rusqlite::Error> for StateError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Storage
+    }
+}
+
+/// Identifiers of the app and workspace that own a state file.
+pub struct Scope<'a> {
+    /// Workspace UUID as recorded in its metadata.
+    pub workspace_id: &'a str,
+    /// App ID as recorded in its registry entry.
+    pub app_id: &'a str,
+}
+
+/// Last scan result for a local user-content path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexEntry {
+    /// Byte length of the indexed file.
+    pub size_bytes: u64,
+    /// Modification time in nanoseconds relative to the Unix epoch.
+    pub modified_at_ns: i64,
+    /// Hash of the observed content.
+    pub content_hash: String,
+}
+
+/// Last common version of a local and remote path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseEntry {
+    /// Hash of the common content.
+    pub content_hash: String,
+    /// Opaque revision observed on the remote route.
+    pub revision: String,
+}
+
+/// Insert, update, or remove one indexed path.
+pub enum PathChange<T> {
+    /// Insert or replace the value at the given path.
+    Set {
+        /// Portable app-relative path.
+        path: String,
+        /// New entry.
+        entry: T,
+    },
+    /// Remove the entry at the given app-relative path.
+    Remove(String),
+}
+
+/// Changes to publish once their corresponding file operations are durable.
+pub struct Progress {
+    /// Local index changes.
+    pub index: Vec<PathChange<IndexEntry>>,
+    /// Last common state changes.
+    pub bases: Vec<PathChange<BaseEntry>>,
+    /// Replacement checkpoint. None clears it for a full reconcile.
+    pub checkpoint: Option<String>,
+}
+
+/// Coherent persisted view of one app and workspace.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    /// Stable device UUID supplied at initial creation.
+    pub device_id: String,
+    /// Bound route identifier, if a route has been chosen.
+    pub route: Option<String>,
+    /// Last durably committed provider checkpoint.
+    pub checkpoint: Option<String>,
+    /// Local scan results by app-relative path.
+    pub index: BTreeMap<String, IndexEntry>,
+    /// Common states by app-relative path.
+    pub bases: BTreeMap<String, BaseEntry>,
+}
+
+/// A handle to a device-local database dedicated to one app and workspace.
+pub struct StateStore {
+    connection: Connection,
+    lock_path: PathBuf,
+}
+
+impl StateStore {
+    /// Open or migrate the state file. A previously persisted device ID takes precedence.
+    ///
+    /// The caller supplies a stable path inside the host's device-local data directory,
+    /// dedicated to the provided scope. The caller also supplies a device UUID for creation.
+    pub fn open(
+        path: &Path,
+        scope: Scope<'_>,
+        initial_device_id: &str,
+    ) -> Result<Self, StateError> {
+        let mut connection = Connection::open(path)?;
+        connection.pragma_update(None, "synchronous", "FULL")?;
+        Migrations::new(vec![M::up(INITIAL_SCHEMA)])
+            .to_latest(&mut connection)
+            .map_err(|_| StateError::Storage)?;
+
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute(
+            "INSERT INTO scope (slot, workspace_id, app_id, device_id)
+             VALUES (1, ?1, ?2, ?3) ON CONFLICT(slot) DO NOTHING",
+            params![scope.workspace_id, scope.app_id, initial_device_id],
+        )?;
+        let correct_scope: bool = transaction.query_row(
+            "SELECT workspace_id = ?1 AND app_id = ?2 FROM scope WHERE slot = 1",
+            params![scope.workspace_id, scope.app_id],
+            |row| row.get(0),
+        )?;
+        if !correct_scope {
+            return Err(StateError::WrongScope);
+        }
+        transaction.commit()?;
+
+        let canonical = std::fs::canonicalize(path).map_err(|_| StateError::Storage)?;
+        let mut lock_path = canonical.into_os_string();
+        lock_path.push(".sync-lock");
+        Ok(Self {
+            connection,
+            lock_path: lock_path.into(),
+        })
+    }
+
+    /// Read the checkpoint, index, and common states from the same SQLite snapshot.
+    pub fn snapshot(&mut self) -> Result<Snapshot, StateError> {
+        let transaction = self.connection.transaction()?;
+        let (device_id, route, checkpoint) = transaction.query_row(
+            "SELECT device_id, route, checkpoint FROM scope WHERE slot = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        let index = transaction
+            .prepare("SELECT path, size_bytes, modified_at_ns, content_hash FROM local_index")?
+            .query_map([], |row| {
+                let size: i64 = row.get(1)?;
+                let size_bytes = u64::try_from(size)
+                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(1, size))?;
+                Ok((
+                    row.get(0)?,
+                    IndexEntry {
+                        size_bytes,
+                        modified_at_ns: row.get(2)?,
+                        content_hash: row.get(3)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let bases = transaction
+            .prepare("SELECT path, content_hash, revision FROM common_base")?
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    BaseEntry {
+                        content_hash: row.get(1)?,
+                        revision: row.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        transaction.commit()?;
+        Ok(Snapshot {
+            device_id,
+            route,
+            checkpoint,
+            index,
+            bases,
+        })
+    }
+
+    /// Take the process-safe lock for this state file without waiting.
+    ///
+    /// The lock database is separate so holding the lock does not prevent a
+    /// pending operation from being committed before a filesystem change.
+    pub fn try_sync(&mut self) -> Result<SyncSession<'_>, StateError> {
+        let lock = Connection::open(&self.lock_path)?;
+        lock.busy_timeout(Duration::ZERO)?;
+        match lock.execute_batch("BEGIN IMMEDIATE") {
+            Ok(()) => Ok(SyncSession {
+                state: self,
+                _lock: lock,
+            }),
+            Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => {
+                Err(StateError::SyncInProgress)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+/// Holds the SQLite sync lock until dropped or the process exits.
+pub struct SyncSession<'a> {
+    state: &'a mut StateStore,
+    _lock: Connection,
+}
+
+impl SyncSession<'_> {
+    /// Read persisted state while retaining the scope's sync lock.
+    pub fn snapshot(&mut self) -> Result<Snapshot, StateError> {
+        self.state.snapshot()
+    }
+
+    /// Bind the first selected route, or verify the previously bound route.
+    pub fn bind_route(&mut self, requested: &str) -> Result<(), StateError> {
+        let transaction = self
+            .state
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let bound: Option<String> =
+            transaction.query_row("SELECT route FROM scope WHERE slot = 1", [], |row| {
+                row.get(0)
+            })?;
+        match bound {
+            Some(expected_route) if expected_route != requested => {
+                return Err(StateError::RouteMismatch {
+                    expected_route,
+                    requested_route: requested.into(),
+                });
+            }
+            Some(_) => {}
+            None => {
+                transaction.execute("UPDATE scope SET route = ?1 WHERE slot = 1", [requested])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Commit the index, bases and checkpoint as one atomic update.
+    ///
+    /// The engine calls this only after the corresponding file operations are durable.
+    pub fn commit_progress(&mut self, progress: &Progress) -> Result<(), StateError> {
+        let transaction = self
+            .state
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for change in &progress.index {
+            apply_index(&transaction, change)?;
+            #[cfg(test)]
+            tests::crash_at("index");
+        }
+        for change in &progress.bases {
+            apply_base(&transaction, change)?;
+            #[cfg(test)]
+            tests::crash_at("base");
+        }
+        transaction.execute(
+            "UPDATE scope SET checkpoint = ?1 WHERE slot = 1",
+            [&progress.checkpoint],
+        )?;
+        #[cfg(test)]
+        tests::crash_at("checkpoint");
+        transaction.commit()?;
+        #[cfg(test)]
+        tests::crash_at("committed");
+        Ok(())
+    }
+}
+
+fn apply_index(
+    transaction: &Transaction<'_>,
+    change: &PathChange<IndexEntry>,
+) -> Result<(), StateError> {
+    match change {
+        PathChange::Set { path, entry } => {
+            let size = i64::try_from(entry.size_bytes).map_err(|_| StateError::Storage)?;
+            transaction.execute(
+                "INSERT INTO local_index (path, size_bytes, modified_at_ns, content_hash)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(path) DO UPDATE SET size_bytes = excluded.size_bytes,
+                 modified_at_ns = excluded.modified_at_ns, content_hash = excluded.content_hash",
+                params![path, size, entry.modified_at_ns, entry.content_hash],
+            )?;
+        }
+        PathChange::Remove(path) => {
+            transaction.execute("DELETE FROM local_index WHERE path = ?1", [path])?;
+        }
+    }
+    Ok(())
+}
+
+fn apply_base(
+    transaction: &Transaction<'_>,
+    change: &PathChange<BaseEntry>,
+) -> Result<(), StateError> {
+    match change {
+        PathChange::Set { path, entry } => {
+            transaction.execute(
+                "INSERT INTO common_base (path, content_hash, revision) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(path) DO UPDATE SET content_hash = excluded.content_hash,
+                 revision = excluded.revision",
+                params![path, entry.content_hash, entry.revision],
+            )?;
+        }
+        PathChange::Remove(path) => {
+            transaction.execute("DELETE FROM common_base WHERE path = ?1", [path])?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

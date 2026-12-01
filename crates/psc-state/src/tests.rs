@@ -1,0 +1,285 @@
+//! Device-local persistence and real process interruption tests.
+
+use std::env;
+use std::path::Path;
+use std::process::{self, Command, Stdio};
+
+use tempfile::tempdir;
+
+use super::*;
+
+const WORKSPACE_ID: &str = "925798eb-7640-42cf-8b1e-f7f127dcff41";
+const DEVICE_ID: &str = "09f95648-e4d3-4a47-ba11-e19c9e062184";
+const OTHER_DEVICE: &str = "e82a9f44-b2c8-4320-b891-e19667de310b";
+const PATH: &str = "notes/a.md";
+const OPERATION_ID: &str = "delete-a";
+const CRASH_EXIT: i32 = 73;
+const CRASH_STEP: &str = "PSC_STATE_TEST_CRASH_STEP";
+const CRASH_DATABASE: &str = "PSC_STATE_TEST_CRASH_DATABASE";
+
+fn scope() -> Scope<'static> {
+    Scope {
+        workspace_id: WORKSPACE_ID,
+        app_id: "commonplace",
+    }
+}
+
+fn progress(revision: &str, size_bytes: u64) -> Progress {
+    Progress {
+        index: vec![PathChange::Set {
+            path: PATH.into(),
+            entry: IndexEntry {
+                size_bytes,
+                modified_at_ns: 42,
+                content_hash: format!("hash:{revision}"),
+            },
+        }],
+        bases: vec![PathChange::Set {
+            path: PATH.into(),
+            entry: BaseEntry {
+                content_hash: format!("hash:{revision}"),
+                revision: revision.into(),
+            },
+        }],
+        checkpoint: Some(revision.into()),
+    }
+}
+
+fn deletion(stage: DeletionStage) -> PendingFileOperation {
+    PendingFileOperation::Deletion {
+        path: PATH.into(),
+        expected_revision: "old".into(),
+        content_hash: "hash:old".into(),
+        staging_path: "recoverable/delete-a".into(),
+        deleted_at: "2026-01-01T12:00:00Z".into(),
+        publish_tombstone: true,
+        stage,
+    }
+}
+
+#[test]
+fn creation_and_reopen_keep_identity_route_and_scope() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    {
+        let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+        let mut sync = state.try_sync()?;
+        sync.bind_route("folder")?;
+        sync.bind_route("folder")?;
+        assert_eq!(
+            sync.bind_route("github"),
+            Err(StateError::RouteMismatch {
+                expected_route: "folder".into(),
+                requested_route: "github".into()
+            }),
+        );
+    }
+    let mut state = StateStore::open(&path, scope(), OTHER_DEVICE)?;
+    let snapshot = state.snapshot()?;
+    assert_eq!(snapshot.device_id, DEVICE_ID);
+    assert_eq!(snapshot.route.as_deref(), Some("folder"));
+    let wrong_scope = Scope {
+        workspace_id: WORKSPACE_ID,
+        app_id: "solstice",
+    };
+    assert!(matches!(
+        StateStore::open(&path, wrong_scope, DEVICE_ID),
+        Err(StateError::WrongScope)
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_second_connection_cannot_sync_until_the_lock_is_released()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    let mut first = StateStore::open(&path, scope(), DEVICE_ID)?;
+    let mut second = StateStore::open(&path, scope(), DEVICE_ID)?;
+    {
+        let mut guard = first.try_sync()?;
+        assert!(matches!(second.try_sync(), Err(StateError::SyncInProgress)));
+        guard.commit_progress(&progress("r1", 1))?;
+        assert!(matches!(second.try_sync(), Err(StateError::SyncInProgress)));
+    }
+    let mut guard = second.try_sync()?;
+    assert_eq!(guard.snapshot()?.checkpoint.as_deref(), Some("r1"));
+    Ok(())
+}
+
+#[test]
+fn journal_updates_are_durable_and_cannot_overwrite_a_changed_record()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    let planned = deletion(DeletionStage::Planned);
+    let staged = deletion(DeletionStage::Staged);
+    {
+        let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+        let mut sync = state.try_sync()?;
+        sync.record_pending(OPERATION_ID, &planned)?;
+        sync.record_pending(OPERATION_ID, &planned)?;
+        assert_eq!(
+            sync.record_pending(OPERATION_ID, &staged),
+            Err(StateError::PendingOperationChanged)
+        );
+        sync.replace_pending(OPERATION_ID, &planned, &staged)?;
+        assert_eq!(
+            sync.retire_pending(OPERATION_ID, &planned),
+            Err(StateError::PendingOperationChanged)
+        );
+        sync.commit_progress(&progress("unrelated-checkpoint", 3))?;
+    }
+    let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+    let mut sync = state.try_sync()?;
+    assert_eq!(sync.pending_operations()?.get(OPERATION_ID), Some(&staged));
+    sync.retire_pending(OPERATION_ID, &staged)?;
+    assert!(sync.pending_operations()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn progress_can_remove_paths_and_reset_a_checkpoint() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+    let mut sync = state.try_sync()?;
+    sync.commit_progress(&progress("r1", 1))?;
+    sync.commit_progress(&Progress {
+        index: vec![PathChange::Remove(PATH.into())],
+        bases: vec![PathChange::Remove(PATH.into())],
+        checkpoint: None,
+    })?;
+    let snapshot = sync.snapshot()?;
+    assert_eq!(snapshot.checkpoint, None);
+    assert!(snapshot.index.is_empty() && snapshot.bases.is_empty());
+    Ok(())
+}
+
+#[test]
+fn migration_failure_rolls_back_schema_and_version() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+    state.try_sync()?.commit_progress(&progress("r1", 1))?;
+    let before = state.snapshot()?;
+    let broken = Migrations::new(vec![
+        M::up(INITIAL_SCHEMA),
+        M::up(
+            "CREATE TABLE partial_migration(value TEXT); INSERT INTO missing_table VALUES ('x');",
+        ),
+    ]);
+    assert!(broken.to_latest(&mut state.connection).is_err());
+    let version: i64 = state
+        .connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))?;
+    assert_eq!(version, 1);
+    let table_count: i64 = state.connection.query_row(
+        "SELECT count(*) FROM sqlite_schema WHERE name = 'partial_migration'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(table_count, 0);
+    assert_eq!(state.snapshot()?, before);
+    drop(state);
+    assert_eq!(
+        StateStore::open(&path, scope(), DEVICE_ID)?.snapshot()?,
+        before
+    );
+    Ok(())
+}
+
+#[test]
+fn a_future_schema_is_not_rewritten() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    {
+        let state = StateStore::open(&path, scope(), DEVICE_ID)?;
+        state.connection.pragma_update(None, "user_version", 2)?;
+    }
+    assert!(matches!(
+        StateStore::open(&path, scope(), DEVICE_ID),
+        Err(StateError::Storage)
+    ));
+    let current = Connection::open(path)?;
+    let version: i64 = current.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    assert_eq!(version, 2);
+    Ok(())
+}
+
+pub(super) fn crash_at(step: &str) {
+    if env::var(CRASH_STEP).as_deref() == Ok(step) {
+        process::exit(CRASH_EXIT);
+    }
+}
+
+#[test]
+fn crash_worker() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(path) = env::var_os(CRASH_DATABASE) else {
+        return Ok(());
+    };
+    let mut state = StateStore::open(Path::new(&path), scope(), DEVICE_ID)?;
+    let mut sync = state.try_sync()?;
+    crash_at("locked");
+    let planned = deletion(DeletionStage::Planned);
+    let staged = deletion(DeletionStage::Staged);
+    sync.record_pending(OPERATION_ID, &planned)?;
+    crash_at("planned");
+    sync.replace_pending(OPERATION_ID, &planned, &staged)?;
+    crash_at("staged");
+    sync.commit_progress(&progress("new", 2))?;
+    sync.retire_pending(OPERATION_ID, &staged)?;
+    crash_at("retired");
+    Ok(())
+}
+
+#[test]
+fn abrupt_process_exit_recovers_each_durability_boundary() -> Result<(), Box<dyn std::error::Error>>
+{
+    for step in [
+        "locked",
+        "planned",
+        "staged",
+        "index",
+        "base",
+        "checkpoint",
+        "committed",
+        "retired",
+    ] {
+        let directory = tempdir()?;
+        let path = directory.path().join("state.sqlite");
+        {
+            let mut seed = StateStore::open(&path, scope(), DEVICE_ID)?;
+            seed.try_sync()?.commit_progress(&progress("old", 1))?;
+        }
+        let child = Command::new(env::current_exe()?)
+            .args(["--exact", "tests::crash_worker"])
+            .env(CRASH_DATABASE, &path)
+            .env(CRASH_STEP, step)
+            .stdout(Stdio::null())
+            .status()?;
+        assert_eq!(child.code(), Some(CRASH_EXIT), "crash stage: {step}");
+
+        let mut reopened = StateStore::open(&path, scope(), DEVICE_ID)?;
+        let mut sync = reopened.try_sync()?;
+        let snapshot = sync.snapshot()?;
+        let (revision, size_bytes) = match step {
+            "committed" | "retired" => ("new", 2),
+            _ => ("old", 1),
+        };
+        assert_eq!(snapshot.checkpoint.as_deref(), Some(revision), "{step}");
+        assert_eq!(snapshot.bases[PATH].revision, revision, "{step}");
+        assert_eq!(snapshot.index[PATH].size_bytes, size_bytes, "{step}");
+        let expected = match step {
+            "locked" | "retired" => None,
+            "planned" => Some(deletion(DeletionStage::Planned)),
+            _ => Some(deletion(DeletionStage::Staged)),
+        };
+        assert_eq!(
+            sync.pending_operations()?.remove(OPERATION_ID),
+            expected,
+            "{step}"
+        );
+    }
+    Ok(())
+}
