@@ -27,8 +27,8 @@
 | A6 | Update ARCHITECTURE.md with A1–A5 results | S (balanced model) | Done | — | #16 |
 | A8 | Deterministic sync scenario files and CI schema validation | C | Done | — | #17 |
 | A8-R | Second review of the A8 scenarios | C | Done | — | #17; [review record](DESIGN_REVIEW_R1.md) |
-| R1 | Design review: architecture, spec and scenarios | C | Findings open | Resolve the sync-safety findings or record owner acceptance | [R1 review](DESIGN_REVIEW_R1.md) |
-| Freeze | Design Freeze | Owner | Waiting | R1 findings closed and owner sign-off | — |
+| R1 | Design review: architecture, spec and scenarios | C | In review | Approved rules and recovery scenarios in PR #19 | [R1 review](DESIGN_REVIEW_R1.md) |
+| Freeze | Design Freeze | Owner | Waiting | R1 update merged and owner sign-off | — |
 
 **Readiness checked 2026-11-30.** The Phase A experiment evidence, architecture reconciliation, and A8 fixture suite are on `main`. See the R1 review for the remaining Design Freeze work.
 

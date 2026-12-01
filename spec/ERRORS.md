@@ -49,4 +49,5 @@ Some conditions do **not** fail the sync cycle; instead they are surfaced in `Sy
 - **Ignored unsupported file types:** files whose extension is not in `allowed_extensions` (`§3 rule 5`).
 - **Unexpected files in `PSC/`:** files written by external tools into `PSC/` (`§3 rule 2`).
 - **Conflict copies created:** list of `(original_path, conflict_copy_path)` pairs (`§5.3`).
+- **Pending deletions:** app-relative paths whose removal remains pending because PSC cannot safely stage or verify it (§5.4).
 - **Stale device full reconcile:** when a device was offline longer than `tombstone_retention_days` and performed a safe full reconcile (`§5.4`).
