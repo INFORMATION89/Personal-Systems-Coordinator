@@ -2,7 +2,7 @@
 
 A provider-neutral foundation for optional data synchronization and interoperability across a family of personal applications.
 
-**Status: design drafted and the owner's key decisions made (Rust, macOS first, Android, GitHub first, plain files). Phase A experiments are complete. The design and offline scenarios are next.**
+**Status: Design Freeze approved. Phase B begins with the Rust project setup and automated checks.**
 
 Licensed under the [Apache License 2.0](LICENSE); third-party code credits are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). PSC is open source so that anyone can see exactly how their data is handled.
 
@@ -47,13 +47,13 @@ Open questions are settled by the Phase A experiments in the [Implementation pla
 
 ## Current status
 
-- The repository is a planning and research workspace.
+- The owner approved Design Freeze on 2026-11-30 after the design review and its sync safeguards merged.
 - Commonplace is the lead client and drives the first research and development; Solstice follows.
 - Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
 - Decided: Rust; macOS first, then Android; GitHub and local-folder routes in the first release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
 - Verified in stand-alone experiments: [Rust host bindings](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10), [Nextcloud behavior](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8), [GitHub sync and uploads](prototypes/a4-github/README.md), and [Google Drive access](prototypes/a5-drive/README.md).
-- Next: review the design updates and build the deterministic offline scenarios. Product implementation starts after the owner records Design Freeze in the [decision register](docs/DECISIONS.md).
-- An independent design review (R1) by ChatGPT, and a security review (R2) by Claude Opus before release, are planned.
+- The [offline sync scenarios](fixtures/README.md) are defined and passed automated format validation. Engine tests follow during Phase B.
+- Next comes the Rust project setup and automated checks (B0). The security review (R2) is planned before release.
 
 ## Non-goals
 

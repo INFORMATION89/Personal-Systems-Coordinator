@@ -24,7 +24,7 @@ This register separates the direction already agreed in product discussions from
 | File conflicts in v1 | PSC syncs both versions. The consuming app lets the user keep the workspace version, use the conflict copy, keep both, or decide later. Automatic merging is deferred. See ARCHITECTURE.md §5.3. | Agreed (2026-11-30) |
 | GitHub file size | 30,000,000 bytes (30 MB) per file on the GitHub route. | Owner approved (2026-11-30) |
 | Sync write and deletion recovery | Preserve both versions if replacement cannot be guarded. Commit GitHub removals with their records. On folders, journal and stage verified removals before publishing tombstones. Leave unverifiable removals pending. | Owner approved during R1 |
-| Design Freeze | No product code until all decisions for the first viable product are made (IMPLEMENTATION_PLAN.md Phase A). | Agreed (2026-11-28) |
+| Design Freeze | The owner accepted the Phase A design, experiment evidence, specifications and offline scenarios after the R1 safeguards merged in PR #19. Phase B begins with B0. | Owner approved (2026-11-30) |
 | AI usage | ChatGPT/Codex is the primary contributor for CI-verifiable coding and documentation during the owner's one-month ChatGPT Plus period (2026-11-29 to 2026-12-29); the plan is finite and is not assumed unlimited. Claude Code Sonnet reviews every ChatGPT PR and handles owner-device, credential, test-account, and live-provider work; Opus is reserved for security/design review or owner request. No AI-generated art (icons, mockups and suggestions allowed); structural choices are presented with pros and cons. | Agreed at owner request (2026-11-29) |
 | Provider registrations | One family-level registration per provider (Google Cloud project, Apple team, Entra app, Dropbox app, GitHub App), owned by the owner and registered as **Personal Systems Coordinator**. Google's shared workspace still depends on experiments E1/E2. | Agreed (2026-11-28) |
 | First release scope | GitHub and local-folder routes, on macOS and Android. WebDAV, Google Drive and Windows follow in version 1.1. At launch, self-hosting is the folder route (desktop); WebDAV restores self-hosting from phones in 1.1. | Agreed (2026-11-28) |
@@ -45,7 +45,7 @@ This register separates the direction already agreed in product discussions from
 | Calendar service integrations | Connecting Google Calendar, EventKit, Microsoft Graph or CalDAV belongs to the future Calendar app, not PSC. PSC focuses on synchronization of app-owned data. | Agreed scope (2026-11-28) |
 | Application ownership | Each app retains its domain model and local functionality | Agreed constraint |
 | User consent | Sync is explicit and separate from telemetry or weather-data contribution | Agreed constraint |
-| Current phase | Documentation and research before implementation | Agreed |
+| Current phase | Phase B: Build, beginning with the Rust project setup and automated checks | Owner approved (2026-11-30) |
 
 ## Current research preference (not an approved technical decision)
 

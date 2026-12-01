@@ -1,12 +1,12 @@
 # PSC Implementation Plan: Start to First Release
 
-**Status:** draft for owner review · 2026-11-28
+**Status:** Design Freeze approved on 2026-11-30. Phase B starts with B0.
 **Prepared with:** Claude Code, tier O (planning only; no code). Owner review pending.
 **Design:** [Architecture and design decisions](ARCHITECTURE.md). This plan builds exactly that design.
 
 The plan has two phases:
 1. **Phase A, Decide:** owner decisions, a few small throwaway experiments, and the exact specification files. **No product code.** It ends at **Design Freeze.**
-2. **Phase B, Build:** product code, step by step, by **Sonnet in Claude Code**, until the first release.
+2. **Phase B, Build:** product code, step by step, until the first release. See §3a and the task board for assignments.
 
 Coding starts only after Design Freeze, when everything needed for the first viable product is decided.
 
@@ -50,7 +50,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 | **A7** | **Specification files:** JSON Schemas for every file in §3 of the architecture (`spec/schemas/`); `spec/CONFIG.md` with every configuration value, default, unit and reason; `spec/ERRORS.md` with every error code; `spec/FIXTURES.md` describing the scenario format | ChatGPT (tier C) | Exact, checkable spec |
 | **A8** | **Scenario suite:** after A6 and the fixture-contract correction have merged, create deterministic files under `fixtures/` covering every row of `ARCHITECTURE.md` §5 and required cases in `RULES.md` §5 and §10. Validate each file with the strict fixture schema, including format assertions, using a small checker wired into CI. Include initial states, operations, faults, expected device/remote state, errors, and checkpoint/invariant outcomes. | ChatGPT (tier C) | Every required case maps to one or more fixtures; all fixtures pass the CI schema checker; expected behavior is not presented as an architecture decision without evidence |
 | **R1** | **Optional Opus review** of the architecture, spec and scenarios together, in one session (by ChatGPT, with the strongest reasoning model on the owner's plan, to save the Claude Pro allowance) | ChatGPT | Findings fixed in a Sonnet session or accepted by the owner |
-| **Design Freeze** | Owner confirms: decisions answered, experiments done, spec and scenarios approved | Owner | `DECISIONS.md` records Design Freeze; `AGENTS.md` "Current phase" changes to "Build" |
+| **Design Freeze** | Owner confirms: decisions answered, experiments done, spec and scenarios approved | Owner | Approved 2026-11-30 and recorded in `DECISIONS.md`; `AGENTS.md` moves to Phase B |
 
 A1–A5 are throwaway experiments that settle decisions. They are not product code, and nothing in `prototypes/` is reused in Phase B.
 
@@ -58,7 +58,7 @@ A1–A5 are throwaway experiments that settle decisions. They are not product co
 
 **If A1 fails:** apply the owner's D5 choice, then continue. **If A2's C# path fails:** use `csbindgen` and record it.
 
-## 3. Phase B — Build (Sonnet)
+## 3. Phase B — Build
 
 **First release (owner decision, 2026-11-28): GitHub and local-folder routes, on macOS and Android.** WebDAV (B15), Google Drive (B16) and Windows (B21) move to version 1.1, built right after the release. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
 
