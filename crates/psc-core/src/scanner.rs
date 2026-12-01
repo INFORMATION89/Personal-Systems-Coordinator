@@ -17,7 +17,9 @@ use crate::config::{SHA256_ALGORITHM, Settings};
 
 const HASH_READ_BUFFER_BYTES: usize = 8192;
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
-const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
+const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::CLOEXEC);
 
 /// Why the scanner could not produce a complete observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,8 +142,16 @@ pub fn scan_local(
         let stat = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
         let kind = FileType::from_raw_mode(stat.st_mode);
         if kind.is_dir() {
-            let child = openat(parent, name, DIRECTORY_FLAGS | OFlags::NOFOLLOW, Mode::empty())?;
-            directories.push(Directory { path, entries: Dir::new(child)? });
+            let child = openat(
+                parent,
+                name,
+                DIRECTORY_FLAGS | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )?;
+            directories.push(Directory {
+                path,
+                entries: Dir::new(child)?,
+            });
         } else if !kind.is_file() {
             excluded.insert(path);
             result.skipped_entries += 1;
