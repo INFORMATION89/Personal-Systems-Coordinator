@@ -280,6 +280,10 @@ fn adapter_error(fault: FaultKind) -> AdapterError {
 }
 
 impl StorageAdapter for MemoryAdapter {
+    fn route_id(&self) -> Option<&str> {
+        None
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             conditional_write: true,

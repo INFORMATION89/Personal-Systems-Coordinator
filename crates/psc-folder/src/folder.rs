@@ -278,6 +278,10 @@ impl<P: FolderPlatform> FolderAdapter<P> {
 }
 
 impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
+    fn route_id(&self) -> Option<&str> {
+        Some("folder")
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             conditional_write: self.platform.coordinates_all_writers(),

@@ -137,6 +137,9 @@ pub enum AdapterError {
 
 /// Minimal asynchronous file operations shared by the in-memory and later adapters.
 pub trait StorageAdapter {
+    /// Route identifier used in device-local bindings. Synthetic adapters may return None.
+    fn route_id(&self) -> Option<&str>;
+
     /// Capabilities of this route.
     fn capabilities(&self) -> Capabilities;
 
