@@ -313,6 +313,7 @@ impl StorageAdapter for MemoryAdapter {
         let checkpoint = complete.then(|| format!("memory-list:{}", self.attempts(Action::List)));
         Ok(Listing {
             files,
+            unavailable: Vec::new(),
             complete,
             checkpoint,
         })

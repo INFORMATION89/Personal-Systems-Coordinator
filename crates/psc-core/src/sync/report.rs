@@ -64,6 +64,8 @@ pub struct SyncReport {
     pub conflicts: Vec<ConflictPaths>,
     /// Files excluded because their types are unsupported.
     pub unsupported_files: Vec<String>,
+    /// Paths deferred because the workspace bytes are unavailable.
+    pub unavailable_files: Vec<String>,
     /// Unexpected files found in the workspace metadata folder.
     pub unexpected_metadata: Vec<String>,
     /// Removals still awaiting safe recovery.
@@ -270,6 +272,15 @@ impl SyncError {
                 AdapterError::PermissionDenied => PscError::PermissionDenied,
                 AdapterError::ProviderError { http_status } => PscError::ProviderError {
                     http_status: *http_status,
+                },
+                AdapterError::FileTooLarge {
+                    path,
+                    size_bytes,
+                    max_bytes,
+                } => PscError::FileTooLarge {
+                    path: path.clone(),
+                    size_bytes: *size_bytes,
+                    max_bytes: *max_bytes,
                 },
                 AdapterError::Cancelled => PscError::Cancelled,
                 _ => PscError::StorageError,

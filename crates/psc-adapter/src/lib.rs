@@ -12,6 +12,8 @@ use std::future::Future;
 pub struct Capabilities {
     /// Supports a guarded write against an observed revision or absence.
     pub conditional_write: bool,
+    /// Supports an atomic create when there is no guarded replacement.
+    pub create_if_absent: bool,
     /// Supports reading changes since a prior cursor.
     pub change_feed: bool,
     /// Can return a complete listing when the walk succeeds.
@@ -49,6 +51,8 @@ pub struct ListedFile {
 pub struct Listing {
     /// Visible records. An adapter may deliver duplicate entries.
     pub files: Vec<ListedFile>,
+    /// Paths or subtrees present but unavailable for this cycle.
+    pub unavailable: Vec<String>,
     /// Whether the listing included every visible path.
     pub complete: bool,
     /// An opaque checkpoint for this observation, when the adapter supplies one.
@@ -90,6 +94,19 @@ pub enum WriteGuard<'a> {
 pub enum AdapterError {
     /// The guarded state no longer matches the observed state.
     PreconditionFailed,
+    /// The route cannot enforce the required write guard.
+    GuardUnavailable,
+    /// A file is visible but its bytes are unavailable without materialization.
+    Unavailable,
+    /// A file exceeds the configured read limit.
+    FileTooLarge {
+        /// App-relative path.
+        path: String,
+        /// Observed size in bytes.
+        size_bytes: u64,
+        /// Configured limit in bytes.
+        max_bytes: u64,
+    },
     /// The provider is unreachable.
     Offline,
     /// The provider rejected its authorization.

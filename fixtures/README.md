@@ -2,6 +2,8 @@
 
 These offline scenarios record expected sync behavior. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. The checker validates fixture data. Run `cargo run --locked -p psc-testkit -- fixtures` from the workspace root on Linux or macOS. The runner executes the full offline scenario suite (B5–B9) against in-memory files and a scratch SQLite database. It checks file contents, attempted writes, common bases, and checkpoints as specified by each case.
 
+B10 also checks real temporary folders. Run `cargo test --locked -p psc-folder` for the storage guards and `cargo test --locked -p psc-testkit --test folder_cycle` for multi-device sync, conflict copies, interrupted removal recovery, and unavailable paths. Run `cargo test --locked -p psc-testkit --lib replays_the_fixture_corpus_on_real_folders` for the full 58-scenario replay against the folder adapter. The replay keeps the fixture clock, simulated device files and fault injection, and checks the actual remote folder, metadata and tombstones. On interruption it reopens both the folder adapter and the SQLite database. The two rename scenarios verify staged deletion and a separate upload. One checks that the default deletion guard requires approval, and the other checks that a retry does not duplicate the upload or deletion. These tests control every writer in their temporary directories.
+
 | Requirement | Scenarios |
 | --- | --- |
 | All nine rows of the three-way comparison | `row_1_unchanged` through `row_9_edit_beats_remote_delete` |

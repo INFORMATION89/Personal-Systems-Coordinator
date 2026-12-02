@@ -16,5 +16,8 @@ psc-core = { version = "0.1.0", path = "../psc-core" }
 psc-state = { version = "0.1.0", path = "../psc-state" }
 tempfile = "3.24"
 
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))'.dev-dependencies]
+psc-folder = { version = "0.1.0", path = "../psc-folder" }
+
 [lints]
 workspace = true
