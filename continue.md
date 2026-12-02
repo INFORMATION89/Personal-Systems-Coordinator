@@ -14,7 +14,9 @@ B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarde
 
 [PR #31](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/31) brought B6 conflict handling and B7 deletion recovery into main. [PR #33](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/33) adds [workspace metadata](docs/ARCHITECTURE.md#json-formats-v1) and targets main.
 
-B9 is in [PR #34](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/34). It adds sync reports, lifecycle events, cancellation, and time budgets. All 58 in-memory scenarios execute. After B9 merges, B10 runs the suite against a real temporary folder.
+B9 is in [PR #34](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/34). It adds sync reports, lifecycle events, cancellation, and time budgets. All 58 in-memory scenarios execute. It targets main after B8 merged.
+
+B10 is in [draft PR #35](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/35). The adapter and three engine scenarios run against isolated real directories. Native coordination and the full folder-specific replay remain pending. The folder uses staged recovery and needs different verification for scenarios that assume the in-memory adapter's atomic move-and-tombstone capability.
 
 ## Phase A evidence
 

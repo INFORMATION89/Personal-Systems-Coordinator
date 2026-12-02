@@ -1,0 +1,399 @@
+//! Exercise the engine and its scanner against isolated real folders.
+
+#![cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::future::Future;
+use std::io;
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
+use std::pin::pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+
+use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
+use psc_core::config::Settings;
+use psc_core::scanner::{ScanResult, scan_local};
+use psc_core::sync::{
+    CancellationToken, ConflictContext, LocalFiles, SyncError, SyncOptions, SyncReport, SyncStatus,
+    content_hash,
+};
+use psc_core::workspace::{AppProfile, open_workspace};
+use psc_folder::{FolderAdapter, FolderConfig, FolderPlatform};
+use psc_state::{DeletionStage, IndexEntry, PendingFileOperation, Scope, StateStore};
+use time::{OffsetDateTime, SignedDuration, format_description::well_known::Rfc3339};
+
+const WORKSPACE: &str = "04e1d088-aa61-4f06-aa69-ff36909f2925";
+const MAC: &str = "cfe12d45-9a02-430a-8b1c-92a8c167bb01";
+const PHONE: &str = "cfe12d45-9a02-430a-8b1c-92a8c167bb02";
+const APP_ID: &str = "commonplace";
+const APP: &str = "Commonplace";
+const NOTE: &str = "notes/a.md";
+
+#[derive(Clone, Default)]
+struct IsolatedWriters {
+    lock: Arc<Mutex<()>>,
+    offline: Option<&'static str>,
+}
+
+impl FolderPlatform for IsolatedWriters {
+    fn coordinates_all_writers(&self) -> bool {
+        true
+    }
+
+    fn coordinated<T>(
+        &self,
+        operation: impl FnOnce() -> Result<T, AdapterError>,
+    ) -> Result<T, AdapterError> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| AdapterError::GuardUnavailable)?;
+        operation()
+    }
+
+    fn online_only(&self, path: &str) -> bool {
+        self.offline == Some(path)
+    }
+}
+
+fn config(settings: &Settings) -> FolderConfig<'_> {
+    FolderConfig {
+        app_id: APP_ID,
+        app_folder: APP,
+        metadata_folder: &settings.psc_metadata_dir_name,
+        max_file_size_bytes: settings.max_file_size_bytes,
+    }
+}
+
+fn immediate<T>(future: impl Future<Output = T>) -> Result<T, SyncError> {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => Ok(value),
+        Poll::Pending => Err(AdapterError::Storage.into()),
+    }
+}
+
+fn checked<T, E: std::fmt::Debug>(result: Result<T, E>) -> io::Result<T> {
+    result.map_err(|error| io::Error::other(format!("{error:?}")))
+}
+
+struct LocalFolder {
+    path: PathBuf,
+    files: FolderAdapter<IsolatedWriters>,
+    settings: Settings,
+}
+
+impl LocalFiles for LocalFolder {
+    fn scan(
+        &mut self,
+        previous: &BTreeMap<String, IndexEntry>,
+        settings: &Settings,
+    ) -> Result<ScanResult, SyncError> {
+        Ok(scan_local(&self.path, previous, settings)?)
+    }
+
+    fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        Ok(immediate(self.files.get(path))??.map(|file| file.bytes))
+    }
+
+    fn install(
+        &mut self,
+        path: &str,
+        expected: Option<&str>,
+        bytes: &[u8],
+        incoming_hash: &str,
+    ) -> Result<IndexEntry, SyncError> {
+        if content_hash(bytes) != incoming_hash {
+            return Err(SyncError::ContentMismatch);
+        }
+        let prior = immediate(self.files.get(path))??;
+        if prior
+            .as_ref()
+            .map(|file| content_hash(&file.bytes))
+            .as_deref()
+            != expected
+        {
+            return Err(SyncError::LocalChanged);
+        }
+        let guard = prior.as_ref().map_or(WriteGuard::Missing, |file| {
+            WriteGuard::Match(&file.revision)
+        });
+        immediate(self.files.put(path, bytes.to_vec(), guard))??;
+        scan_local(&self.path, &BTreeMap::new(), &self.settings)?
+            .index
+            .remove(path)
+            .ok_or(SyncError::LocalChanged)
+    }
+
+    fn stage_removal(&mut self, path: &str, expected: &str, key: &str) -> Result<(), SyncError> {
+        let observed = immediate(self.files.get(path))??.ok_or(SyncError::LocalChanged)?;
+        if content_hash(&observed.bytes) != expected {
+            return Err(SyncError::LocalChanged);
+        }
+        immediate(self.files.stage_removal(path, &observed.revision, key))??;
+        Ok(())
+    }
+
+    fn staged_removal(&mut self, key: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        Ok(immediate(self.files.staged_removal(key))??.map(|file| file.bytes))
+    }
+}
+
+struct Device {
+    content: LocalFolder,
+    state: StateStore,
+    label: &'static str,
+    status: SyncStatus,
+}
+
+impl Device {
+    fn new(
+        root: &Path,
+        device: &str,
+        label: &'static str,
+        settings: &Settings,
+    ) -> io::Result<Self> {
+        let path = root.join(APP);
+        fs::create_dir_all(&path)?;
+        Ok(Self {
+            content: LocalFolder {
+                files: checked(FolderAdapter::open(
+                    root,
+                    config(settings),
+                    IsolatedWriters::default(),
+                ))?,
+                path,
+                settings: settings.clone(),
+            },
+            state: checked(StateStore::open(
+                &root.join("device.sqlite"),
+                Scope {
+                    workspace_id: WORKSPACE,
+                    app_id: APP_ID,
+                },
+                device,
+            ))?,
+            label,
+            status: SyncStatus::default(),
+        })
+    }
+
+    fn sync(
+        &mut self,
+        remote: &mut FolderAdapter<IsolatedWriters>,
+        settings: &Settings,
+        now: OffsetDateTime,
+    ) -> io::Result<SyncReport> {
+        let profile = AppProfile {
+            display_name: APP,
+            folder: APP,
+            app_format: NonZeroU32::MIN,
+            app_version: "1.0.0",
+            platform: "macos",
+        };
+        let cancel = CancellationToken::default();
+        let opts = SyncOptions {
+            device: ConflictContext {
+                device_label: self.label,
+                now,
+            },
+            app: &profile,
+            cancel: &cancel,
+            budget: None,
+        };
+        let mut events = Vec::new();
+        let run = checked(immediate(self.status.sync_now(
+            &mut self.state,
+            &mut self.content,
+            remote,
+            settings,
+            opts,
+            |event| events.push(event),
+        )))?;
+        let report = checked(run)?.clone();
+        assert_eq!(events.len(), 2);
+        Ok(report)
+    }
+}
+
+#[test]
+fn real_folders_create_update_and_recover_a_confirmed_deletion() -> io::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let mac_dir = tempfile::tempdir()?;
+    let phone_dir = tempfile::tempdir()?;
+    let settings = Settings {
+        mass_delete_percent_threshold: 100,
+        ..Settings::default()
+    };
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let mut remote = checked(FolderAdapter::open(
+        workspace.path(),
+        config(&settings),
+        IsolatedWriters::default(),
+    ))?;
+    let winner = checked(checked(immediate(open_workspace(
+        &mut remote,
+        &settings,
+        WORKSPACE,
+        APP_ID,
+        now,
+    )))?)?;
+    assert_eq!(winner.workspace_id, WORKSPACE);
+
+    let mut mac = Device::new(mac_dir.path(), MAC, "Mac", &settings)?;
+    let mut phone = Device::new(phone_dir.path(), PHONE, "Phone", &settings)?;
+    fs::create_dir_all(mac.content.path.join("notes"))?;
+    fs::write(mac.content.path.join(NOTE), b"first")?;
+    assert_eq!(mac.sync(&mut remote, &settings, now)?.uploaded, 1);
+    assert_eq!(phone.sync(&mut remote, &settings, now)?.downloaded, 1);
+    assert_eq!(fs::read(phone.content.path.join(NOTE))?, b"first");
+
+    let edited = now + SignedDuration::seconds(1);
+    fs::write(phone.content.path.join(NOTE), b"second revision")?;
+    assert_eq!(phone.sync(&mut remote, &settings, edited)?.uploaded, 1);
+    assert_eq!(mac.sync(&mut remote, &settings, edited)?.downloaded, 1);
+    assert_eq!(fs::read(mac.content.path.join(NOTE))?, b"second revision");
+
+    let deleted = edited + SignedDuration::seconds(1);
+    fs::remove_file(mac.content.path.join(NOTE))?;
+    // Stop after the guarded move, before the deletion marker becomes visible.
+    let record = checked(checked(immediate(remote.get(NOTE)))?)?
+        .ok_or_else(|| io::Error::other("expected remote note"))?;
+    let stage_key = "interrupted folder removal";
+    let operation = PendingFileOperation::Deletion {
+        path: NOTE.into(),
+        expected_revision: record.revision.clone(),
+        content_hash: content_hash(&record.bytes),
+        staging_path: stage_key.into(),
+        deleted_at: checked(deleted.format(&Rfc3339))?,
+        publish_tombstone: true,
+        stage: DeletionStage::Planned,
+    };
+    checked(
+        mac.state
+            .try_sync()
+            .and_then(|mut session| session.record_pending(stage_key, &operation)),
+    )?;
+    checked(checked(immediate(remote.stage_removal(
+        NOTE,
+        &record.revision,
+        stage_key,
+    )))?)?;
+    assert!(checked(checked(immediate(remote.tombstones()))?)?.is_empty());
+
+    mac.state = checked(StateStore::open(
+        &mac_dir.path().join("device.sqlite"),
+        Scope {
+            workspace_id: WORKSPACE,
+            app_id: APP_ID,
+        },
+        MAC,
+    ))?;
+    remote = checked(FolderAdapter::open(
+        workspace.path(),
+        config(&settings),
+        IsolatedWriters::default(),
+    ))?;
+    assert_eq!(mac.sync(&mut remote, &settings, deleted)?.deleted, 1);
+    assert_eq!(phone.sync(&mut remote, &settings, deleted)?.deleted, 1);
+    assert!(!workspace.path().join(APP).join(NOTE).exists());
+    assert!(!phone.content.path.join(NOTE).exists());
+    let records = checked(checked(immediate(remote.tombstones()))?)?;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].path, NOTE);
+    Ok(())
+}
+
+#[test]
+fn real_folder_sync_preserves_both_edits_and_the_escaped_copy_name() -> io::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let mac_dir = tempfile::tempdir()?;
+    let phone_dir = tempfile::tempdir()?;
+    let settings = Settings::default();
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let mut remote = checked(FolderAdapter::open(
+        workspace.path(),
+        config(&settings),
+        IsolatedWriters::default(),
+    ))?;
+    checked(checked(immediate(open_workspace(
+        &mut remote,
+        &settings,
+        WORKSPACE,
+        APP_ID,
+        now,
+    )))?)?;
+
+    let mut mac = Device::new(mac_dir.path(), MAC, "Home/Mac", &settings)?;
+    let mut phone = Device::new(phone_dir.path(), PHONE, "Phone", &settings)?;
+    fs::create_dir_all(mac.content.path.join("notes"))?;
+    fs::write(mac.content.path.join(NOTE), b"base")?;
+    mac.sync(&mut remote, &settings, now)?;
+    phone.sync(&mut remote, &settings, now)?;
+
+    fs::write(mac.content.path.join(NOTE), b"the local edit")?;
+    fs::write(phone.content.path.join(NOTE), b"the remote edit")?;
+    phone.sync(&mut remote, &settings, now)?;
+    let report = mac.sync(&mut remote, &settings, now)?;
+    let copy = "notes/a (conflict Home%2FMac 1970-01-01 0000).md";
+    assert_eq!(report.conflicts.len(), 1);
+    assert_eq!(report.conflicts[0].copy_path, copy);
+    phone.sync(&mut remote, &settings, now)?;
+    for root in [
+        mac.content.path,
+        phone.content.path,
+        workspace.path().join(APP),
+    ] {
+        assert_eq!(fs::read(root.join(NOTE))?, b"the remote edit");
+        assert_eq!(fs::read(root.join(copy))?, b"the local edit");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_engine_defers_an_online_only_subtree_and_syncs_other_paths() -> io::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let mac_dir = tempfile::tempdir()?;
+    let settings = Settings::default();
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let mut access = IsolatedWriters::default();
+    let mut remote = checked(FolderAdapter::open(
+        workspace.path(),
+        config(&settings),
+        access.clone(),
+    ))?;
+    checked(checked(immediate(open_workspace(
+        &mut remote,
+        &settings,
+        WORKSPACE,
+        APP_ID,
+        now,
+    )))?)?;
+    checked(checked(immediate(remote.put(
+        NOTE,
+        b"base".to_vec(),
+        WriteGuard::Missing,
+    )))?)?;
+
+    let mut mac = Device::new(mac_dir.path(), MAC, "Mac", &settings)?;
+    mac.sync(&mut remote, &settings, now)?;
+    checked(checked(immediate(remote.put(
+        "visible.md",
+        b"available".to_vec(),
+        WriteGuard::Missing,
+    )))?)?;
+    access.offline = Some("Commonplace/notes");
+    let mut placeholder_view = checked(FolderAdapter::open(
+        workspace.path(),
+        config(&settings),
+        access,
+    ))?;
+    let report = mac.sync(&mut placeholder_view, &settings, now)?;
+    assert_eq!(report.unavailable_files, ["notes"]);
+    assert_eq!(report.downloaded, 1);
+    assert_eq!(fs::read(mac.content.path.join(NOTE))?, b"base");
+    assert_eq!(fs::read(mac.content.path.join("visible.md"))?, b"available");
+    Ok(())
+}

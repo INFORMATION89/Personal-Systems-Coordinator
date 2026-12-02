@@ -338,6 +338,14 @@ version = "0.1.0"
 [[package]]
 name = "psc-folder"
 version = "0.1.0"
+dependencies = [
+ "psc-adapter",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
 
 [[package]]
 name = "psc-gdrive"
@@ -364,6 +372,7 @@ version = "0.1.0"
 dependencies = [
  "psc-adapter",
  "psc-core",
+ "psc-folder",
  "psc-state",
  "serde",
  "serde_json",

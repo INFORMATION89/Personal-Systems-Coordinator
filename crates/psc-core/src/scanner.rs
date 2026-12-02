@@ -245,7 +245,7 @@ fn portable_name(name: &str) -> bool {
     !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['\\', ':', '\0'])
 }
 
-fn is_excluded(path: &str, excluded: &BTreeSet<String>) -> bool {
+pub(crate) fn is_excluded(path: &str, excluded: &BTreeSet<String>) -> bool {
     excluded.contains(path)
         || path
             .match_indices('/')
