@@ -11,8 +11,11 @@ use std::task::{Context, Poll, Waker};
 use psc_adapter::memory::{Action, FaultKind, MemoryAdapter};
 use psc_adapter::{AdapterError, DeletionRecord};
 use psc_core::config::Settings;
-use psc_core::scanner::ScanResult;
-use psc_core::sync::{self, ConflictContext, LocalFiles, SyncError, content_hash};
+use psc_core::scanner::{ScanResult, rename_candidates};
+use psc_core::sync::{
+    CancellationToken, ConflictContext, LocalFiles, SyncError, SyncEvent, SyncOptions, SyncStatus,
+    content_hash,
+};
 use psc_core::workspace::{self, AppProfile};
 use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, Snapshot, StateStore};
 use serde::Deserialize;
@@ -26,57 +29,6 @@ const APP_ID: &str = "commonplace";
 const APP_NAME: &str = "Commonplace";
 const HOST_APP_VERSION: &str = "1.0.0";
 
-pub(crate) fn supports(id: &str) -> bool {
-    matches!(
-        id,
-        "row_1_unchanged"
-            | "row_2_upload"
-            | "row_3_download"
-            | "row_4_identical_edits"
-            | "create_local_upload"
-            | "create_remote_download"
-            | "create_race_matching_bytes"
-            | "download_interrupted_before_install"
-            | "crash_before_checkpoint"
-            | "crash_recovery"
-            | "duplicate_listing"
-            | "oversized_upload"
-            | "oversized_download"
-            | "row_5_conflict_converges"
-            | "conflict_copy_checkpoint_interrupted"
-            | "conflict_copy_upload_interrupted"
-            | "conflict_copy_name_taken_on_retry"
-            | "conflict_copy_escapes_device_label"
-            | "stale_upload_conflict"
-            | "local_edit_during_download"
-            | "conflict_copy_staged_until_guard_available"
-            | "conflict_copy_immediate_edit"
-            | "conflict_copy_edit_after_interrupted_checkpoint"
-            | "row_6_local_delete"
-            | "row_7_tombstone"
-            | "row_8_edit_beats_local_delete"
-            | "row_9_edit_beats_remote_delete"
-            | "expired_tombstone_resurrects"
-            | "missing_without_tombstone"
-            | "partial_listing_keeps_local"
-            | "lost_cursor_full_reconcile"
-            | "guard_count_blocks"
-            | "guard_count_confirmed"
-            | "guard_percentage_blocks"
-            | "guard_percentage_confirmed"
-            | "folder_delete_recovery"
-            | "folder_delete_recreated"
-            | "folder_delete_staging_race"
-            | "guard_batch_changed_after_confirmation"
-            | "folder_delete_recreated_same_bytes"
-            | "incoming_delete_checkpoint_interrupted"
-            | "newer_format_refuses_writes"
-            | "newer_registry_refuses_writes"
-            | "newer_device_refuses_writes"
-            | "metadata_update_preserves_unknown_fields"
-    )
-}
-
 #[derive(Deserialize)]
 struct InitialDevice {
     device_id: String,
@@ -89,6 +41,7 @@ struct InitialDevice {
     base_state: BTreeMap<String, FixtureBase>,
     checkpoint: Option<String>,
     last_sync_at: Option<String>,
+    bound_route: Option<String>,
 }
 
 fn default_platform() -> String {
@@ -132,6 +85,18 @@ enum Operation {
         device: String,
         path: String,
     },
+    LocalRename {
+        device: String,
+        from_path: String,
+        to_path: String,
+    },
+    CancelSync {
+        device: String,
+    },
+    ConnectRoute {
+        device: String,
+        route: String,
+    },
     ConfirmPendingDeletions {
         device: String,
     },
@@ -156,6 +121,9 @@ struct Device {
     platform: String,
     last_error: Value,
     failed_sync: bool,
+    status: SyncStatus,
+    cancel: CancellationToken,
+    events: Vec<SyncEvent>,
 }
 
 struct FixtureLocal {
@@ -170,17 +138,27 @@ impl LocalFiles for FixtureLocal {
         previous: &BTreeMap<String, IndexEntry>,
         _: &Settings,
     ) -> Result<ScanResult, SyncError> {
+        let index: BTreeMap<_, _> = self
+            .files
+            .iter()
+            .map(|(path, bytes)| (path.clone(), index_entry(bytes)))
+            .collect();
+        let added: Vec<_> = index
+            .keys()
+            .filter(|path| !previous.contains_key(*path))
+            .cloned()
+            .collect();
+        let missing: Vec<_> = previous
+            .keys()
+            .filter(|path| !index.contains_key(*path))
+            .cloned()
+            .collect();
+        let renames = rename_candidates(&added, &missing, &index, previous);
         Ok(ScanResult {
-            index: self
-                .files
-                .iter()
-                .map(|(path, bytes)| (path.clone(), index_entry(bytes)))
-                .collect(),
-            missing: previous
-                .keys()
-                .filter(|path| !self.files.contains_key(path.as_str()))
-                .cloned()
-                .collect(),
+            index,
+            added,
+            missing,
+            renames,
             ..ScanResult::default()
         })
     }
@@ -307,6 +285,9 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
         store
             .try_sync()
             .and_then(|mut session| {
+                if let Some(route) = &initial.bound_route {
+                    session.bind_route(route)?;
+                }
                 session.commit_progress(&Progress {
                     index: initial
                         .local_files
@@ -350,6 +331,9 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                 platform: initial.platform,
                 last_error: Value::Null,
                 failed_sync: false,
+                status: SyncStatus::default(),
+                cancel: CancellationToken::default(),
+                events: Vec::new(),
             },
         );
     }
@@ -370,6 +354,48 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     .get_mut(device.as_str())
                     .ok_or_else(|| invalid("unknown device"))?;
                 device.files.files.remove(&path);
+            }
+            Operation::LocalRename {
+                device,
+                from_path,
+                to_path,
+            } => {
+                let device = devices
+                    .get_mut(device.as_str())
+                    .ok_or_else(|| invalid("unknown device"))?;
+                if device.files.files.contains_key(&to_path) {
+                    return Err(invalid("fixture rename destination exists"));
+                }
+                let bytes = device
+                    .files
+                    .files
+                    .remove(&from_path)
+                    .ok_or_else(|| invalid("fixture rename source missing"))?;
+                device.files.files.insert(to_path, bytes);
+            }
+            Operation::CancelSync { device } => {
+                let device = devices
+                    .get_mut(device.as_str())
+                    .ok_or_else(|| invalid("unknown device"))?;
+                device.cancel.cancel();
+            }
+            Operation::ConnectRoute { device, route } => {
+                let device = devices
+                    .get_mut(device.as_str())
+                    .ok_or_else(|| invalid("unknown device"))?;
+                let result = device
+                    .store
+                    .try_sync()
+                    .and_then(|mut session| session.bind_route(&route));
+                device.last_error = match result {
+                    Ok(()) => Value::Null,
+                    Err(error) => {
+                        serde_json::to_value(SyncError::from(error).public_error())?["code"].clone()
+                    }
+                };
+                if let Some(expected) = operation.get("expect_error") {
+                    equal("connect result", expected, &device.last_error)?;
+                }
             }
             Operation::ConfirmPendingDeletions { device } => {
                 let device = devices
@@ -416,6 +442,12 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     environment.clock.now(),
                     scenario.has_fault_on(Action::Checkpoint),
                 ))?;
+                if device.status.is_syncing()
+                    || device.events != [SyncEvent::Started, SyncEvent::Finished]
+                {
+                    return Err(invalid("sync lifecycle events did not match the request"));
+                }
+                device.cancel = CancellationToken::default();
                 if matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted))) {
                     device.store =
                         StateStore::open(&device.database, scope(&workspace_id), &before.device_id)
@@ -427,7 +459,11 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     if after != before {
                         return Err(invalid("failed sync committed device progress"));
                     }
-                } else if scenario.has_partial_listing() {
+                } else if device
+                    .status
+                    .last_report()
+                    .is_some_and(|report| report.incomplete_listing)
+                {
                     if after != before {
                         return Err(invalid("incomplete listing committed device progress"));
                     }
@@ -437,7 +473,9 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                 device.last_error = match result {
                     Ok(()) => Value::Null,
                     Err(SyncError::Adapter(AdapterError::Interrupted)) => json!("interrupted"),
-                    Err(SyncError::Rejected(error)) => serde_json::to_value(error)?["code"].clone(),
+                    Err(error) if operation.get("expect_error").is_some() => {
+                        serde_json::to_value(error.public_error())?["code"].clone()
+                    }
                     Err(error) => return Err(invalid(format!("sync failed: {error:?}"))),
                 };
                 if before_metadata
@@ -476,6 +514,23 @@ fn fixture_settings(scenario: &Scenario) -> io::Result<Settings> {
                     .and_then(|value| u8::try_from(value).ok())
                     .ok_or_else(|| invalid("invalid deletion percentage limit"))?;
             }
+            "max_retries" => {
+                settings.max_retries = value
+                    .as_u64()
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or_else(|| invalid("invalid retry count"))?;
+            }
+            "default_sync_budget_ms" => {
+                settings.default_sync_budget_ms = if value.is_null() {
+                    None
+                } else {
+                    Some(
+                        value
+                            .as_u64()
+                            .ok_or_else(|| invalid("invalid sync budget"))?,
+                    )
+                };
+            }
             "max_file_size_bytes" => {
                 settings.max_file_size_bytes = value
                     .as_u64()
@@ -498,7 +553,6 @@ async fn sync_once(
     now: OffsetDateTime,
     checkpoint_fault: bool,
 ) -> Result<(), SyncError> {
-    let mut session = device.store.try_sync()?;
     let profile = AppProfile {
         display_name: APP_NAME,
         folder: APP_NAME,
@@ -506,36 +560,51 @@ async fn sync_once(
         app_version: HOST_APP_VERSION,
         platform: &device.platform,
     };
-    let context = ConflictContext {
-        device_label: &device.label,
-        now,
+    let options = SyncOptions {
+        device: ConflictContext {
+            device_label: &device.label,
+            now,
+        },
+        app: &profile,
+        cancel: &device.cancel,
+        budget: None,
     };
-    if checkpoint_fault {
-        let progress = sync::reconcile(
-            &mut session,
-            &mut device.files,
-            remote,
-            settings,
-            context,
-            &profile,
-        )
-        .await?;
+    device.events.clear();
+    if !checkpoint_fault {
+        return device
+            .status
+            .sync_now(
+                &mut device.store,
+                &mut device.files,
+                remote,
+                settings,
+                options,
+                |event| device.events.push(event),
+            )
+            .await
+            .map(|_| ());
+    }
+    let mut run = device
+        .status
+        .start(settings, options, |event| device.events.push(event));
+    let result = async {
+        run.check()?;
+        let mut session = device.store.try_sync()?;
+        let progress = run
+            .prepare(&mut session, &mut device.files, remote, settings)
+            .await?;
         if let Some(fault) = remote.before_action(Action::Checkpoint, None) {
             return interrupted(fault);
         }
+        run.check()?;
         session.commit_progress(&progress)?;
         Ok(())
-    } else {
-        sync::sync(
-            &mut session,
-            &mut device.files,
-            remote,
-            settings,
-            context,
-            &profile,
-        )
-        .await
     }
+    .await;
+    device
+        .status
+        .finish(run, &result, |event| device.events.push(event));
+    result
 }
 
 fn assert_outcomes(
@@ -627,6 +696,13 @@ fn assert_device(device: &mut Device, expected: &Value) -> io::Result<()> {
     for (field, expected) in object(expected)? {
         let actual = match field.as_str() {
             "checkpoint" => json!(checkpoint),
+            "last_report" => {
+                let report = serde_json::to_value(device.status.last_report())?;
+                for (name, expected) in object(expected)? {
+                    equal(name, expected, &report[name])?;
+                }
+                continue;
+            }
             "last_error" => device.last_error.clone(),
             "conflicts" => {
                 let paths = device

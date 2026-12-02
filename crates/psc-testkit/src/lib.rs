@@ -53,18 +53,21 @@ pub struct ScenarioEnvironment {
 pub enum Outcome {
     /// The runner executed the scenario and checked its outcomes.
     Passed,
-    /// The scenario depends on work after the current sync cycle.
+    /// The engine runner is unavailable on this platform.
     NotImplemented,
 }
 
-/// Run supported offline scenarios or prepare fixtures for later engine steps.
+/// Execute and check a scenario on the supported offline engine platforms.
 pub fn run_scenario(scenario: &Scenario) -> io::Result<Outcome> {
     let environment = scenario.prepare().map_err(io::Error::other)?;
     #[cfg(unix)]
-    if runner::supports(&scenario.id) {
+    {
         runner::run(scenario, environment)?;
-        return Ok(Outcome::Passed);
+        Ok(Outcome::Passed)
     }
-    let _ = environment;
-    Ok(Outcome::NotImplemented)
+    #[cfg(not(unix))]
+    {
+        let _ = environment;
+        Ok(Outcome::NotImplemented)
+    }
 }

@@ -1,6 +1,6 @@
 # PSC offline sync scenarios
 
-These offline scenarios record expected sync behavior. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. The checker validates fixture data. Run `cargo run --locked -p psc-testkit -- fixtures` from the workspace root on Linux or macOS. The runner executes the basic sync, conflict, deletion, and format compatibility scenarios (B5–B8) against in-memory files and a scratch SQLite database. It checks file contents, attempted writes, common bases, and checkpoints as specified by each case. Scenarios scheduled for later engine steps report `not implemented`.
+These offline scenarios record expected sync behavior. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. The checker validates fixture data. Run `cargo run --locked -p psc-testkit -- fixtures` from the workspace root on Linux or macOS. The runner executes the full offline scenario suite (B5–B9) against in-memory files and a scratch SQLite database. It checks file contents, attempted writes, common bases, and checkpoints as specified by each case.
 
 | Requirement | Scenarios |
 | --- | --- |
@@ -18,8 +18,9 @@ These offline scenarios record expected sync behavior. Validate them with `pytho
 | Tombstone expiry and safe stale-device reconcile | `expired_tombstone_resurrects` |
 | Mass deletion percentage and count triggers; explicit confirmation | `guard_percentage_*`, `guard_count_*`, `guard_batch_changed_after_confirmation` |
 | Newer format rejected and unknown metadata preserved | `newer_format_refuses_writes`, `newer_registry_refuses_writes`, `newer_device_refuses_writes`, `metadata_update_preserves_unknown_fields` |
-| Same-cycle rename uses a move; route mismatch is refused | `rename_uses_move`, `route_mismatch` |
+| Same-cycle rename uses a move; route mismatch is refused | `rename_uses_move`, `rename_checkpoint_interrupted`, `route_mismatch` |
 | Crash, retry, duplicate delivery and lost cursor | `crash_before_checkpoint`, `crash_recovery`, `duplicate_listing`, `lost_cursor_full_reconcile` |
+| Reports, host cancellation, and exhausted time budgets | `sync_report_progress`, `cancel_before_sync`, `zero_sync_budget` |
 | Offline, revoked sign-in and access, throttling, 503, quota and cancellation | `fault_*` |
 
 Fixtures use synthetic text, fixed IDs and a fake clock. Error fixtures disable retries so a single injected fault can reach the asserted result. Paths in the expected file maps are exact when a map is provided. Omitted assertion fields are unconstrained.

@@ -55,12 +55,18 @@
         "local_files": {
           "notes/b.md": "base"
         },
-        "last_error": null
+        "last_error": null,
+        "last_report": {
+          "renamed": 1,
+          "uploaded": 0,
+          "deleted": 0
+        }
       }
     },
     "adapter_action_counts": {
       "move": 1,
       "put": 0
-    }
+    },
+    "tombstones_count": 1
   }
 }

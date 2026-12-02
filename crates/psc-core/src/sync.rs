@@ -2,8 +2,12 @@
 
 mod conflict;
 mod deletion;
+mod report;
 
 pub use conflict::ConflictContext;
+pub use report::{
+    CancellationToken, ConflictPaths, SyncEvent, SyncOptions, SyncReport, SyncRun, SyncStatus,
+};
 
 use conflict::Cycle;
 use deletion::{
@@ -13,7 +17,7 @@ use deletion::{
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-use psc_adapter::{AdapterError, StorageAdapter, StoredFile, WriteGuard};
+use psc_adapter::{AdapterError, DeletionRecord, StorageAdapter, StoredFile, WriteGuard};
 use psc_state::{
     BaseEntry, ConflictCopy, IndexEntry, PathChange, Progress, StateError, SyncSession,
 };
@@ -22,7 +26,7 @@ use sha2::{Digest, Sha256};
 use crate::config::Settings;
 use crate::error::PscError;
 use crate::scanner::{ScanError, ScanPolicy, ScanResult, format_hash};
-use crate::workspace::{self, AppProfile};
+use crate::workspace;
 
 /// Failures before a sync cycle can publish progress.
 #[derive(Debug, PartialEq, Eq)]
@@ -117,10 +121,10 @@ pub async fn sync(
     local: &mut impl LocalFiles,
     remote: &mut impl StorageAdapter,
     settings: &Settings,
-    context: ConflictContext<'_>,
-    app: &AppProfile<'_>,
+    run: &mut SyncRun<'_>,
 ) -> Result<(), SyncError> {
-    let progress = reconcile(session, local, remote, settings, context, app).await?;
+    let progress = run.prepare(session, local, remote, settings).await?;
+    run.check()?;
     session.commit_progress(&progress)?;
     Ok(())
 }
@@ -128,16 +132,27 @@ pub async fn sync(
 /// Apply guarded file operations and prepare the progress to commit with the same lock.
 ///
 /// The offline runner uses this boundary to simulate interruption before the state commit.
-pub async fn reconcile(
+async fn reconcile(
     session: &mut SyncSession<'_>,
     local: &mut impl LocalFiles,
     remote: &mut impl StorageAdapter,
     settings: &Settings,
-    context: ConflictContext<'_>,
-    app: &AppProfile<'_>,
+    run: &mut SyncRun<'_>,
 ) -> Result<Progress, SyncError> {
+    run.check()?;
+    let context = run.device;
+    let app = run.app;
+    let control = &run.control;
     let mut previous = session.snapshot()?;
-    workspace::register_app(remote, settings, &previous, app, context.device_label).await?;
+    run.report.unexpected_metadata = workspace::register_app(
+        remote,
+        settings,
+        &previous,
+        app,
+        context.device_label,
+        || control.check(),
+    )
+    .await?;
     let policy = ScanPolicy::new(settings)?;
     let mut cycle = Cycle {
         session,
@@ -145,6 +160,8 @@ pub async fn reconcile(
         remote,
         settings,
         context,
+        control,
+        report: &mut run.report,
     };
     let recovered = cycle.recover().await?;
     let recovered_removals = recover_removals(&mut cycle, &previous.device_id).await?;
@@ -155,11 +172,18 @@ pub async fn reconcile(
         .collect();
     let recovered_bases = recover_copy_bases(&recovered, &mut previous.bases);
     let observed = cycle.local.scan(&previous.index, settings)?;
+    cycle.check()?;
+    cycle
+        .report
+        .unsupported_files
+        .clone_from(&observed.unsupported);
     let listed = match cycle.remote.list().await {
         Err(AdapterError::LostCursor) => cycle.remote.list().await?,
         result => result?,
     };
+    cycle.check()?;
     if !listed.complete {
+        cycle.report.incomplete_listing = true;
         return Ok(Progress {
             index: Vec::new(),
             bases: Vec::new(),
@@ -173,6 +197,7 @@ pub async fn reconcile(
         context.now,
         settings,
     )?;
+    cycle.check()?;
     let now = timestamp(context.now)?;
 
     let mut revisions = BTreeMap::new();
@@ -199,6 +224,28 @@ pub async fn reconcile(
                 && !recovered_removals.pending.contains(*path)
         })
         .collect();
+    let capabilities = cycle.remote.capabilities();
+    let mut moved_paths = BTreeSet::new();
+    let mut moves = Vec::new();
+    if capabilities.server_side_move && capabilities.atomic_removal && !history.stale {
+        for rename in &observed.renames {
+            let (from, to) = (rename.from.as_str(), rename.to.as_str());
+            if paths.contains(from)
+                && paths.contains(to)
+                && !revisions.contains_key(to)
+                && !previous.bases.contains_key(to)
+                && let (Some(base), Some(entry)) =
+                    (previous.bases.get(from), observed.index.get(to))
+                && base.content_hash == entry.content_hash
+                && revisions
+                    .get(from)
+                    .is_some_and(|revision| *revision == base.revision)
+            {
+                moves.push((from, to, entry, base));
+                moved_paths.extend([from, to]);
+            }
+        }
+    }
     let mut progress = Progress {
         index: Vec::new(),
         bases: recovered_bases,
@@ -215,6 +262,10 @@ pub async fn reconcile(
         .filter(|path| observed.index.contains_key(**path) || revisions.contains_key(**path))
         .count();
     for path in paths {
+        cycle.check()?;
+        if moved_paths.contains(path) {
+            continue;
+        }
         let local_entry = observed.index.get(path);
         let base = previous.bases.get(path);
         let remote_file = match (revisions.get(path), base) {
@@ -299,6 +350,7 @@ pub async fn reconcile(
         }
     }
 
+    cycle.check()?;
     require_approval(&mut cycle, &removals, total_files)?;
     for (path, expected, file) in downloads {
         if let Some((local, remote)) = cycle.download(path, expected, file).await? {
@@ -313,6 +365,41 @@ pub async fn reconcile(
     for pending in uploads {
         upload(&mut cycle, &mut progress, pending).await?;
     }
+    for (from, to, entry, base) in moves {
+        cycle.check()?;
+        if cycle.local.read(from)?.is_some()
+            || cycle
+                .local
+                .read(to)?
+                .is_none_or(|bytes| content_hash(&bytes) != entry.content_hash)
+        {
+            return Err(SyncError::LocalChanged);
+        }
+        let revision = cycle
+            .remote
+            .move_with_tombstone(
+                to,
+                &base.revision,
+                DeletionRecord {
+                    path: from.into(),
+                    content_hash: base.content_hash.clone(),
+                    deleted_at: now.clone(),
+                    device_id: previous.device_id.clone(),
+                },
+            )
+            .await?;
+        cycle.report.renamed += 1;
+        forget_path(&mut progress, from);
+        record(
+            &mut progress,
+            to,
+            entry,
+            BaseEntry {
+                content_hash: entry.content_hash.clone(),
+                revision,
+            },
+        );
+    }
     apply_removals(
         &mut cycle,
         &mut progress,
@@ -321,7 +408,11 @@ pub async fn reconcile(
         &now,
     )
     .await?;
-    history.forget_expired(cycle.remote).await?;
+    cycle.check()?;
+    cycle.report.stale_full_reconcile = history.stale;
+    history
+        .forget_expired(cycle.remote, || control.check())
+        .await?;
     // Copies published in this cycle were absent from the scan. Record their
     // shared versions too, with any newer per-path changes taking precedence.
     let mut new_copy_bases =
@@ -335,8 +426,10 @@ pub async fn reconcile(
         app,
         context.device_label,
         &now,
+        || control.check(),
     )
     .await?;
+    cycle.check()?;
     Ok(progress)
 }
 
@@ -453,6 +546,7 @@ async fn upload(
     }
     let mut retries = cycle.settings.max_retries;
     loop {
+        cycle.check()?;
         let bytes = cycle.local.read(path)?.ok_or(SyncError::LocalChanged)?;
         check_size(path, bytes.len() as u64, cycle.settings.max_file_size_bytes)?;
         if content_hash(&bytes) != entry.content_hash {
@@ -461,8 +555,10 @@ async fn upload(
         let guard = revision
             .as_deref()
             .map_or(WriteGuard::Missing, WriteGuard::Match);
+        cycle.check()?;
         match cycle.remote.put(path, bytes, guard).await {
             Ok(revision) => {
+                cycle.report.uploaded += 1;
                 record(
                     progress,
                     path,
