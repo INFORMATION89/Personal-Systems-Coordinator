@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
-use psc_adapter::AdapterError;
 use psc_adapter::memory::{Action, FaultKind, MemoryAdapter};
+use psc_adapter::{AdapterError, DeletionRecord};
 use psc_core::config::Settings;
 use psc_core::scanner::ScanResult;
 use psc_core::sync::{self, ConflictContext, LocalFiles, SyncError, content_hash};
@@ -45,6 +45,24 @@ pub(crate) fn supports(id: &str) -> bool {
             | "conflict_copy_staged_until_guard_available"
             | "conflict_copy_immediate_edit"
             | "conflict_copy_edit_after_interrupted_checkpoint"
+            | "row_6_local_delete"
+            | "row_7_tombstone"
+            | "row_8_edit_beats_local_delete"
+            | "row_9_edit_beats_remote_delete"
+            | "expired_tombstone_resurrects"
+            | "missing_without_tombstone"
+            | "partial_listing_keeps_local"
+            | "lost_cursor_full_reconcile"
+            | "guard_count_blocks"
+            | "guard_count_confirmed"
+            | "guard_percentage_blocks"
+            | "guard_percentage_confirmed"
+            | "folder_delete_recovery"
+            | "folder_delete_recreated"
+            | "folder_delete_staging_race"
+            | "guard_batch_changed_after_confirmation"
+            | "folder_delete_recreated_same_bytes"
+            | "incoming_delete_checkpoint_interrupted"
     )
 }
 
@@ -57,12 +75,32 @@ struct InitialDevice {
     #[serde(default)]
     base_state: BTreeMap<String, FixtureBase>,
     checkpoint: Option<String>,
+    last_sync_at: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct FixtureBase {
     content_hash: String,
     revision: String,
+}
+
+#[derive(Deserialize)]
+struct FixtureDeletion {
+    path: String,
+    content_hash: String,
+    deleted_at: String,
+    device_id: String,
+}
+
+impl From<FixtureDeletion> for DeletionRecord {
+    fn from(record: FixtureDeletion) -> Self {
+        Self {
+            path: record.path,
+            content_hash: record.content_hash,
+            deleted_at: record.deleted_at,
+            device_id: record.device_id,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -73,6 +111,13 @@ enum Operation {
         path: String,
         content: String,
     },
+    LocalDelete {
+        device: String,
+        path: String,
+    },
+    ConfirmPendingDeletions {
+        device: String,
+    },
     Sync {
         device: String,
     },
@@ -81,7 +126,8 @@ enum Operation {
         content: String,
     },
     AdvanceClock {
-        seconds: i64,
+        seconds: Option<i64>,
+        days: Option<i64>,
     },
 }
 
@@ -97,12 +143,13 @@ struct Device {
 struct FixtureLocal {
     files: BTreeMap<String, Vec<u8>>,
     faults: MemoryAdapter,
+    staged_removals: BTreeMap<String, Vec<u8>>,
 }
 
 impl LocalFiles for FixtureLocal {
     fn scan(
         &mut self,
-        _: &BTreeMap<String, IndexEntry>,
+        previous: &BTreeMap<String, IndexEntry>,
         _: &Settings,
     ) -> Result<ScanResult, SyncError> {
         Ok(ScanResult {
@@ -111,12 +158,37 @@ impl LocalFiles for FixtureLocal {
                 .iter()
                 .map(|(path, bytes)| (path.clone(), index_entry(bytes)))
                 .collect(),
+            missing: previous
+                .keys()
+                .filter(|path| !self.files.contains_key(path.as_str()))
+                .cloned()
+                .collect(),
             ..ScanResult::default()
         })
     }
 
     fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>, SyncError> {
         Ok(self.files.get(path).cloned())
+    }
+
+    fn stage_removal(
+        &mut self,
+        path: &str,
+        expected: &str,
+        staging_key: &str,
+    ) -> Result<(), SyncError> {
+        let bytes = self.files.get(path).ok_or(SyncError::LocalChanged)?;
+        if content_hash(bytes) != expected || self.staged_removals.contains_key(staging_key) {
+            return Err(SyncError::LocalChanged);
+        }
+        self.staged_removals
+            .insert(staging_key.into(), bytes.clone());
+        self.files.remove(path);
+        Ok(())
+    }
+
+    fn staged_removal(&mut self, staging_key: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        Ok(self.staged_removals.get(staging_key).cloned())
     }
 
     fn install(
@@ -169,6 +241,17 @@ fn interrupted<T>(fault: FaultKind) -> Result<T, SyncError> {
 }
 
 pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> io::Result<()> {
+    let records = scenario
+        .initial_state
+        .tombstones
+        .iter()
+        .map(|value| serde_json::from_value::<FixtureDeletion>(value.clone()))
+        .map(|result| result.map(DeletionRecord::from))
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    environment.remote.seed_tombstones(records);
+    if scenario.initial_state.route.as_deref() == Some("folder") {
+        environment.remote.use_journaled_removals();
+    }
     let temp = tempfile::tempdir()?;
     let mut devices = BTreeMap::new();
     for (slot, (name, initial)) in scenario.initial_state.devices.iter().enumerate() {
@@ -180,7 +263,14 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
             .try_sync()
             .and_then(|mut session| {
                 session.commit_progress(&Progress {
-                    index: Vec::new(),
+                    index: initial
+                        .local_files
+                        .iter()
+                        .map(|(path, content)| PathChange::Set {
+                            path: path.clone(),
+                            entry: index_entry(content.as_bytes()),
+                        })
+                        .collect(),
                     bases: initial
                         .base_state
                         .into_iter()
@@ -193,6 +283,7 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                         })
                         .collect(),
                     checkpoint: initial.checkpoint,
+                    last_sync_at: initial.last_sync_at,
                 })
             })
             .map_err(io::Error::other)?;
@@ -206,6 +297,7 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                         .map(|(path, text)| (path, text.into_bytes()))
                         .collect(),
                     faults: MemoryAdapter::new(BTreeMap::new(), scenario.local_install_faults()),
+                    staged_removals: BTreeMap::new(),
                 },
                 store,
                 database,
@@ -228,16 +320,40 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     .ok_or_else(|| invalid("unknown device"))?;
                 device.files.files.insert(path, content.into_bytes());
             }
+            Operation::LocalDelete { device, path } => {
+                let device = devices
+                    .get_mut(device.as_str())
+                    .ok_or_else(|| invalid("unknown device"))?;
+                device.files.files.remove(&path);
+            }
+            Operation::ConfirmPendingDeletions { device } => {
+                let device = devices
+                    .get_mut(device.as_str())
+                    .ok_or_else(|| invalid("unknown device"))?;
+                device
+                    .store
+                    .try_sync()
+                    .and_then(|mut session| session.confirm_pending_deletions())
+                    .map_err(io::Error::other)?;
+            }
             Operation::RemoteWrite { path, content } => {
                 environment
                     .remote
                     .external_write(&path, content.into_bytes())
                     .map_err(|error| invalid(format!("remote fixture write failed: {error:?}")))?;
             }
-            Operation::AdvanceClock { seconds } => {
+            Operation::AdvanceClock { seconds, days } => {
+                let duration = match (seconds, days) {
+                    (Some(seconds), None) => SignedDuration::seconds(seconds),
+                    (None, Some(days)) => SignedDuration::seconds(
+                        days.checked_mul(86_400)
+                            .ok_or_else(|| invalid("fake clock overflowed"))?,
+                    ),
+                    _ => return Err(invalid("invalid clock advance")),
+                };
                 environment
                     .clock
-                    .advance(SignedDuration::seconds(seconds))
+                    .advance(duration)
                     .ok_or_else(|| invalid("fake clock overflowed"))?;
             }
             Operation::Sync { device } => {
@@ -262,6 +378,10 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     device.failed_sync = true;
                     if after != before {
                         return Err(invalid("failed sync committed device progress"));
+                    }
+                } else if scenario.has_partial_listing() {
+                    if after != before {
+                        return Err(invalid("incomplete listing committed device progress"));
                     }
                 } else if after.checkpoint.is_none() || after.checkpoint == before.checkpoint {
                     return Err(invalid("completed sync did not commit its checkpoint"));
@@ -292,6 +412,17 @@ fn fixture_settings(scenario: &Scenario) -> io::Result<Settings> {
     let mut settings = Settings::default();
     for (name, value) in &scenario.config_overrides {
         match name.as_str() {
+            "mass_delete_count_threshold" => {
+                settings.mass_delete_count_threshold = value
+                    .as_u64()
+                    .ok_or_else(|| invalid("invalid deletion count limit"))?;
+            }
+            "mass_delete_percent_threshold" => {
+                settings.mass_delete_percent_threshold = value
+                    .as_u64()
+                    .and_then(|value| u8::try_from(value).ok())
+                    .ok_or_else(|| invalid("invalid deletion percentage limit"))?;
+            }
             "max_file_size_bytes" => {
                 settings.max_file_size_bytes = value
                     .as_u64()
@@ -355,6 +486,7 @@ fn assert_outcomes(
                     assert_device(device, expected)?;
                 }
             }
+            "tombstones_count" => equal(field, expected, &json!(remote.deletion_records().len()))?,
             "adapter_action_counts" => {
                 for (name, value) in object(expected)? {
                     let action = match name.as_str() {
