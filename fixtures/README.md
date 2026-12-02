@@ -28,3 +28,7 @@ B10 also checks real temporary folders. Run `cargo test --locked -p psc-folder` 
 Fixtures use synthetic text, fixed IDs and a fake clock. Error fixtures disable retries so a single injected fault can reach the asserted result. Paths in the expected file maps are exact when a map is provided. Omitted assertion fields are unconstrained.
 
 The checker uses [jsonschema 4.26.0](https://pypi.org/project/jsonschema/4.26.0/), MIT, maintained by the Python JSON Schema project and distributed as a 90.6 kB platform-independent wheel for Python 3.10+. Its pinned transitive packages in the requirements file report MIT licenses. These dependencies are for fixture validation only, outside the PSC runtime.
+
+## GitHub adapter replay
+
+Run `cargo test --locked -p psc-github replays_shared -- --nocapture` to replay the shared scenarios without injected faults. The engine uses the real GitHub adapter, synthetic REST responses and temporary local folders. It checks exact file maps, any specified common bases and metadata, deletion records, conflict paths, report fields and the durable commit used for each successful checkpoint. The GitHub adapter also has focused tests for a competing branch update and interrupted batch recovery. Shared fault injection across the GitHub replay and live verification remain separate work.

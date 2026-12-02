@@ -1,9 +1,9 @@
 //! Exercise the real GitHub adapter through the sync engine with synthetic REST responses.
 
-use std::io;
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::Mutex;
+use std::{fs, io};
 
 use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
 use psc_core::config::Settings;
@@ -33,7 +33,8 @@ const DEVICE: &str = "f271a7fd-27cb-412d-9bc9-f475e4da9cba";
 const MARKER: &[u8] = br#"{"format":1,"min_reader_format":1,"workspace_id":"fe87ff00-db14-4aa8-b732-7d1a930736fe","created_at":"2026-01-01T12:00:00Z","created_by_app":"sample"}"#;
 
 struct Replies {
-    tip: &'static str,
+    tip: String,
+    root: String,
     reject: bool,
     files: BTreeMap<String, Vec<u8>>,
     blobs: BTreeMap<String, Vec<u8>>,
@@ -41,6 +42,8 @@ struct Replies {
     commits: u32,
     uploaded_blobs: u32,
     ref_updates: u32,
+    content_gets: u32,
+    content_deletes: u32,
 }
 
 impl Replies {
@@ -49,12 +52,17 @@ impl Replies {
         if has_note {
             files.insert(PROVIDER_NOTE.into(), b"original note".to_vec());
         }
+        Self::with_files(reject, files)
+    }
+
+    fn with_files(reject: bool, files: BTreeMap<String, Vec<u8>>) -> Self {
         let blobs = files
             .values()
             .map(|bytes| (blob_id(bytes), bytes.clone()))
             .collect();
         Self {
-            tip: INITIAL,
+            tip: INITIAL.into(),
+            root: ROOT.into(),
             reject,
             files,
             blobs,
@@ -62,6 +70,8 @@ impl Replies {
             commits: 0,
             uploaded_blobs: 0,
             ref_updates: 0,
+            content_gets: 0,
+            content_deletes: 0,
         }
     }
 
@@ -81,20 +91,31 @@ impl Replies {
         let mut status = StatusCode::OK;
         let result = match (request.method(), path) {
             (&Method::GET, "") => json!({"id":1700,"private":true,"permissions":{"push":true}}),
-            (&Method::GET, "/git/ref/heads/devices/sample") => ref_value(self.tip),
-            (&Method::GET, path) if path.strip_prefix("/git/commits/") == Some(INITIAL) => {
-                json!({"sha":INITIAL,"tree":{"sha":ROOT}})
+            (&Method::GET, "/git/ref/heads/devices/sample") => ref_value(&self.tip),
+            (&Method::GET, path)
+                if path.strip_prefix("/git/commits/") == Some(self.tip.as_str()) =>
+            {
+                json!({"sha":self.tip,"tree":{"sha":self.root}})
             }
-            (&Method::GET, path) if path.strip_prefix("/git/trees/") == Some(ROOT) => {
+            (&Method::GET, path)
+                if path.strip_prefix("/git/trees/") == Some(self.root.as_str()) =>
+            {
                 assert_eq!(request.url().query(), Some("recursive=1"));
                 let entries: Vec<_> = self.files.iter().map(|(path, bytes)| {
                     json!({"path":path, "type":"blob", "mode":"100644", "sha":blob_id(bytes)})
                 }).collect();
-                json!({"sha":ROOT,"truncated":false,"tree":entries})
+                json!({"sha":self.root,"truncated":false,"tree":entries})
             }
             (&Method::GET, path) if path.starts_with("/git/blobs/") => {
                 let sha = &path["/git/blobs/".len()..];
                 let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
+                if self
+                    .files
+                    .iter()
+                    .any(|(path, file)| !path.starts_with("PSC/") && file == bytes)
+                {
+                    self.content_gets += 1;
+                }
                 json!({"sha":sha,"encoding":"base64","size":bytes.len(),"content":STANDARD.encode(bytes)})
             }
             (&Method::POST, "/git/blobs") => {
@@ -111,27 +132,28 @@ impl Replies {
                 json!({"sha":sha})
             }
             (&Method::POST, "/git/trees") => {
-                assert_eq!(body["base_tree"], ROOT);
+                assert_eq!(body["base_tree"], self.root);
                 self.tree = body["tree"]
                     .as_array()
                     .cloned()
                     .ok_or(RepositoryError::Incomplete)?;
                 status = StatusCode::CREATED;
-                json!({"sha":NEW_TREE})
+                json!({"sha":candidate_id(self.commits + 1, NEW_TREE, 1000)})
             }
             (&Method::POST, "/git/commits") => {
-                assert_eq!(body["tree"], NEW_TREE);
-                assert_eq!(body["parents"], json!([INITIAL]));
+                assert_eq!(body["tree"], candidate_id(self.commits + 1, NEW_TREE, 1000));
+                assert_eq!(body["parents"], json!([self.tip]));
                 self.commits += 1;
                 status = StatusCode::CREATED;
-                json!({"sha":RESULT})
+                json!({"sha":candidate_id(self.commits, RESULT, 2000)})
             }
             (&Method::PATCH, "/git/refs/heads/devices/sample") => {
-                assert_eq!(body, json!({"sha":RESULT,"force":false}));
+                let candidate = candidate_id(self.commits, RESULT, 2000);
+                assert_eq!(body, json!({"sha":candidate,"force":false}));
                 self.ref_updates += 1;
                 if self.reject {
                     status = StatusCode::UNPROCESSABLE_ENTITY;
-                    self.tip = WINNER;
+                    self.tip = WINNER.into();
                     Value::Null
                 } else {
                     for edit in &self.tree {
@@ -141,15 +163,27 @@ impl Replies {
                             self.files.insert(path.into(), bytes.clone());
                         } else {
                             self.files.remove(path);
+                            if !path.starts_with("PSC/") {
+                                self.content_deletes += 1;
+                            }
                         }
                     }
-                    self.tip = RESULT;
-                    ref_value(self.tip)
+                    self.tip = candidate;
+                    self.root = candidate_id(self.commits, NEW_TREE, 1000);
+                    ref_value(&self.tip)
                 }
             }
             _ => return Err(RepositoryError::Incomplete),
         };
         Ok((status, result))
+    }
+}
+
+fn candidate_id(sequence: u32, first: &str, seed: u64) -> String {
+    if sequence == 1 {
+        first.into()
+    } else {
+        format!("{:040x}", seed + u64::from(sequence))
     }
 }
 
@@ -174,18 +208,25 @@ impl Transport for Recorded {
     }
 }
 
-struct UploadFolder<'a>(&'a Path);
+// Scratch fixture directories have one writer and are never opened by the CLI.
+struct FixtureFolder<'a> {
+    content: &'a Path,
+    staging: &'a Path,
+}
 
-impl LocalFiles for UploadFolder<'_> {
+impl LocalFiles for FixtureFolder<'_> {
     fn scan(
         &mut self,
         previous: &BTreeMap<String, IndexEntry>,
         settings: &Settings,
     ) -> Result<ScanResult, SyncError> {
-        Ok(scan_local(self.0, previous, settings)?)
+        Ok(scan_local(self.content, previous, settings)?)
     }
     fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>, SyncError> {
-        match std::fs::read(self.0.join(path)) {
+        if !valid_path(path) {
+            return Err(AdapterError::PermissionDenied.into());
+        }
+        match fs::read(self.content.join(path)) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(AdapterError::Storage.into()),
@@ -193,18 +234,63 @@ impl LocalFiles for UploadFolder<'_> {
     }
     fn install(
         &mut self,
-        _: &str,
-        _: Option<&str>,
-        _: &[u8],
-        _: &str,
+        path: &str,
+        expected: Option<&str>,
+        bytes: &[u8],
+        hash: &str,
     ) -> Result<IndexEntry, SyncError> {
-        Err(SyncError::LocalChanged)
+        if psc_core::sync::content_hash(bytes) != hash {
+            return Err(SyncError::ContentMismatch);
+        }
+        if self
+            .read(path)?
+            .as_deref()
+            .map(psc_core::sync::content_hash)
+            .as_deref()
+            != expected
+        {
+            return Err(SyncError::LocalChanged);
+        }
+        let destination = self.content.join(path);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(|_| AdapterError::Storage)?;
+        }
+        fs::write(destination, bytes).map_err(|_| AdapterError::Storage)?;
+        self.scan(&BTreeMap::new(), &Settings::default())?
+            .index
+            .remove(path)
+            .ok_or(SyncError::LocalChanged)
     }
-    fn stage_removal(&mut self, _: &str, _: &str, _: &str) -> Result<(), SyncError> {
-        Err(SyncError::LocalChanged)
+    fn stage_removal(&mut self, path: &str, expected: &str, key: &str) -> Result<(), SyncError> {
+        if self
+            .read(path)?
+            .as_deref()
+            .map(psc_core::sync::content_hash)
+            .as_deref()
+            != Some(expected)
+        {
+            return Err(SyncError::LocalChanged);
+        }
+        fs::create_dir_all(self.staging).map_err(|_| AdapterError::Storage)?;
+        if !component(key) {
+            return Err(AdapterError::PermissionDenied.into());
+        }
+        let destination = self.staging.join(key);
+        if destination.exists() {
+            return Err(SyncError::LocalChanged);
+        }
+        fs::rename(self.content.join(path), destination).map_err(|_| AdapterError::Storage)?;
+        Ok(())
     }
-    fn staged_removal(&mut self, _: &str) -> Result<Option<Vec<u8>>, SyncError> {
-        Err(SyncError::LocalChanged)
+    fn staged_removal(&mut self, key: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        if !component(key) {
+            return Err(AdapterError::PermissionDenied.into());
+        }
+        match fs::read(self.staging.join(key)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(AdapterError::Storage.into()),
+        }
     }
 }
 
@@ -225,7 +311,10 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
         let local = scratch.path().join("local");
         std::fs::create_dir(&local)?;
         std::fs::write(local.join(NOTE), b"first note")?;
-        let mut local = UploadFolder(&local);
+        let mut local = FixtureFolder {
+            content: &local,
+            staging: scratch.path(),
+        };
         let scope = Scope {
             workspace_id: WORKSPACE,
             app_id: "sample",
@@ -400,3 +489,5 @@ fn io_adapter(error: AdapterError) -> io::Error {
 fn produces_a_git_compatible_blob_id() {
     assert_eq!(blob_id(b"note"), "0aee50c99525c19d8a10748c69cfb5a780f3558f");
 }
+
+mod fixture_replay;
