@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "id": "create_remote_download",
+  "title": "A new remote note downloads and records its common base",
+  "covers": [
+    "ARCHITECTURE §5.2 step 6",
+    "ARCHITECTURE §5.2 step 9"
+  ],
+  "config_overrides": {
+    "max_file_size_bytes": 8
+  },
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {
+      "notes/new.md": {
+        "content": "new note",
+        "revision": "r1"
+      }
+    },
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {}
+      }
+    }
+  },
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    },
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/new.md": {
+        "content": "new note"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/new.md": "new note"
+        },
+        "last_error": null,
+        "base_state": {
+          "notes/new.md": {
+            "content_hash": "sha256:f83c43d111c79f797b88b0aa56256c2488d48847e242af7181fd33afd4c3f01a",
+            "revision": "r1"
+          }
+        }
+      }
+    },
+    "adapter_action_counts": {
+      "put": 0,
+      "delete": 0
+    }
+  }
+}

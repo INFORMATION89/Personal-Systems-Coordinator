@@ -11,6 +11,7 @@ serde_json = { version = "1.0.154", features = ["arbitrary_precision"] }
 
 [target.'cfg(unix)'.dependencies]
 globset = "0.4"
+psc-adapter = { version = "0.1.0", path = "../psc-adapter" }
 psc-state = { version = "0.1.0", path = "../psc-state" }
 rustix = { version = "1.1", features = ["fs"] }
 sha2 = "0.11"

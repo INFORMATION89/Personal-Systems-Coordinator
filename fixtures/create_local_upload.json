@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "id": "create_local_upload",
+  "title": "A new local note uploads once across two syncs",
+  "covers": [
+    "ARCHITECTURE §5.2 step 7",
+    "ARCHITECTURE §5.2 guarded destination writes",
+    "RULES §5.6"
+  ],
+  "config_overrides": {
+    "max_file_size_bytes": 8
+  },
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {},
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/new.md": "new note"
+        }
+      }
+    }
+  },
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    },
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/new.md": {
+        "content": "new note"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/new.md": "new note"
+        },
+        "last_error": null
+      }
+    },
+    "adapter_action_counts": {
+      "put": 1,
+      "delete": 0
+    },
+    "invariants": [
+      "idempotent_duplicate_delivery"
+    ]
+  }
+}

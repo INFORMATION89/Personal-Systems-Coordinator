@@ -193,13 +193,13 @@ struct Directory {
     entries: Dir,
 }
 
-struct ScanPolicy<'a> {
+pub(crate) struct ScanPolicy<'a> {
     ignored: GlobSet,
     extensions: &'a [String],
 }
 
 impl<'a> ScanPolicy<'a> {
-    fn new(settings: &'a Settings) -> Result<Self, ScanError> {
+    pub(crate) fn new(settings: &'a Settings) -> Result<Self, ScanError> {
         if settings.hash_algorithm != SHA256_ALGORITHM {
             return Err(ScanError::InvalidConfig("hash_algorithm"));
         }
@@ -234,7 +234,7 @@ impl<'a> ScanPolicy<'a> {
         })
     }
 
-    fn accepts(&self, path: &str) -> bool {
+    pub(crate) fn accepts(&self, path: &str) -> bool {
         path.split('/')
             .all(|name| portable_name(name) && !self.ignored.is_match(name))
             && self.supports(path)
@@ -242,7 +242,7 @@ impl<'a> ScanPolicy<'a> {
 }
 
 fn portable_name(name: &str) -> bool {
-    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['\\', ':'])
+    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['\\', ':', '\0'])
 }
 
 fn is_excluded(path: &str, excluded: &BTreeSet<String>) -> bool {
@@ -320,15 +320,20 @@ fn index_file(
     {
         return Err(ScanError::SourceChanged);
     }
-    let mut content_hash = format!("{SHA256_ALGORITHM}:");
-    for byte in hasher.finalize().as_slice() {
-        write!(content_hash, "{byte:02x}").map_err(|_| ScanError::Storage)?;
-    }
     Ok(IndexEntry {
         size_bytes: observed.size,
         modified_at_ns: observed.modified_at_ns,
-        content_hash,
+        content_hash: format_hash(hasher),
     })
+}
+
+pub(crate) fn format_hash(hasher: Sha256) -> String {
+    let mut hash = format!("{SHA256_ALGORITHM}:");
+    for byte in hasher.finalize().as_slice() {
+        // Formatting into a String cannot fail.
+        let _ = write!(hash, "{byte:02x}");
+    }
+    hash
 }
 
 fn rename_candidates(

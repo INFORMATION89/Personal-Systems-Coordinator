@@ -48,6 +48,8 @@ pub struct Listing {
     pub files: Vec<ListedFile>,
     /// Whether the listing included every visible path.
     pub complete: bool,
+    /// An opaque checkpoint for this observation, when the adapter supplies one.
+    pub checkpoint: Option<String>,
 }
 
 /// Required destination state for a guarded write.

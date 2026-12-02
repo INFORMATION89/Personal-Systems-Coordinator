@@ -30,6 +30,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 format!("{}: {error}", scenario.id),
             )
         })? {
+            Outcome::Passed => writeln!(stdout, "{}: passed", scenario.id)?,
             Outcome::NotImplemented => writeln!(stdout, "{}: not implemented", scenario.id)?,
         }
     }
