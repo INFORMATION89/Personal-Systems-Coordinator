@@ -48,6 +48,6 @@
 | B9 | Sync reports, cancellation, time budgets and full offline verification | S (Codex, owner-authorized) | Done | — | #34 |
 | B10 | Real-folder adapter and scenario replay | S (Codex, owner-authorized) | Done | Offline adapter and replay merged. Native coordination is required for ordinary shared folders. | #35, #36 |
 | B11 | Standalone folder CLI and scripted two-folder demo | C | In progress | Demo and state inspection merged. Folder init, connect and sync need safe host coordination. | #37 |
-| B12 | HTTP client, retry limits, timeouts and redacted diagnostics | S (Codex, owner-authorized) | In review | Transport review and CI | See handoff |
+| B12 | HTTP client, retry limits, timeouts and redacted diagnostics | S (Codex, owner-authorized) | In review | Transport review and CI | #38 |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
