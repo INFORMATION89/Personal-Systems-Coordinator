@@ -187,6 +187,12 @@ pub struct SyncRun<'a> {
     pub(super) report: SyncReport,
 }
 
+#[derive(Default)]
+pub(super) struct BatchProgress {
+    pub(super) outgoing_conflicts: Vec<psc_state::ConflictCopy>,
+    pub(super) outgoing_deletions: u64,
+}
+
 impl SyncRun<'_> {
     /// Stop if the cancellation token or time budget requires it.
     pub fn check(&self) -> Result<(), SyncError> {
@@ -201,7 +207,37 @@ impl SyncRun<'_> {
         remote: &mut impl StorageAdapter,
         settings: &Settings,
     ) -> Result<psc_state::Progress, SyncError> {
-        let result = reconcile(session, local, remote, settings, self).await;
+        let mut batch = remote
+            .capabilities()
+            .batch_commit
+            .then(BatchProgress::default);
+        let mut result = reconcile(session, local, remote, settings, self, batch.as_mut()).await;
+        if let Some(batch) = batch {
+            let mut published = false;
+            result = async {
+                let mut progress = result?;
+                if self.report.incomplete_listing {
+                    return Ok(progress);
+                }
+                self.check()?;
+                progress.checkpoint = Some(remote.commit_batch().await?);
+                published = true;
+                self.check()?;
+                // The provider now has the copy. If SQLite progress fails, the
+                // recorded copy revision can reconstruct its base on retry.
+                for conflict in batch.outgoing_conflicts {
+                    session.finish_conflict_copy(&conflict, conflict.copy_revision.as_deref())?;
+                }
+                Ok(progress)
+            }
+            .await;
+            if !published {
+                remote.discard_batch();
+                self.report.uploaded = 0;
+                self.report.renamed = 0;
+                self.report.deleted -= batch.outgoing_deletions;
+            }
+        }
         let pending = self.read_pending(session);
         let progress = result?;
         pending?;

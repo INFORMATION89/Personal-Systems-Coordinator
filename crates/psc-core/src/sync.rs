@@ -138,6 +138,7 @@ async fn reconcile(
     remote: &mut impl StorageAdapter,
     settings: &Settings,
     run: &mut SyncRun<'_>,
+    batch: Option<&mut report::BatchProgress>,
 ) -> Result<Progress, SyncError> {
     run.check()?;
     let context = run.device;
@@ -153,6 +154,9 @@ async fn reconcile(
             requested_route: requested_route.into(),
         }
         .into());
+    }
+    if batch.is_some() && !remote.capabilities().atomic_removal {
+        return Err(AdapterError::GuardUnavailable.into());
     }
     run.report.unexpected_metadata = workspace::register_app(
         remote,
@@ -172,6 +176,7 @@ async fn reconcile(
         context,
         control,
         report: &mut run.report,
+        batch,
     };
     let recovered = cycle.recover().await?;
     let recovered_removals = recover_removals(&mut cycle, &previous.device_id).await?;
@@ -437,6 +442,12 @@ async fn reconcile(
     // shared versions too, with any newer per-path changes taking precedence.
     let mut new_copy_bases =
         recover_copy_bases(&cycle.session.list_conflicts()?, &mut previous.bases);
+    if let Some(batch) = &cycle.batch {
+        new_copy_bases.extend(recover_copy_bases(
+            &batch.outgoing_conflicts,
+            &mut previous.bases,
+        ));
+    }
     new_copy_bases.append(&mut progress.bases);
     progress.bases = new_copy_bases;
     workspace::publish_device(

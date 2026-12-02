@@ -12,8 +12,10 @@ use psc_transport::{HttpClient, HttpError, Method, Request, RequestPolicy, Statu
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+mod adapter;
 mod publish;
 
+pub use adapter::AdapterConfig;
 pub use publish::Change;
 
 const API: &str = "https://api.github.com";
@@ -595,5 +597,7 @@ struct ComparedFile {
     previous_filename: Option<String>,
 }
 
+#[cfg(test)]
+mod engine_tests;
 #[cfg(test)]
 mod tests;

@@ -7,7 +7,7 @@ use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
 use psc_state::{BaseEntry, ConflictCopy, IndexEntry, NewConflictCopy, SyncSession};
 use time::{OffsetDateTime, UtcOffset};
 
-use super::report::Control;
+use super::report::{BatchProgress, Control};
 use super::{LocalFiles, ObservedRemote, SyncError, SyncReport, check_size, content_hash};
 use crate::config::{CONFLICT_TIMESTAMP_FORMAT, Settings};
 use crate::error::PscError;
@@ -29,6 +29,7 @@ pub(super) struct Cycle<'a, 'state, L, R> {
     pub(super) context: ConflictContext<'a>,
     pub(super) control: &'a Control<'a>,
     pub(super) report: &'a mut SyncReport,
+    pub(super) batch: Option<&'a mut BatchProgress>,
 }
 
 impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
@@ -246,8 +247,13 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             }
             None => None,
         };
-        self.session
-            .finish_conflict_copy(entry, Some(&copy_revision))?;
+        if let Some(batch) = &mut self.batch {
+            entry.copy_revision = Some(copy_revision);
+            batch.outgoing_conflicts.push(entry.clone());
+        } else {
+            self.session
+                .finish_conflict_copy(entry, Some(&copy_revision))?;
+        }
         Ok(original)
     }
 

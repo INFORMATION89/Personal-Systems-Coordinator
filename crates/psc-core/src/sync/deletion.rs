@@ -179,6 +179,9 @@ pub(super) async fn apply_removals(
                 match result {
                     Ok(JournalOutcome::Complete) => {
                         cycle.report.deleted += 1;
+                        if let Some(batch) = &mut cycle.batch {
+                            batch.outgoing_deletions += 1;
+                        }
                         forget_path(progress, path);
                     }
                     Ok(JournalOutcome::Pending) => {}
