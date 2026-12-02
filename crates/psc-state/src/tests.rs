@@ -42,6 +42,7 @@ fn progress(revision: &str, size_bytes: u64) -> Progress {
             },
         }],
         checkpoint: Some(revision.into()),
+        last_sync_at: None,
     }
 }
 
@@ -149,6 +150,7 @@ fn progress_can_remove_paths_and_reset_a_checkpoint() -> Result<(), Box<dyn std:
         index: vec![PathChange::Remove(PATH.into())],
         bases: vec![PathChange::Remove(PATH.into())],
         checkpoint: None,
+        last_sync_at: None,
     })?;
     let snapshot = sync.snapshot()?;
     assert_eq!(snapshot.checkpoint, None);
@@ -226,6 +228,7 @@ fn conflict_copy_migration_preserves_prior_state_and_reopens_staged_bytes()
             },
         }],
         checkpoint: Some("next".into()),
+        last_sync_at: None,
     })?;
     let records = session.list_conflicts()?;
     assert_eq!(records[0].copy_revision, None);
@@ -233,6 +236,30 @@ fn conflict_copy_migration_preserves_prior_state_and_reopens_staged_bytes()
         session.snapshot()?.bases[next_name].revision,
         "copy-revision"
     );
+    Ok(())
+}
+
+#[test]
+fn deletion_confirmation_survives_restart_and_is_bound_to_one_batch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    {
+        let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+        let mut session = state.try_sync()?;
+        assert!(!session.deletion_batch_approved("first batch")?);
+        session.confirm_pending_deletions()?;
+    }
+    let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+    let mut session = state.try_sync()?;
+    assert!(session.deletion_batch_approved("first batch")?);
+    assert!(!session.deletion_batch_approved("different batch")?);
+    assert!(!session.deletion_batch_approved("first batch")?);
+    session.confirm_pending_deletions()?;
+    let mut progress = progress("r1", 1);
+    progress.last_sync_at = Some("2026-01-01T12:00:00Z".into());
+    session.commit_progress(&progress)?;
+    assert!(!session.deletion_batch_approved("first batch")?);
     Ok(())
 }
 
@@ -246,6 +273,7 @@ fn migration_failure_rolls_back_schema_and_version() -> Result<(), Box<dyn std::
     let broken = Migrations::new(vec![
         M::up(INITIAL_SCHEMA),
         M::up(CONFLICT_SCHEMA),
+        M::up(DELETION_SCHEMA),
         M::up(
             "CREATE TABLE partial_migration(value TEXT); INSERT INTO missing_table VALUES ('x');",
         ),
@@ -254,7 +282,7 @@ fn migration_failure_rolls_back_schema_and_version() -> Result<(), Box<dyn std::
     let version: i64 = state
         .connection
         .pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     let table_count: i64 = state.connection.query_row(
         "SELECT count(*) FROM sqlite_schema WHERE name = 'partial_migration'",
         [],
@@ -276,7 +304,7 @@ fn a_future_schema_is_not_rewritten() -> Result<(), Box<dyn std::error::Error>> 
     let path = directory.path().join("state.sqlite");
     {
         let state = StateStore::open(&path, scope(), DEVICE_ID)?;
-        state.connection.pragma_update(None, "user_version", 3)?;
+        state.connection.pragma_update(None, "user_version", 4)?;
     }
     assert!(matches!(
         StateStore::open(&path, scope(), DEVICE_ID),
@@ -284,7 +312,7 @@ fn a_future_schema_is_not_rewritten() -> Result<(), Box<dyn std::error::Error>> 
     ));
     let current = Connection::open(path)?;
     let version: i64 = current.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     Ok(())
 }
 

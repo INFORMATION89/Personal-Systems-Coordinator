@@ -50,6 +50,11 @@
     }
   ],
   "expected": {
+    "remote_files": {
+      "notes/a.md": {
+        "content": "base"
+      }
+    },
     "devices": {
       "mac": {
         "local_files": {

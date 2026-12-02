@@ -21,6 +21,8 @@ pub struct Capabilities {
     pub content_hash: bool,
     /// Supports committing a batch of changes together.
     pub batch_commit: bool,
+    /// Atomically removes one observed revision and publishes its tombstone.
+    pub atomic_removal: bool,
 }
 
 /// One revision of a file.
@@ -50,6 +52,19 @@ pub struct Listing {
     pub complete: bool,
     /// An opaque checkpoint for this observation, when the adapter supplies one.
     pub checkpoint: Option<String>,
+}
+
+/// Provider-neutral evidence that a particular file version was removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletionRecord {
+    /// App-relative file path.
+    pub path: String,
+    /// Hash of the removed bytes.
+    pub content_hash: String,
+    /// UTC deletion time in RFC 3339 format.
+    pub deleted_at: String,
+    /// Device that published the record.
+    pub device_id: String,
 }
 
 /// Required destination state for a guarded write.
@@ -121,6 +136,45 @@ pub trait StorageAdapter {
         &mut self,
         path: &str,
         expected_revision: &str,
+    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
+
+    /// Read explicit deletion records for the selected app.
+    fn tombstones(
+        &mut self,
+    ) -> impl Future<Output = Result<Vec<DeletionRecord>, AdapterError>> + Send;
+
+    /// Remove an observed revision and durably publish its tombstone as one operation.
+    fn delete_with_tombstone(
+        &mut self,
+        expected_revision: &str,
+        record: DeletionRecord,
+    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
+
+    /// Move the observed remote revision to a new recoverable staging location.
+    fn stage_removal(
+        &mut self,
+        path: &str,
+        expected_revision: &str,
+        staging_key: &str,
+    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
+
+    /// Read durable bytes that remain immutable at the exact staging location.
+    fn staged_removal(
+        &mut self,
+        staging_key: &str,
+    ) -> impl Future<Output = Result<Option<StoredFile>, AdapterError>> + Send;
+
+    /// Publish a tombstone only while the verified staging exists and the original is absent.
+    fn publish_staged_removal(
+        &mut self,
+        staging_key: &str,
+        record: DeletionRecord,
+    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
+
+    /// Remove this exact tombstone after its retention window expires.
+    fn forget_tombstone(
+        &mut self,
+        record: &DeletionRecord,
     ) -> impl Future<Output = Result<(), AdapterError>> + Send;
 
     /// Move the specified revision to an absent destination.

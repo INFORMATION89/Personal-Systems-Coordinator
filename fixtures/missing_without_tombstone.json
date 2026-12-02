@@ -35,6 +35,7 @@
     }
   ],
   "expected": {
+    "remote_files": {},
     "devices": {
       "mac": {
         "local_files": {

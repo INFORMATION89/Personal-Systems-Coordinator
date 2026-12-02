@@ -1,10 +1,15 @@
 //! Provider-neutral file reconciliation and conflict preservation.
 
 mod conflict;
+mod deletion;
 
 pub use conflict::ConflictContext;
 
 use conflict::Cycle;
+use deletion::{
+    DeletionHistory, Removal, apply_removals, forget_path, recover_removals, require_approval,
+    timestamp,
+};
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -67,6 +72,20 @@ pub trait LocalFiles {
     /// Read the current bytes of an eligible path, if present.
     fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>, SyncError>;
 
+    /// Durably stage the expected local file under a no-overwrite guard.
+    ///
+    /// The original may disappear only if its bytes match and the staged bytes
+    /// are recoverable. Return `LocalChanged` if that guard cannot be enforced.
+    fn stage_removal(
+        &mut self,
+        path: &str,
+        expected: &str,
+        staging_key: &str,
+    ) -> Result<(), SyncError>;
+
+    /// Read previously staged local bytes from outside the content scan.
+    fn staged_removal(&mut self, staging_key: &str) -> Result<Option<Vec<u8>>, SyncError>;
+
     /// Verify the staged bytes against their incoming hash before publishing them.
     ///
     /// Require the expected destination hash (or absence) through durable installation.
@@ -124,6 +143,7 @@ pub async fn reconcile(
         context,
     };
     let recovered = cycle.recover().await?;
+    let recovered_removals = recover_removals(&mut cycle, &previous.device_id).await?;
     let blocked: BTreeSet<_> = recovered
         .iter()
         .filter(|entry| !entry.outgoing || entry.staged)
@@ -131,10 +151,25 @@ pub async fn reconcile(
         .collect();
     let recovered_bases = recover_copy_bases(&recovered, &mut previous.bases);
     let observed = cycle.local.scan(&previous.index, settings)?;
-    let listed = cycle.remote.list().await?;
+    let listed = match cycle.remote.list().await {
+        Err(AdapterError::LostCursor) => cycle.remote.list().await?,
+        result => result?,
+    };
     if !listed.complete {
-        return Err(SyncError::IncompleteListing);
+        return Ok(Progress {
+            index: Vec::new(),
+            bases: Vec::new(),
+            checkpoint: previous.checkpoint,
+            last_sync_at: None,
+        });
     }
+    let history = DeletionHistory::read(
+        cycle.remote.tombstones().await?,
+        previous.last_sync_at.as_deref(),
+        context.now,
+        settings,
+    )?;
+    let now = timestamp(context.now)?;
 
     let mut revisions = BTreeMap::new();
     for file in &listed.files {
@@ -152,27 +187,97 @@ pub async fn reconcile(
         .keys()
         .map(String::as_str)
         .chain(revisions.keys().copied())
-        .filter(|path| policy.accepts(path) && !deferred.contains(path) && !blocked.contains(*path))
+        .chain(previous.bases.keys().map(String::as_str))
+        .filter(|path| {
+            policy.accepts(path)
+                && !deferred.contains(path)
+                && !blocked.contains(*path)
+                && !recovered_removals.pending.contains(*path)
+        })
         .collect();
     let mut progress = Progress {
         index: Vec::new(),
         bases: recovered_bases,
         checkpoint: listed.checkpoint.or(previous.checkpoint),
+        last_sync_at: Some(now.clone()),
     };
     let mut uploads = Vec::new();
     let mut downloads = Vec::new();
     let mut conflicts = Vec::new();
+    let mut removals = Vec::new();
+    let missing: BTreeSet<_> = observed.missing.iter().map(String::as_str).collect();
+    let total_files = paths
+        .iter()
+        .filter(|path| observed.index.contains_key(**path) || revisions.contains_key(**path))
+        .count();
     for path in paths {
         let local_entry = observed.index.get(path);
         let base = previous.bases.get(path);
         let remote_file = match (revisions.get(path), base) {
             (None, _) => None,
-            (Some(&revision), Some(base)) if revision == base.revision => Some(ObservedRemote {
-                entry: base.clone(),
-                bytes: None,
-            }),
+            (Some(&revision), Some(base))
+                if revision == base.revision
+                    && !recovered_removals.recreated.contains(path)
+                    && (!history.stale || local_entry.is_some()) =>
+            {
+                Some(ObservedRemote {
+                    entry: base.clone(),
+                    bytes: None,
+                })
+            }
             (Some(_), _) => cycle.remote.get(path).await?.map(ObservedRemote::from),
         };
+        if let Some(base) = base {
+            let tombstone = history.matching(path, base);
+            match (local_entry, &remote_file) {
+                (None, Some(remote))
+                    if !history.stale
+                        && !recovered_removals.recreated.contains(path)
+                        && remote.entry.content_hash == base.content_hash =>
+                {
+                    if missing.contains(path) {
+                        removals.push(Removal::Outgoing {
+                            path,
+                            current: remote.entry.clone(),
+                        });
+                    }
+                    continue;
+                }
+                (Some(local), None)
+                    if history.stale
+                        || tombstone.is_some()
+                        || recovered_removals.recreated.contains(path) =>
+                {
+                    if !history.stale
+                        && !recovered_removals.recreated.contains(path)
+                        && local.content_hash == base.content_hash
+                        && let Some(record) = tombstone
+                    {
+                        removals.push(Removal::Incoming {
+                            path,
+                            local,
+                            record,
+                        });
+                    } else {
+                        check_size(path, local.size_bytes, settings.max_file_size_bytes)?;
+                        uploads.push(Upload {
+                            path,
+                            entry: local,
+                            revision: None,
+                            base: Some(base),
+                        });
+                    }
+                    continue;
+                }
+                (None, None)
+                    if tombstone.is_some() || recovered_removals.completed.contains(path) =>
+                {
+                    forget_path(&mut progress, path);
+                    continue;
+                }
+                _ => {}
+            }
+        }
         match classify(local_entry, remote_file, base) {
             Change::Common(local, remote) => record(&mut progress, path, local, remote),
             Change::Download { expected, file } => downloads.push((path, expected, file)),
@@ -190,6 +295,7 @@ pub async fn reconcile(
         }
     }
 
+    require_approval(&mut cycle, &removals, total_files)?;
     for (path, expected, file) in downloads {
         if let Some((local, remote)) = cycle.download(path, expected, file).await? {
             record(&mut progress, path, &local, remote);
@@ -203,6 +309,15 @@ pub async fn reconcile(
     for pending in uploads {
         upload(&mut cycle, &mut progress, pending).await?;
     }
+    apply_removals(
+        &mut cycle,
+        &mut progress,
+        removals,
+        &previous.device_id,
+        &now,
+    )
+    .await?;
+    history.forget_expired(cycle.remote).await?;
     // Copies published in this cycle were absent from the scan. Record their
     // shared versions too, with any newer per-path changes taking precedence.
     let mut new_copy_bases =
@@ -290,7 +405,7 @@ fn classify<'a>(
             }
         }
         (Some(local), Some(_), _) => Change::Conflict(local),
-        (None, Some(file), None) => Change::Download {
+        (None, Some(file), _) => Change::Download {
             expected: None,
             file,
         },
