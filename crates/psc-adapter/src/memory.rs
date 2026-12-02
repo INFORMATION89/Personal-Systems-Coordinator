@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use crate::{
-    AdapterError, Capabilities, ListedFile, Listing, StorageAdapter, StoredFile, WriteGuard,
+    AdapterError, Capabilities, DeletionRecord, ListedFile, Listing, StorageAdapter, StoredFile,
+    WriteGuard,
 };
 
 /// Adapter and runner boundaries that can be faulted.
@@ -96,6 +97,9 @@ struct PendingFault {
 /// A fresh, independent in-memory store for a scenario.
 pub struct MemoryAdapter {
     files: BTreeMap<String, StoredFile>,
+    tombstones: Vec<DeletionRecord>,
+    staged_removals: BTreeMap<String, StoredFile>,
+    journaled_removals: bool,
     revisions: BTreeSet<String>,
     next_revision: u64,
     faults: Vec<PendingFault>,
@@ -108,6 +112,9 @@ impl MemoryAdapter {
         let revisions = files.values().map(|file| file.revision.clone()).collect();
         Self {
             files,
+            tombstones: Vec::new(),
+            staged_removals: BTreeMap::new(),
+            journaled_removals: false,
             revisions,
             next_revision: 0,
             faults: faults
@@ -124,6 +131,21 @@ impl MemoryAdapter {
     /// Current files for assertions, without taking an adapter action.
     pub fn files(&self) -> &BTreeMap<String, StoredFile> {
         &self.files
+    }
+
+    /// Seed deletion records from a fixture.
+    pub fn seed_tombstones(&mut self, records: Vec<DeletionRecord>) {
+        self.tombstones = records;
+    }
+
+    /// Exercise staged folder removal semantics instead of the atomic removal operation.
+    pub fn use_journaled_removals(&mut self) {
+        self.journaled_removals = true;
+    }
+
+    /// Return published deletion records for assertions.
+    pub fn deletion_records(&self) -> &[DeletionRecord] {
+        &self.tombstones
     }
 
     /// Count attempts, including those rejected by faults or guards.
@@ -202,7 +224,7 @@ impl MemoryAdapter {
     fn check_fault(&mut self, action: Action, path: &str) -> Result<(), AdapterError> {
         match self.before_action(action, Some(path)) {
             Some(FaultKind::PreconditionFailed { concurrent_content }) => {
-                if action == Action::Put
+                if matches!(action, Action::Put | Action::Delete | Action::StageDelete)
                     && let Some(bytes) = concurrent_content
                 {
                     self.external_write(path, bytes)?;
@@ -241,6 +263,7 @@ impl StorageAdapter for MemoryAdapter {
             conditional_write: true,
             complete_listing: true,
             server_side_move: true,
+            atomic_removal: !self.journaled_removals,
             ..Capabilities::default()
         }
     }
@@ -293,6 +316,71 @@ impl StorageAdapter for MemoryAdapter {
         self.check_fault(Action::Delete, path)?;
         self.check_guard(path, WriteGuard::Match(expected_revision))?;
         self.files.remove(path);
+        Ok(())
+    }
+
+    async fn tombstones(&mut self) -> Result<Vec<DeletionRecord>, AdapterError> {
+        Ok(self.tombstones.clone())
+    }
+
+    async fn delete_with_tombstone(
+        &mut self,
+        expected_revision: &str,
+        record: DeletionRecord,
+    ) -> Result<(), AdapterError> {
+        self.check_fault(Action::Delete, &record.path)?;
+        self.check_guard(&record.path, WriteGuard::Match(expected_revision))?;
+        self.files.remove(&record.path);
+        if !self.tombstones.contains(&record) {
+            self.tombstones.push(record);
+        }
+        Ok(())
+    }
+
+    async fn stage_removal(
+        &mut self,
+        path: &str,
+        expected_revision: &str,
+        staging_key: &str,
+    ) -> Result<(), AdapterError> {
+        self.check_fault(Action::StageDelete, path)?;
+        self.check_guard(path, WriteGuard::Match(expected_revision))?;
+        if self.staged_removals.contains_key(staging_key) {
+            return Err(AdapterError::PreconditionFailed);
+        }
+        let file = self
+            .files
+            .remove(path)
+            .ok_or(AdapterError::PreconditionFailed)?;
+        self.staged_removals.insert(staging_key.into(), file);
+        Ok(())
+    }
+
+    async fn staged_removal(
+        &mut self,
+        staging_key: &str,
+    ) -> Result<Option<StoredFile>, AdapterError> {
+        Ok(self.staged_removals.get(staging_key).cloned())
+    }
+
+    async fn publish_staged_removal(
+        &mut self,
+        staging_key: &str,
+        record: DeletionRecord,
+    ) -> Result<(), AdapterError> {
+        self.check_fault(Action::PublishTombstone, &record.path)?;
+        if self.files.contains_key(&record.path) || !self.staged_removals.contains_key(staging_key)
+        {
+            return Err(AdapterError::PreconditionFailed);
+        }
+        if !self.tombstones.contains(&record) {
+            self.tombstones.push(record);
+        }
+        Ok(())
+    }
+
+    async fn forget_tombstone(&mut self, record: &DeletionRecord) -> Result<(), AdapterError> {
+        self.tombstones.retain(|entry| entry != record);
         Ok(())
     }
 

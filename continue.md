@@ -10,9 +10,9 @@ Updated 2026-12-01. The owner approved [Design Freeze](docs/DECISIONS.md) on 202
 
 ## Resume here
 
-B6 can start now that B5 has merged. Implement [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarded destination recovery](docs/ARCHITECTURE.md#guarded-destination-writes). The offline scenarios cover retrying a recorded name that another writer takes and continuing to sync an unrelated file while an editor-save conflict is pending.
+B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarded destination recovery](docs/ARCHITECTURE.md#guarded-destination-writes). Its implementation merged into the preparation branch in [PR #30](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/30).
 
-The owner approved percent escapes for reserved characters in the filename's device-label segment. The naming fixture uses a label of `Home/Mac` and expects `Home%2FMac` in the filename.
+B7 is in [PR #32](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/32). It implements [confirmed deletions and recovery](docs/ARCHITECTURE.md#54-deletions-and-safety-guards). Review [PR #31](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/31), which brings B6 into main, before reviewing B7. B8 covers workspace format and version handling.
 
 ## Phase A evidence
 

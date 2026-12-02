@@ -1,6 +1,6 @@
 # PSC offline sync scenarios
 
-These offline scenarios record expected sync behavior. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. The checker validates fixture data. Run `cargo run --locked -p psc-testkit -- fixtures` from the workspace root on Linux or macOS. The runner executes the basic B5 scenarios against in-memory files and a scratch SQLite database. It checks file contents, attempted writes, common bases, and checkpoints as specified by each case. Scenarios scheduled for later engine steps report `not implemented`.
+These offline scenarios record expected sync behavior. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. The checker validates fixture data. Run `cargo run --locked -p psc-testkit -- fixtures` from the workspace root on Linux or macOS. The runner executes the basic sync, conflict, and confirmed deletion scenarios (B5–B7) against in-memory files and a scratch SQLite database. It checks file contents, attempted writes, common bases, and checkpoints as specified by each case. Scenarios scheduled for later engine steps report `not implemented`.
 
 | Requirement | Scenarios |
 | --- | --- |
@@ -9,13 +9,14 @@ These offline scenarios record expected sync behavior. Validate them with `pytho
 | B5 competing first upload and interrupted download install | `create_race_matching_bytes`, `download_interrupted_before_install` |
 | B5 configured byte ceiling preserves both files and progress | `oversized_upload`, `oversized_download` |
 | Conflict naming, collision safety and convergence after interruption | `row_5_conflict_converges`, `conflict_copy_upload_interrupted`, `conflict_copy_checkpoint_interrupted`, `conflict_copy_name_taken_on_retry` |
+| Editing a newly published conflict copy before and after checkpoint recovery | `conflict_copy_immediate_edit`, `conflict_copy_edit_after_interrupted_checkpoint` |
 | Reserved characters in conflict filename labels | `conflict_copy_escapes_device_label` |
 | Rejected conditional write and reclassification | `stale_upload_conflict` |
-| A guarded download conflict persists through retry while other files sync | `local_edit_during_download` |
-| Destination races and interrupted folder deletion | `folder_delete_staging_race`, `folder_delete_recovery`, `folder_delete_recreated` |
-| Explicit deletion and complete or partial listings without a tombstone | `row_7_tombstone`, `missing_without_tombstone`, `partial_listing_keeps_local` |
+| A guarded download conflict persists through retry while other files sync | `local_edit_during_download`, `conflict_copy_staged_until_guard_available` |
+| Destination races and interrupted folder deletion | `folder_delete_staging_race`, `folder_delete_recovery`, `folder_delete_recreated`, `folder_delete_recreated_same_bytes` |
+| Explicit deletion and complete or partial listings without a tombstone | `row_7_tombstone`, `missing_without_tombstone`, `partial_listing_keeps_local`, `incoming_delete_checkpoint_interrupted` |
 | Tombstone expiry and safe stale-device reconcile | `expired_tombstone_resurrects` |
-| Mass deletion percentage and count triggers; explicit confirmation | `guard_percentage_*`, `guard_count_*` (count uses an override to isolate the branch) |
+| Mass deletion percentage and count triggers; explicit confirmation | `guard_percentage_*`, `guard_count_*`, `guard_batch_changed_after_confirmation` |
 | Newer format rejected and unknown metadata preserved | `newer_format_refuses_writes` |
 | Same-cycle rename uses a move; route mismatch is refused | `rename_uses_move`, `route_mismatch` |
 | Crash, retry, duplicate delivery and lost cursor | `crash_before_checkpoint`, `crash_recovery`, `duplicate_listing`, `lost_cursor_full_reconcile` |

@@ -1,0 +1,431 @@
+//! Explicit deletion evidence and approval of guarded removals.
+
+use std::collections::BTreeSet;
+
+use psc_adapter::{AdapterError, DeletionRecord, StorageAdapter};
+use psc_state::{
+    BaseEntry, DeletionStage, IndexEntry, PathChange, PendingFileOperation, Progress, StateError,
+};
+use sha2::{Digest, Sha256};
+use time::{OffsetDateTime, SignedDuration, UtcOffset, format_description::well_known::Rfc3339};
+
+use super::conflict::Cycle;
+use super::{LocalFiles, SyncError, content_hash};
+use crate::config::Settings;
+use crate::error::PscError;
+use crate::scanner::format_hash;
+
+pub(super) struct DeletionHistory {
+    active: Vec<DeletionRecord>,
+    expired: Vec<DeletionRecord>,
+    pub(super) stale: bool,
+}
+
+impl DeletionHistory {
+    pub(super) fn read(
+        records: Vec<DeletionRecord>,
+        last_sync_at: Option<&str>,
+        now: OffsetDateTime,
+        settings: &Settings,
+    ) -> Result<Self, SyncError> {
+        let last_sync = last_sync_at.map(parse_timestamp).transpose()?;
+        let retention = SignedDuration::days(i64::from(settings.tombstone_retention_days));
+        let mut history = Self {
+            active: Vec::new(),
+            expired: Vec::new(),
+            stale: last_sync.is_some_and(|last| now - last > retention),
+        };
+        for record in records {
+            let deleted_at = parse_timestamp(&record.deleted_at)?;
+            if now - deleted_at > retention {
+                history.expired.push(record);
+            } else if last_sync.is_none_or(|last| deleted_at >= last) {
+                history.active.push(record);
+            }
+        }
+        Ok(history)
+    }
+
+    pub(super) fn matching(&self, path: &str, base: &BaseEntry) -> Option<&DeletionRecord> {
+        self.active
+            .iter()
+            .find(|record| record.path == path && record.content_hash == base.content_hash)
+    }
+
+    pub(super) async fn forget_expired(
+        self,
+        remote: &mut impl StorageAdapter,
+    ) -> Result<(), SyncError> {
+        for record in self.expired {
+            remote.forget_tombstone(&record).await?;
+        }
+        Ok(())
+    }
+}
+
+fn parse_timestamp(value: &str) -> Result<OffsetDateTime, SyncError> {
+    OffsetDateTime::parse(value, &Rfc3339).map_err(|_| StateError::Storage.into())
+}
+
+pub(super) fn timestamp(now: OffsetDateTime) -> Result<String, SyncError> {
+    now.to_offset(UtcOffset::UTC)
+        .format(&Rfc3339)
+        .map_err(|_| StateError::Storage.into())
+}
+
+pub(super) enum Removal<'a> {
+    Outgoing {
+        path: &'a str,
+        current: BaseEntry,
+    },
+    Incoming {
+        path: &'a str,
+        local: &'a IndexEntry,
+        record: &'a DeletionRecord,
+    },
+}
+
+impl Removal<'_> {
+    fn add_to_fingerprint(&self, hasher: &mut Sha256) {
+        let fields = match self {
+            Self::Outgoing { path, current } => [
+                "outgoing",
+                path,
+                &current.content_hash,
+                &current.revision,
+                "",
+            ],
+            Self::Incoming {
+                path,
+                local,
+                record,
+            } => [
+                "incoming",
+                path,
+                &local.content_hash,
+                &record.deleted_at,
+                &record.device_id,
+            ],
+        };
+        for field in fields {
+            hasher.update((field.len() as u64).to_be_bytes());
+            hasher.update(field);
+        }
+    }
+}
+
+pub(super) fn require_approval(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    removals: &[Removal<'_>],
+    total: usize,
+) -> Result<(), SyncError> {
+    let pending = removals.len();
+    if pending as u64 <= cycle.settings.mass_delete_count_threshold
+        && (pending as u128) * 100
+            <= (total as u128) * u128::from(cycle.settings.mass_delete_percent_threshold)
+    {
+        return Ok(());
+    }
+    let mut fingerprint = Sha256::new();
+    for removal in removals {
+        removal.add_to_fingerprint(&mut fingerprint);
+    }
+    if cycle
+        .session
+        .deletion_batch_approved(&format_hash(fingerprint))?
+    {
+        return Ok(());
+    }
+    Err(SyncError::Rejected(PscError::ConfirmationRequired {
+        pending_deletions: pending as u64,
+        total_files: total as u64,
+    }))
+}
+
+pub(super) async fn apply_removals(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    progress: &mut Progress,
+    removals: Vec<Removal<'_>>,
+    device_id: &str,
+    now: &str,
+) -> Result<(), SyncError> {
+    for removal in removals {
+        match removal {
+            Removal::Outgoing { path, current } => {
+                // Recheck the source absence before publishing a removal. The
+                // adapter guards the remote revision and commits its tombstone.
+                if cycle.local.read(path)?.is_some() {
+                    continue;
+                }
+                let record = DeletionRecord {
+                    path: path.into(),
+                    device_id: device_id.into(),
+                    deleted_at: now.into(),
+                    content_hash: current.content_hash,
+                };
+                let result = if cycle.remote.capabilities().atomic_removal {
+                    cycle
+                        .remote
+                        .delete_with_tombstone(&current.revision, record)
+                        .await
+                        .map(|()| JournalOutcome::Complete)
+                        .map_err(SyncError::from)
+                } else {
+                    journal_outgoing(cycle, &current.revision, record).await
+                };
+                match result {
+                    Ok(JournalOutcome::Complete) => forget_path(progress, path),
+                    Ok(JournalOutcome::Pending) => {}
+                    Ok(JournalOutcome::Recreated)
+                    | Err(SyncError::Adapter(AdapterError::PreconditionFailed)) => {
+                        if let Some(file) = cycle.remote.get(path).await?
+                            && let Some((local, remote)) =
+                                cycle.download(path, None, file.into()).await?
+                        {
+                            super::record(progress, path, &local, remote);
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Removal::Incoming {
+                path,
+                local,
+                record,
+            } => {
+                let id = content_hash(
+                    format!(
+                        "local\0{}\0{}\0{}\0{}",
+                        path, local.content_hash, record.device_id, record.deleted_at
+                    )
+                    .as_bytes(),
+                );
+                let operation = PendingFileOperation::Deletion {
+                    path: path.into(),
+                    expected_revision: local.modified_at_ns.to_string(),
+                    content_hash: local.content_hash.clone(),
+                    staging_path: id.clone(),
+                    deleted_at: record.deleted_at.clone(),
+                    publish_tombstone: false,
+                    stage: DeletionStage::Planned,
+                };
+                cycle.session.record_pending(&id, &operation)?;
+                if let JournalOutcome::Complete = finish_local(cycle, &id, &operation).await? {
+                    forget_path(progress, path);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct RecoveredRemovals {
+    pub(super) pending: BTreeSet<String>,
+    pub(super) recreated: BTreeSet<String>,
+    pub(super) completed: BTreeSet<String>,
+}
+
+enum JournalOutcome {
+    Complete,
+    Pending,
+    Recreated,
+}
+
+pub(super) async fn recover_removals(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    device_id: &str,
+) -> Result<RecoveredRemovals, SyncError> {
+    let mut recovery = RecoveredRemovals::default();
+    for (id, operation) in cycle.session.pending_operations()? {
+        if let PendingFileOperation::Deletion {
+            path,
+            publish_tombstone,
+            ..
+        } = &operation
+        {
+            let result = if *publish_tombstone {
+                finish_journaled(cycle, &id, &operation, device_id).await?
+            } else {
+                finish_local(cycle, &id, &operation).await?
+            };
+            match result {
+                JournalOutcome::Complete => {
+                    recovery.completed.insert(path.clone());
+                }
+                JournalOutcome::Pending => {
+                    recovery.pending.insert(path.clone());
+                }
+                JournalOutcome::Recreated => {
+                    recovery.recreated.insert(path.clone());
+                }
+            }
+        }
+    }
+    Ok(recovery)
+}
+
+async fn journal_outgoing(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    revision: &str,
+    record: DeletionRecord,
+) -> Result<JournalOutcome, SyncError> {
+    let id = content_hash(
+        format!(
+            "{}\0{}\0{}\0{}",
+            record.device_id, record.path, revision, record.deleted_at
+        )
+        .as_bytes(),
+    );
+    let operation = PendingFileOperation::Deletion {
+        path: record.path,
+        expected_revision: revision.into(),
+        content_hash: record.content_hash,
+        staging_path: id.clone(),
+        deleted_at: record.deleted_at,
+        publish_tombstone: true,
+        stage: DeletionStage::Planned,
+    };
+    cycle.session.record_pending(&id, &operation)?;
+    finish_journaled(cycle, &id, &operation, &record.device_id).await
+}
+
+async fn finish_local(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    id: &str,
+    operation: &PendingFileOperation,
+) -> Result<JournalOutcome, SyncError> {
+    let PendingFileOperation::Deletion {
+        path,
+        content_hash: expected,
+        staging_path,
+        deleted_at,
+        ..
+    } = operation
+    else {
+        return Err(StateError::PendingOperationChanged.into());
+    };
+    let current = cycle.local.read(path)?;
+    let mut staged = cycle.local.staged_removal(staging_path)?;
+    let retention = SignedDuration::days(i64::from(cycle.settings.tombstone_retention_days));
+    if cycle.remote.get(path).await?.is_some()
+        || current
+            .as_ref()
+            .is_some_and(|bytes| staged.is_some() || content_hash(bytes) != *expected)
+        || (staged.is_none() && cycle.context.now - parse_timestamp(deleted_at)? > retention)
+    {
+        cycle.session.retire_pending(id, operation)?;
+        return Ok(JournalOutcome::Recreated);
+    }
+    if staged.is_none() && current.is_some() {
+        match cycle.local.stage_removal(path, expected, staging_path) {
+            Ok(()) => staged = cycle.local.staged_removal(staging_path)?,
+            Err(SyncError::LocalChanged) => return Ok(JournalOutcome::Pending),
+            Err(error) => return Err(error),
+        }
+    }
+    if staged.is_some_and(|bytes| content_hash(&bytes) == *expected) {
+        if cycle.local.read(path)?.is_some() {
+            cycle.session.retire_pending(id, operation)?;
+            return Ok(JournalOutcome::Recreated);
+        }
+        cycle.session.retire_pending(id, operation)?;
+        return Ok(JournalOutcome::Complete);
+    }
+    Ok(JournalOutcome::Pending)
+}
+
+async fn finish_journaled(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    id: &str,
+    operation: &PendingFileOperation,
+    device_id: &str,
+) -> Result<JournalOutcome, SyncError> {
+    let PendingFileOperation::Deletion {
+        path,
+        expected_revision,
+        content_hash: expected_hash,
+        staging_path,
+        deleted_at,
+        stage,
+        ..
+    } = operation
+    else {
+        return Err(StateError::PendingOperationChanged.into());
+    };
+    let mut staged = cycle.remote.staged_removal(staging_path).await?;
+    let current = cycle.remote.get(path).await?;
+    if cycle.local.read(path)?.is_some()
+        || current
+            .as_ref()
+            .is_some_and(|file| staged.is_some() || file.revision != *expected_revision)
+    {
+        cycle.session.retire_pending(id, operation)?;
+        return Ok(JournalOutcome::Recreated);
+    }
+
+    if staged.is_none()
+        && *stage == DeletionStage::Planned
+        && let Some(current) = current
+    {
+        if content_hash(&current.bytes) != *expected_hash {
+            cycle.session.retire_pending(id, operation)?;
+            return Ok(JournalOutcome::Recreated);
+        }
+        match cycle
+            .remote
+            .stage_removal(path, expected_revision, staging_path)
+            .await
+        {
+            Ok(()) => staged = cycle.remote.staged_removal(staging_path).await?,
+            Err(AdapterError::PreconditionFailed) => {
+                if cycle.remote.get(path).await?.is_some() {
+                    cycle.session.retire_pending(id, operation)?;
+                    return Ok(JournalOutcome::Recreated);
+                }
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if !staged.is_some_and(|file| content_hash(&file.bytes) == *expected_hash) {
+        return Ok(JournalOutcome::Pending);
+    }
+    if cycle.local.read(path)?.is_some() {
+        cycle.session.retire_pending(id, operation)?;
+        return Ok(JournalOutcome::Recreated);
+    }
+    let mut verified = operation.clone();
+    if let PendingFileOperation::Deletion { stage, .. } = &mut verified {
+        *stage = DeletionStage::Staged;
+    }
+    if *stage == DeletionStage::Planned {
+        cycle.session.replace_pending(id, operation, &verified)?;
+    }
+    let record = DeletionRecord {
+        path: path.clone(),
+        content_hash: expected_hash.clone(),
+        deleted_at: deleted_at.clone(),
+        device_id: device_id.into(),
+    };
+    match cycle
+        .remote
+        .publish_staged_removal(staging_path, record)
+        .await
+    {
+        Ok(()) => {
+            cycle.session.retire_pending(id, &verified)?;
+            Ok(JournalOutcome::Complete)
+        }
+        Err(AdapterError::PreconditionFailed) if cycle.remote.get(path).await?.is_some() => {
+            cycle.session.retire_pending(id, &verified)?;
+            Ok(JournalOutcome::Recreated)
+        }
+        Err(AdapterError::PreconditionFailed) => Ok(JournalOutcome::Pending),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(super) fn forget_path(progress: &mut Progress, path: &str) {
+    progress.index.push(PathChange::Remove(path.into()));
+    progress.bases.push(PathChange::Remove(path.into()));
+}

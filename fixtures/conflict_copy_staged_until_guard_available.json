@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "id": "conflict_copy_staged_until_guard_available",
+  "title": "A guarded download retries the same name when its conflict copy could not be created",
+  "covers": [
+    "ARCHITECTURE §5.2 (guarded destination writes)"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {
+      "notes/a.md": {
+        "content": "remote edit",
+        "revision": "r2"
+      },
+      "notes/b.md": {
+        "content": "independent workspace note",
+        "revision": "r3"
+      }
+    },
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/a.md": "base"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        }
+      }
+    }
+  },
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 60
+    },
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/a.md": {
+        "content": "remote edit"
+      },
+      "notes/b.md": {
+        "content": "independent workspace note"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/a.md": "editor saved during sync",
+          "notes/a (conflict Mac 2026-01-01 1200).md": "remote edit",
+          "notes/b.md": "independent workspace note"
+        },
+        "last_error": null,
+        "conflicts": [
+          "notes/a (conflict Mac 2026-01-01 1200).md"
+        ],
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          },
+          "notes/b.md": {
+            "content_hash": "sha256:4f7c26951dd858158a9cf2e24af527c61a5ab3ca46a3be93ef8a07918b0e677d",
+            "revision": "r3"
+          }
+        }
+      }
+    },
+    "adapter_action_counts": {
+      "put": 0
+    },
+    "invariants": [
+      "no_data_loss"
+    ]
+  },
+  "faults": [
+    {
+      "id": "editor_save",
+      "on_action": "replace_local",
+      "path": "notes/a.md",
+      "fault": "precondition_failed",
+      "concurrent_content": "editor saved during sync"
+    },
+    {
+      "id": "copy_guard_unavailable",
+      "on_action": "replace_local",
+      "path": "notes/a (conflict Mac 2026-01-01 1200).md",
+      "fault": "precondition_failed"
+    }
+  ]
+}

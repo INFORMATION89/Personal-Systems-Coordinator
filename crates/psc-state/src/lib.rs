@@ -2,8 +2,10 @@
 
 #![forbid(unsafe_code)]
 
+mod conflict;
 mod journal;
 
+pub use conflict::{ConflictCopy, NewConflictCopy};
 pub use journal::{DeletionStage, PendingFileOperation};
 
 use std::collections::BTreeMap;
@@ -15,6 +17,8 @@ use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
 
 const INITIAL_SCHEMA: &str = include_str!("../migrations/001_state.sql");
+const CONFLICT_SCHEMA: &str = include_str!("../migrations/002_conflict_copies.sql");
+const DELETION_SCHEMA: &str = include_str!("../migrations/003_deletion_approval.sql");
 
 /// Machine-readable state failures. Underlying storage details may contain private paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +109,8 @@ pub struct Progress {
     pub bases: Vec<PathChange<BaseEntry>>,
     /// Replacement checkpoint. None clears it for a full reconcile.
     pub checkpoint: Option<String>,
+    /// Time of a completed full sync, or None to preserve the previous time.
+    pub last_sync_at: Option<String>,
 }
 
 /// Coherent persisted view of one app and workspace.
@@ -116,6 +122,8 @@ pub struct Snapshot {
     pub route: Option<String>,
     /// Last durably committed provider checkpoint.
     pub checkpoint: Option<String>,
+    /// Time of the last completed full sync.
+    pub last_sync_at: Option<String>,
     /// Local scan results by app-relative path.
     pub index: BTreeMap<String, IndexEntry>,
     /// Common states by app-relative path.
@@ -140,9 +148,13 @@ impl StateStore {
     ) -> Result<Self, StateError> {
         let mut connection = Connection::open(path)?;
         connection.pragma_update(None, "synchronous", "FULL")?;
-        Migrations::new(vec![M::up(INITIAL_SCHEMA)])
-            .to_latest(&mut connection)
-            .map_err(|_| StateError::Storage)?;
+        Migrations::new(vec![
+            M::up(INITIAL_SCHEMA),
+            M::up(CONFLICT_SCHEMA),
+            M::up(DELETION_SCHEMA),
+        ])
+        .to_latest(&mut connection)
+        .map_err(|_| StateError::Storage)?;
 
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute(
@@ -172,10 +184,10 @@ impl StateStore {
     /// Read the checkpoint, index, and common states from the same SQLite snapshot.
     pub fn snapshot(&mut self) -> Result<Snapshot, StateError> {
         let transaction = self.connection.transaction()?;
-        let (device_id, route, checkpoint) = transaction.query_row(
-            "SELECT device_id, route, checkpoint FROM scope WHERE slot = 1",
+        let (device_id, route, checkpoint, last_sync_at) = transaction.query_row(
+            "SELECT device_id, route, checkpoint, last_sync_at FROM scope WHERE slot = 1",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
         let index = transaction
             .prepare("SELECT path, size_bytes, modified_at_ns, content_hash FROM local_index")?
@@ -210,6 +222,7 @@ impl StateStore {
             device_id,
             route,
             checkpoint,
+            last_sync_at,
             index,
             bases,
         })
@@ -273,6 +286,32 @@ impl SyncSession<'_> {
         Ok(())
     }
 
+    /// Record an exact batch of proposed removals and check whether it was approved.
+    pub fn deletion_batch_approved(&mut self, fingerprint: &str) -> Result<bool, StateError> {
+        let transaction = self.state.connection.transaction()?;
+        transaction.execute(
+            "UPDATE scope SET deletion_batch = ?1, deletion_confirmed = 0
+             WHERE slot = 1 AND deletion_batch IS NOT ?1",
+            [fingerprint],
+        )?;
+        let approved = transaction.query_row(
+            "SELECT deletion_confirmed FROM scope WHERE slot = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        transaction.commit()?;
+        Ok(approved)
+    }
+
+    /// Confirm the most recently proposed exact deletion batch.
+    pub fn confirm_pending_deletions(&mut self) -> Result<(), StateError> {
+        self.state.connection.execute(
+            "UPDATE scope SET deletion_confirmed = 1 WHERE slot = 1 AND deletion_batch IS NOT NULL",
+            [],
+        )?;
+        Ok(())
+    }
+
     /// Commit the index, bases and checkpoint as one atomic update.
     ///
     /// The engine calls this only after the corresponding file operations are durable.
@@ -292,8 +331,11 @@ impl SyncSession<'_> {
             tests::crash_at("base");
         }
         transaction.execute(
-            "UPDATE scope SET checkpoint = ?1 WHERE slot = 1",
-            [&progress.checkpoint],
+            "UPDATE scope SET checkpoint = ?1, last_sync_at = COALESCE(?2, last_sync_at),
+                    deletion_batch = CASE WHEN ?2 IS NULL THEN deletion_batch END,
+                    deletion_confirmed = CASE WHEN ?2 IS NULL THEN deletion_confirmed ELSE 0 END
+             WHERE slot = 1",
+            params![progress.checkpoint, progress.last_sync_at],
         )?;
         #[cfg(test)]
         tests::crash_at("checkpoint");
@@ -337,6 +379,13 @@ fn apply_base(
                  ON CONFLICT(path) DO UPDATE SET content_hash = excluded.content_hash,
                  revision = excluded.revision",
                 params![path, entry.content_hash, entry.revision],
+            )?;
+            // A base write consumes the recovery revision in the same transaction
+            // as the checkpoint. An interrupted commit leaves the revision available.
+            transaction.execute(
+                "UPDATE conflict_copy SET copy_revision = NULL
+                 WHERE copy_path = ?1 AND copy_revision IS NOT NULL",
+                [path],
             )?;
         }
         PathChange::Remove(path) => {

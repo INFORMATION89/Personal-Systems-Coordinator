@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use crate::error::PscError;
 
+pub(crate) const CONFLICT_TIMESTAMP_FORMAT: &str = "YYYY-MM-DD HHmm";
+
 pub(crate) const SHA256_ALGORITHM: &str = "sha256";
 
 /// Host-supplied identity, paths, and provider registration details.
@@ -129,7 +131,7 @@ impl Default for Settings {
             workspace_root_name: "Personal Systems Coordinator".into(),
             psc_metadata_dir_name: "PSC".into(),
             supported_format_version: 1,
-            conflict_timestamp_format: "YYYY-MM-DD HHmm".into(),
+            conflict_timestamp_format: CONFLICT_TIMESTAMP_FORMAT.into(),
             hash_algorithm: SHA256_ALGORITHM.into(),
             allowed_extensions: [
                 ".md", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".svg",
