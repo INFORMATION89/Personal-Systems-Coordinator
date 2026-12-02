@@ -160,13 +160,6 @@ impl Scenario {
     }
 
     #[cfg(unix)]
-    pub(crate) fn has_partial_listing(&self) -> bool {
-        self.faults
-            .iter()
-            .any(|rule| matches!(rule.fault, FixtureFaultKind::PartialListing))
-    }
-
-    #[cfg(unix)]
     pub(crate) fn local_install_faults(&self) -> Vec<FaultRule> {
         self.faults
             .iter()

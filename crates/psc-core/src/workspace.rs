@@ -41,35 +41,40 @@ pub async fn open_workspace(
     creator: &str,
     now: OffsetDateTime,
 ) -> Result<WorkspaceMetadata, SyncError> {
-    update(remote, settings, |catalog| {
-        if let Some(workspace) = &catalog.workspace {
-            return Ok(Mutation::Keep(workspace.clone()));
-        }
-        let path = workspace_path(settings);
-        if !catalog.apps.is_empty() || !catalog.devices.is_empty() {
-            return Err(corrupt(&path));
-        }
-        if !valid_uuid(candidate_id) {
-            return Err(invalid_config("workspace_id"));
-        }
-        if !valid_app_id(creator) {
-            return Err(invalid_config("app_id"));
-        }
-        write_value(
-            path,
-            WorkspaceMetadata {
-                format: NonZeroU32::MIN,
-                min_reader_format: NonZeroU32::MIN,
-                workspace_id: candidate_id.into(),
-                created_at: now
-                    .to_offset(UtcOffset::UTC)
-                    .format(&Rfc3339)
-                    .map_err(|_| invalid_config("clock"))?,
-                created_by_app: creator.into(),
-                extra: BTreeMap::new(),
-            },
-        )
-    })
+    update(
+        remote,
+        settings,
+        || Ok(()),
+        |catalog| {
+            if let Some(workspace) = &catalog.workspace {
+                return Ok(Mutation::Keep(workspace.clone()));
+            }
+            let path = workspace_path(settings);
+            if !catalog.apps.is_empty() || !catalog.devices.is_empty() {
+                return Err(corrupt(&path));
+            }
+            if !valid_uuid(candidate_id) {
+                return Err(invalid_config("workspace_id"));
+            }
+            if !valid_app_id(creator) {
+                return Err(invalid_config("app_id"));
+            }
+            write_value(
+                path,
+                WorkspaceMetadata {
+                    format: NonZeroU32::MIN,
+                    min_reader_format: NonZeroU32::MIN,
+                    workspace_id: candidate_id.into(),
+                    created_at: now
+                        .to_offset(UtcOffset::UTC)
+                        .format(&Rfc3339)
+                        .map_err(|_| invalid_config("clock"))?,
+                    created_by_app: creator.into(),
+                    extra: BTreeMap::new(),
+                },
+            )
+        },
+    )
     .await
 }
 
@@ -79,7 +84,8 @@ pub(crate) async fn register_app(
     state: &Snapshot,
     app: &AppProfile<'_>,
     label: &str,
-) -> Result<(), SyncError> {
+    check: impl Fn() -> Result<(), SyncError>,
+) -> Result<Vec<String>, SyncError> {
     for (field, valid) in [
         ("app_id", valid_app_id(&state.app_id)),
         ("app_display_name", !app.display_name.is_empty()),
@@ -93,7 +99,7 @@ pub(crate) async fn register_app(
             return Err(invalid_config(field));
         }
     }
-    update(remote, settings, |catalog| {
+    update(remote, settings, check, |catalog| {
         catalog.require_workspace(settings, &state.workspace_id)?;
         if let Some(owner) = catalog.apps.values().find(|entry| {
             entry.app_id != state.app_id && entry.folder.eq_ignore_ascii_case(app.folder)
@@ -110,7 +116,7 @@ pub(crate) async fn register_app(
                 return Err(invalid_config("app_folder_name"));
             }
             if prior.display_name == app.display_name && prior.app_format >= app.app_format {
-                return Ok(Mutation::Keep(()));
+                return Ok(Mutation::Keep(catalog.unexpected.clone()));
             }
         }
 
@@ -126,7 +132,11 @@ pub(crate) async fn register_app(
         });
         entry.display_name = app.display_name.into();
         entry.app_format = entry.app_format.max(app.app_format);
-        write_record(app_path(settings, &state.app_id), &entry)
+        write_record(
+            app_path(settings, &state.app_id),
+            &entry,
+            catalog.unexpected.clone(),
+        )
     })
     .await
 }
@@ -138,8 +148,9 @@ pub(crate) async fn publish_device(
     app: &AppProfile<'_>,
     label: &str,
     last_sync_at: &str,
+    check: impl Fn() -> Result<(), SyncError>,
 ) -> Result<(), SyncError> {
-    update(remote, settings, |catalog| {
+    update(remote, settings, check, |catalog| {
         catalog.require_workspace(settings, &state.workspace_id)?;
         let path = device_path(settings, &state.device_id, &state.app_id);
         let prior = catalog.devices.get(&path);
@@ -162,7 +173,7 @@ pub(crate) async fn publish_device(
         if prior == Some(&status) {
             return Ok(Mutation::Keep(()));
         }
-        write_record(path, &status)
+        write_record(path, &status, ())
     })
     .await
 }
@@ -171,6 +182,7 @@ struct Catalog {
     workspace: Option<WorkspaceMetadata>,
     apps: BTreeMap<String, AppRegistryEntry>,
     devices: BTreeMap<String, DeviceStatus>,
+    unexpected: Vec<String>,
 }
 
 impl Catalog {
@@ -179,6 +191,7 @@ impl Catalog {
             workspace: None,
             apps: BTreeMap::new(),
             devices: BTreeMap::new(),
+            unexpected: Vec::new(),
         };
         let recognized: Vec<_> = snapshot
             .files
@@ -186,6 +199,20 @@ impl Catalog {
             .filter_map(|(path, bytes)| {
                 classify_path(path, settings).map(|kind| (path, bytes, kind))
             })
+            .collect();
+
+        let metadata_prefix = format!("{}/", settings.psc_metadata_dir_name);
+        catalog.unexpected = snapshot
+            .files
+            .keys()
+            .filter(|path| {
+                path.strip_prefix(&metadata_prefix).is_some_and(|name| {
+                    name != "README.txt"
+                        && !name.starts_with("tombstones/")
+                        && classify_path(path, settings).is_none()
+                })
+            })
+            .cloned()
             .collect();
 
         // Inspect every reader requirement before interpreting the fields of any record.
@@ -295,6 +322,7 @@ enum Mutation<T> {
 async fn update<T>(
     remote: &mut impl StorageAdapter,
     settings: &Settings,
+    check: impl Fn() -> Result<(), SyncError>,
     plan: impl Fn(&Catalog) -> Result<Mutation<T>, SyncError>,
 ) -> Result<T, SyncError> {
     if !valid_folder_component(&settings.psc_metadata_dir_name) {
@@ -302,7 +330,9 @@ async fn update<T>(
     }
     let mut attempts = 0_u64;
     loop {
+        check()?;
         let snapshot = remote.metadata().await?;
+        check()?;
         let catalog = Catalog::load(&snapshot, settings)?;
         match plan(&catalog)? {
             Mutation::Keep(result) => return Ok(result),
@@ -334,12 +364,16 @@ fn write_value<T: Serialize>(path: String, result: T) -> Result<Mutation<T>, Syn
     })
 }
 
-fn write_record<T: Serialize>(path: String, record: &T) -> Result<Mutation<()>, SyncError> {
+fn write_record<T: Serialize, R>(
+    path: String,
+    record: &T,
+    result: R,
+) -> Result<Mutation<R>, SyncError> {
     let bytes = serde_json::to_vec(record).map_err(|_| corrupt(&path))?;
     Ok(Mutation::Write {
         path,
         bytes,
-        result: (),
+        result,
     })
 }
 
@@ -500,7 +534,14 @@ mod tests {
             platform: "macos",
         };
         assert_eq!(
-            complete(register_app(&mut remote, &settings, &state, &app, "Mac"))?,
+            complete(register_app(
+                &mut remote,
+                &settings,
+                &state,
+                &app,
+                "Mac",
+                || Ok(())
+            ))?,
             Err(SyncError::Rejected(PscError::FolderNameConflict {
                 folder: "Shared".into(),
                 owner_app_id: "solstice".into(),

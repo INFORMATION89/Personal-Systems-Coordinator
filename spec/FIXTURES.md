@@ -4,7 +4,7 @@
 **Schema:** [schemas/fixture.schema.json](schemas/fixture.schema.json)  
 **Authority:** [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) §5 and [RULES.md](../RULES.md) §5, §10.1–10.2.
 
-Step `A8` writes deterministic, offline scenarios under `fixtures/` using this format. Step `B1` (`psc-testkit`) loads every scenario and prepares a deterministic clock and an in-memory fault-injecting adapter (`psc-adapter`). Step `B5` executes and checks the basic create, update, download, and interruption scenarios. Step `B6` adds the conflict and guarded destination scenarios. Step `B7` adds the confirmed deletion, deletion recovery, and stale-device scenarios. Step `B8` adds format compatibility and unknown-field preservation scenarios. The runner continues to load scenarios for later steps and reports them as `not implemented`. `B10`/`B14`/`B15`/`B16` reuse the suite against real adapters.
+Step `A8` writes deterministic, offline scenarios under `fixtures/` using this format. Step `B1` (`psc-testkit`) loads every scenario and prepares a deterministic clock and an in-memory fault-injecting adapter (`psc-adapter`). Step `B5` executes and checks the basic create, update, download, and interruption scenarios. Step `B6` adds the conflict and guarded destination scenarios. Step `B7` adds the confirmed deletion, deletion recovery, and stale-device scenarios. Step `B8` adds format compatibility and unknown-field preservation scenarios. Step `B9` completes the offline suite with reports, route-state, cancellation, time budget, and fault cases. `B10`/`B14`/`B15`/`B16` reuse the suite against real adapters.
 
 ---
 

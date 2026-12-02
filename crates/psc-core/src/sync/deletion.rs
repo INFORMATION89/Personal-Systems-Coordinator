@@ -55,8 +55,10 @@ impl DeletionHistory {
     pub(super) async fn forget_expired(
         self,
         remote: &mut impl StorageAdapter,
+        check: impl Fn() -> Result<(), SyncError>,
     ) -> Result<(), SyncError> {
         for record in self.expired {
+            check()?;
             remote.forget_tombstone(&record).await?;
         }
         Ok(())
@@ -150,6 +152,7 @@ pub(super) async fn apply_removals(
     now: &str,
 ) -> Result<(), SyncError> {
     for removal in removals {
+        cycle.check()?;
         match removal {
             Removal::Outgoing { path, current } => {
                 // Recheck the source absence before publishing a removal. The
@@ -174,7 +177,10 @@ pub(super) async fn apply_removals(
                     journal_outgoing(cycle, &current.revision, record).await
                 };
                 match result {
-                    Ok(JournalOutcome::Complete) => forget_path(progress, path),
+                    Ok(JournalOutcome::Complete) => {
+                        cycle.report.deleted += 1;
+                        forget_path(progress, path);
+                    }
                     Ok(JournalOutcome::Pending) => {}
                     Ok(JournalOutcome::Recreated)
                     | Err(SyncError::Adapter(AdapterError::PreconditionFailed)) => {
@@ -211,6 +217,7 @@ pub(super) async fn apply_removals(
                 };
                 cycle.session.record_pending(&id, &operation)?;
                 if let JournalOutcome::Complete = finish_local(cycle, &id, &operation).await? {
+                    cycle.report.deleted += 1;
                     forget_path(progress, path);
                 }
             }
@@ -238,6 +245,7 @@ pub(super) async fn recover_removals(
 ) -> Result<RecoveredRemovals, SyncError> {
     let mut recovery = RecoveredRemovals::default();
     for (id, operation) in cycle.session.pending_operations()? {
+        cycle.check()?;
         if let PendingFileOperation::Deletion {
             path,
             publish_tombstone,
@@ -251,6 +259,7 @@ pub(super) async fn recover_removals(
             };
             match result {
                 JournalOutcome::Complete => {
+                    cycle.report.deleted += 1;
                     recovery.completed.insert(path.clone());
                 }
                 JournalOutcome::Pending => {
@@ -318,6 +327,7 @@ async fn finish_local(
         return Ok(JournalOutcome::Recreated);
     }
     if staged.is_none() && current.is_some() {
+        cycle.check()?;
         match cycle.local.stage_removal(path, expected, staging_path) {
             Ok(()) => staged = cycle.local.staged_removal(staging_path)?,
             Err(SyncError::LocalChanged) => return Ok(JournalOutcome::Pending),
@@ -372,6 +382,7 @@ async fn finish_journaled(
             cycle.session.retire_pending(id, operation)?;
             return Ok(JournalOutcome::Recreated);
         }
+        cycle.check()?;
         match cycle
             .remote
             .stage_removal(path, expected_revision, staging_path)
@@ -407,6 +418,7 @@ async fn finish_journaled(
         deleted_at: deleted_at.clone(),
         device_id: device_id.into(),
     };
+    cycle.check()?;
     match cycle
         .remote
         .publish_staged_removal(staging_path, record)

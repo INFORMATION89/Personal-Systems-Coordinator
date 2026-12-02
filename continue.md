@@ -12,9 +12,9 @@ Updated 2026-12-01. The owner approved [Design Freeze](docs/DECISIONS.md) on 202
 
 B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarded destination recovery](docs/ARCHITECTURE.md#guarded-destination-writes). Its implementation merged into the preparation branch in [PR #30](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/30).
 
-[PR #32](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/32) merged B7's [confirmed deletion and recovery](docs/ARCHITECTURE.md#54-deletions-and-safety-guards) into the integration branch. [PR #31](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/31) brings B6 and B7 into main.
+[PR #31](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/31) brought B6 conflict handling and B7 deletion recovery into main. [PR #33](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/33) adds [workspace metadata](docs/ARCHITECTURE.md#json-formats-v1) and targets main.
 
-B8 is in [PR #33](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/33). It implements [workspace metadata](docs/ARCHITECTURE.md#json-formats-v1), including reader compatibility, guarded initialization, and preservation of unknown fields. B9 covers sync status, events, cancellation, and time budgets.
+B9 is in [PR #34](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/34). It adds sync reports, lifecycle events, cancellation, and time budgets. All 58 in-memory scenarios execute. After B9 merges, B10 runs the suite against a real temporary folder.
 
 ## Phase A evidence
 

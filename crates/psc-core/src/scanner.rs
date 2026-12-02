@@ -336,7 +336,8 @@ pub(crate) fn format_hash(hasher: Sha256) -> String {
     hash
 }
 
-fn rename_candidates(
+/// Match one new path to one missing path only when the observed hash is unique.
+pub fn rename_candidates(
     added: &[String],
     missing: &[String],
     current: &BTreeMap<String, IndexEntry>,

@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "id": "rename_checkpoint_interrupted",
+  "title": "An interrupted rename resumes without another move and reaches the second device",
+  "covers": [
+    "ARCHITECTURE §5.5",
+    "ARCHITECTURE §5.2 step 9"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {
+      "notes/a.md": {
+        "content": "base",
+        "revision": "r1"
+      }
+    },
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/a.md": "base"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        }
+      },
+      "phone": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb02",
+        "label": "Phone",
+        "platform": "android",
+        "local_files": {
+          "notes/a.md": "base"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        }
+      }
+    }
+  },
+  "operations": [
+    {
+      "op": "local_rename",
+      "device": "mac",
+      "from_path": "notes/a.md",
+      "to_path": "notes/b.md"
+    },
+    {
+      "op": "sync",
+      "device": "mac"
+    },
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    },
+    {
+      "op": "sync",
+      "device": "phone",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/b.md": {
+        "content": "base"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/b.md": "base"
+        },
+        "last_error": null,
+        "last_report": {
+          "renamed": 0,
+          "uploaded": 0
+        }
+      },
+      "phone": {
+        "last_error": null,
+        "local_files": {
+          "notes/b.md": "base"
+        }
+      }
+    },
+    "adapter_action_counts": {
+      "move": 1,
+      "put": 0,
+      "delete": 0
+    },
+    "tombstones_count": 1,
+    "invariants": [
+      "checkpoint_not_advanced_on_error",
+      "idempotent_duplicate_delivery"
+    ]
+  },
+  "config_overrides": {
+    "mass_delete_percent_threshold": 100
+  },
+  "faults": [
+    {
+      "id": "interrupt_checkpoint",
+      "on_action": "checkpoint",
+      "fault": "crash_process"
+    }
+  ]
+}

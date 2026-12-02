@@ -199,6 +199,14 @@ pub trait StorageAdapter {
         record: &DeletionRecord,
     ) -> impl Future<Output = Result<(), AdapterError>> + Send;
 
+    /// Atomically move an observed revision and publish the source's tombstone.
+    fn move_with_tombstone(
+        &mut self,
+        to: &str,
+        expected_revision: &str,
+        record: DeletionRecord,
+    ) -> impl Future<Output = Result<String, AdapterError>> + Send;
+
     /// Move the specified revision to an absent destination.
     fn move_file(
         &mut self,

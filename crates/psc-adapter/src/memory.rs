@@ -437,6 +437,25 @@ impl StorageAdapter for MemoryAdapter {
         Ok(())
     }
 
+    async fn move_with_tombstone(
+        &mut self,
+        to: &str,
+        expected_revision: &str,
+        record: DeletionRecord,
+    ) -> Result<String, AdapterError> {
+        self.move_file(&record.path, to, expected_revision).await?;
+        let revision = self
+            .files
+            .get(to)
+            .ok_or(AdapterError::Storage)?
+            .revision
+            .clone();
+        if !self.tombstones.contains(&record) {
+            self.tombstones.push(record);
+        }
+        Ok(revision)
+    }
+
     async fn move_file(
         &mut self,
         from: &str,

@@ -7,7 +7,8 @@ use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
 use psc_state::{BaseEntry, ConflictCopy, IndexEntry, NewConflictCopy, SyncSession};
 use time::{OffsetDateTime, UtcOffset};
 
-use super::{LocalFiles, ObservedRemote, SyncError, check_size, content_hash};
+use super::report::Control;
+use super::{LocalFiles, ObservedRemote, SyncError, SyncReport, check_size, content_hash};
 use crate::config::{CONFLICT_TIMESTAMP_FORMAT, Settings};
 use crate::error::PscError;
 
@@ -26,15 +27,22 @@ pub(super) struct Cycle<'a, 'state, L, R> {
     pub(super) remote: &'a mut R,
     pub(super) settings: &'a Settings,
     pub(super) context: ConflictContext<'a>,
+    pub(super) control: &'a Control<'a>,
+    pub(super) report: &'a mut SyncReport,
 }
 
 impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
+    pub(super) fn check(&self) -> Result<(), SyncError> {
+        self.control.check()
+    }
+
     pub(super) async fn recover(&mut self) -> Result<Vec<ConflictCopy>, SyncError> {
         let mut conflicts = self.session.list_conflicts()?;
         // An outgoing retry can also record a guarded download. Process existing
         // incoming records first so the outgoing retry can reuse them safely.
         conflicts.sort_by_key(|entry| entry.outgoing);
         for mut entry in conflicts {
+            self.check()?;
             if !entry.staged {
                 continue;
             }
@@ -56,6 +64,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
         path: &str,
         local: &IndexEntry,
     ) -> Result<Option<(IndexEntry, BaseEntry)>, SyncError> {
+        self.check()?;
         let bytes = self.local.read(path)?.ok_or(SyncError::LocalChanged)?;
         if content_hash(&bytes) != local.content_hash {
             return Err(SyncError::LocalChanged);
@@ -70,11 +79,15 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
         expected: Option<&str>,
         file: ObservedRemote,
     ) -> Result<Option<(IndexEntry, BaseEntry)>, SyncError> {
+        self.check()?;
         let bytes = file.bytes.ok_or(SyncError::ContentMismatch)?;
         check_size(path, bytes.len() as u64, self.settings.max_file_size_bytes)?;
         let hash = &file.entry.content_hash;
         match self.local.install(path, expected, &bytes, hash) {
-            Ok(installed) if installed.content_hash == *hash => Ok(Some((installed, file.entry))),
+            Ok(installed) if installed.content_hash == *hash => {
+                self.report.downloaded += 1;
+                Ok(Some((installed, file.entry)))
+            }
             Ok(_) => Err(SyncError::ContentMismatch),
             Err(SyncError::LocalChanged) => {
                 let mut conflict = self.stage(path, &bytes, hash, false)?;
@@ -155,6 +168,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
         }
         let mut retries = self.settings.max_retries;
         let copy_revision = loop {
+            self.check()?;
             if self
                 .local
                 .read(&entry.copy_path)?
@@ -171,32 +185,38 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                     self.choose_another_name(entry)?;
                     continue;
                 }
-                None => match self
-                    .remote
-                    .put(&entry.copy_path, bytes.to_vec(), WriteGuard::Missing)
-                    .await
-                {
-                    Ok(revision) => revision,
-                    Err(AdapterError::PreconditionFailed) => {
-                        match self.remote.get(&entry.copy_path).await? {
-                            Some(existing)
-                                if content_hash(&existing.bytes) == entry.content_hash =>
-                            {
-                                existing.revision
-                            }
-                            Some(_) => {
-                                self.choose_another_name(entry)?;
-                                continue;
-                            }
-                            None if retries > 0 => {
-                                retries -= 1;
-                                continue;
-                            }
-                            None => return Err(AdapterError::PreconditionFailed.into()),
+                None => {
+                    self.check()?;
+                    match self
+                        .remote
+                        .put(&entry.copy_path, bytes.to_vec(), WriteGuard::Missing)
+                        .await
+                    {
+                        Ok(revision) => {
+                            self.report.uploaded += 1;
+                            revision
                         }
+                        Err(AdapterError::PreconditionFailed) => {
+                            match self.remote.get(&entry.copy_path).await? {
+                                Some(existing)
+                                    if content_hash(&existing.bytes) == entry.content_hash =>
+                                {
+                                    existing.revision
+                                }
+                                Some(_) => {
+                                    self.choose_another_name(entry)?;
+                                    continue;
+                                }
+                                None if retries > 0 => {
+                                    retries -= 1;
+                                    continue;
+                                }
+                                None => return Err(AdapterError::PreconditionFailed.into()),
+                            }
+                        }
+                        Err(error) => return Err(error.into()),
                     }
-                    Err(error) => return Err(error.into()),
-                },
+                }
             };
             match self.write_local_copy(entry, bytes)? {
                 CopyState::Present => break revision,
@@ -244,6 +264,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             self.settings.max_file_size_bytes,
         )?;
         loop {
+            self.check()?;
             if self.local.read(&entry.copy_path)?.is_none()
                 && self.remote.get(&entry.copy_path).await?.is_some()
             {
@@ -266,6 +287,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
         entry: &ConflictCopy,
         bytes: &[u8],
     ) -> Result<CopyState, SyncError> {
+        self.check()?;
         if let Some(existing) = self.local.read(&entry.copy_path)? {
             return Ok(copy_state(&existing, &entry.content_hash));
         }

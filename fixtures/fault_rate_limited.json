@@ -63,7 +63,14 @@
         "local_files": {
           "notes/a.md": "local edit"
         },
-        "checkpoint": "before-error"
+        "checkpoint": "before-error",
+        "last_report": {
+          "error": {
+            "code": "rate_limited",
+            "retry_after_seconds": 30
+          },
+          "next_suggested_sync_at": "2026-01-01T12:00:30Z"
+        }
       }
     },
     "invariants": [
