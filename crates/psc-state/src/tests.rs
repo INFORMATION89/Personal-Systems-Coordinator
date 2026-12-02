@@ -157,6 +157,86 @@ fn progress_can_remove_paths_and_reset_a_checkpoint() -> Result<(), Box<dyn std:
 }
 
 #[test]
+fn conflict_copy_migration_preserves_prior_state_and_reopens_staged_bytes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    {
+        let mut previous = Connection::open(&path)?;
+        Migrations::new(vec![M::up(INITIAL_SCHEMA)]).to_latest(&mut previous)?;
+        let scope = scope();
+        previous.execute(
+            "INSERT INTO scope (slot, workspace_id, app_id, device_id, checkpoint)
+             VALUES (1, ?1, ?2, ?3, ?4)",
+            params![scope.workspace_id, scope.app_id, DEVICE_ID, "previous"],
+        )?;
+        previous.execute(
+            "INSERT INTO common_base (path, content_hash, revision) VALUES (?1, ?2, ?3)",
+            params![PATH, "previous-hash", "previous-revision"],
+        )?;
+    }
+
+    let first_name = "notes/a (conflict Mac 2026-01-01 1200).md";
+    let next_name = "notes/a (conflict Mac 2026-01-01 1200 2).md";
+    let bytes = b"private test bytes";
+    let id = {
+        let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+        let mut session = state.try_sync()?;
+        let prior = session.snapshot()?;
+        assert_eq!(prior.checkpoint.as_deref(), Some("previous"));
+        assert_eq!(prior.bases[PATH].revision, "previous-revision");
+        let mut entry = session.stage_conflict_copy(
+            &NewConflictCopy {
+                path: PATH,
+                first_path: first_name,
+                copy_path: first_name,
+                suffix: 1,
+                content_hash: "staged-test-hash",
+                outgoing: true,
+            },
+            bytes,
+        )?;
+        session.rename_staged_conflict(&mut entry, next_name.into(), 2)?;
+        entry.id
+    };
+    let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+    let mut session = state.try_sync()?;
+    let entries = session.list_conflicts()?;
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.id, id);
+    assert_eq!(entry.first_path, first_name);
+    assert_eq!(entry.copy_path, next_name);
+    assert!(entry.staged);
+    assert_eq!(session.staged_conflict_bytes(entry)?, bytes);
+    session.finish_conflict_copy(entry, Some("copy-revision"))?;
+    let records = session.list_conflicts()?;
+    assert!(!records[0].staged);
+    assert_eq!(records[0].copy_path, next_name);
+    assert_eq!(records[0].copy_revision.as_deref(), Some("copy-revision"));
+    assert_eq!(session.snapshot()?.checkpoint.as_deref(), Some("previous"));
+
+    session.commit_progress(&Progress {
+        index: Vec::new(),
+        bases: vec![PathChange::Set {
+            path: next_name.into(),
+            entry: BaseEntry {
+                content_hash: entry.content_hash.clone(),
+                revision: "copy-revision".into(),
+            },
+        }],
+        checkpoint: Some("next".into()),
+    })?;
+    let records = session.list_conflicts()?;
+    assert_eq!(records[0].copy_revision, None);
+    assert_eq!(
+        session.snapshot()?.bases[next_name].revision,
+        "copy-revision"
+    );
+    Ok(())
+}
+
+#[test]
 fn migration_failure_rolls_back_schema_and_version() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempdir()?;
     let path = directory.path().join("state.sqlite");
@@ -165,6 +245,7 @@ fn migration_failure_rolls_back_schema_and_version() -> Result<(), Box<dyn std::
     let before = state.snapshot()?;
     let broken = Migrations::new(vec![
         M::up(INITIAL_SCHEMA),
+        M::up(CONFLICT_SCHEMA),
         M::up(
             "CREATE TABLE partial_migration(value TEXT); INSERT INTO missing_table VALUES ('x');",
         ),
@@ -173,7 +254,7 @@ fn migration_failure_rolls_back_schema_and_version() -> Result<(), Box<dyn std::
     let version: i64 = state
         .connection
         .pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     let table_count: i64 = state.connection.query_row(
         "SELECT count(*) FROM sqlite_schema WHERE name = 'partial_migration'",
         [],
@@ -195,7 +276,7 @@ fn a_future_schema_is_not_rewritten() -> Result<(), Box<dyn std::error::Error>> 
     let path = directory.path().join("state.sqlite");
     {
         let state = StateStore::open(&path, scope(), DEVICE_ID)?;
-        state.connection.pragma_update(None, "user_version", 2)?;
+        state.connection.pragma_update(None, "user_version", 3)?;
     }
     assert!(matches!(
         StateStore::open(&path, scope(), DEVICE_ID),
@@ -203,7 +284,7 @@ fn a_future_schema_is_not_rewritten() -> Result<(), Box<dyn std::error::Error>> 
     ));
     let current = Connection::open(path)?;
     let version: i64 = current.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     Ok(())
 }
 

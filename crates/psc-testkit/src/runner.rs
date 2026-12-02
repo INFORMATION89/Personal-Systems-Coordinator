@@ -1,8 +1,9 @@
-//! Execution and assertions for the basic offline sync scenarios.
+//! Execution and assertions for the supported offline sync scenarios.
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io;
+use std::path::PathBuf;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
@@ -10,10 +11,11 @@ use psc_adapter::AdapterError;
 use psc_adapter::memory::{Action, FaultKind, MemoryAdapter};
 use psc_core::config::Settings;
 use psc_core::scanner::ScanResult;
-use psc_core::sync::{self, LocalFiles, SyncError, content_hash};
+use psc_core::sync::{self, ConflictContext, LocalFiles, SyncError, content_hash};
 use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, Snapshot, StateStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use time::{OffsetDateTime, SignedDuration};
 
 use crate::{Scenario, ScenarioEnvironment};
 
@@ -33,12 +35,23 @@ pub(crate) fn supports(id: &str) -> bool {
             | "duplicate_listing"
             | "oversized_upload"
             | "oversized_download"
+            | "row_5_conflict_converges"
+            | "conflict_copy_checkpoint_interrupted"
+            | "conflict_copy_upload_interrupted"
+            | "conflict_copy_name_taken_on_retry"
+            | "conflict_copy_escapes_device_label"
+            | "stale_upload_conflict"
+            | "local_edit_during_download"
+            | "conflict_copy_staged_until_guard_available"
+            | "conflict_copy_immediate_edit"
+            | "conflict_copy_edit_after_interrupted_checkpoint"
     )
 }
 
 #[derive(Deserialize)]
 struct InitialDevice {
     device_id: String,
+    label: String,
     #[serde(default)]
     local_files: BTreeMap<String, String>,
     #[serde(default)]
@@ -63,11 +76,20 @@ enum Operation {
     Sync {
         device: String,
     },
+    RemoteWrite {
+        path: String,
+        content: String,
+    },
+    AdvanceClock {
+        seconds: i64,
+    },
 }
 
 struct Device {
     files: FixtureLocal,
     store: StateStore,
+    database: PathBuf,
+    label: String,
     last_error: Value,
     failed_sync: bool,
 }
@@ -105,6 +127,12 @@ impl LocalFiles for FixtureLocal {
         incoming_hash: &str,
     ) -> Result<IndexEntry, SyncError> {
         if let Some(fault) = self.faults.before_action(Action::ReplaceLocal, Some(path)) {
+            if let FaultKind::PreconditionFailed { concurrent_content } = fault {
+                if let Some(content) = concurrent_content {
+                    self.files.insert(path.into(), content);
+                }
+                return Err(SyncError::LocalChanged);
+            }
             return interrupted(fault);
         }
         if self
@@ -145,16 +173,9 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
     let mut devices = BTreeMap::new();
     for (slot, (name, initial)) in scenario.initial_state.devices.iter().enumerate() {
         let initial: InitialDevice = serde_json::from_value(initial.clone())?;
-        let app_id = env!("CARGO_PKG_NAME");
-        let mut store = StateStore::open(
-            &temp.path().join(slot.to_string()),
-            Scope {
-                workspace_id: &scenario.id,
-                app_id,
-            },
-            &initial.device_id,
-        )
-        .map_err(io::Error::other)?;
+        let database = temp.path().join(slot.to_string());
+        let mut store = StateStore::open(&database, scope(scenario), &initial.device_id)
+            .map_err(io::Error::other)?;
         store
             .try_sync()
             .and_then(|mut session| {
@@ -187,6 +208,8 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     faults: MemoryAdapter::new(BTreeMap::new(), scenario.local_install_faults()),
                 },
                 store,
+                database,
+                label: initial.label,
                 last_error: Value::Null,
                 failed_sync: false,
             },
@@ -205,6 +228,18 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     .ok_or_else(|| invalid("unknown device"))?;
                 device.files.files.insert(path, content.into_bytes());
             }
+            Operation::RemoteWrite { path, content } => {
+                environment
+                    .remote
+                    .external_write(&path, content.into_bytes())
+                    .map_err(|error| invalid(format!("remote fixture write failed: {error:?}")))?;
+            }
+            Operation::AdvanceClock { seconds } => {
+                environment
+                    .clock
+                    .advance(SignedDuration::seconds(seconds))
+                    .ok_or_else(|| invalid("fake clock overflowed"))?;
+            }
             Operation::Sync { device } => {
                 let device = devices
                     .get_mut(device.as_str())
@@ -214,8 +249,14 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     device,
                     &mut environment.remote,
                     &settings,
+                    environment.clock.now(),
                     scenario.has_fault_on(Action::Checkpoint),
                 ))?;
+                if matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted))) {
+                    device.store =
+                        StateStore::open(&device.database, scope(scenario), &before.device_id)
+                            .map_err(io::Error::other)?;
+                }
                 let after = device.store.snapshot().map_err(io::Error::other)?;
                 if result.is_err() {
                     device.failed_sync = true;
@@ -240,6 +281,13 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
     assert_outcomes(scenario, &mut devices, &environment.remote)
 }
 
+fn scope(scenario: &Scenario) -> Scope<'_> {
+    Scope {
+        workspace_id: &scenario.id,
+        app_id: env!("CARGO_PKG_NAME"),
+    }
+}
+
 fn fixture_settings(scenario: &Scenario) -> io::Result<Settings> {
     let mut settings = Settings::default();
     for (name, value) in &scenario.config_overrides {
@@ -249,7 +297,11 @@ fn fixture_settings(scenario: &Scenario) -> io::Result<Settings> {
                     .as_u64()
                     .ok_or_else(|| invalid("invalid file size limit"))?;
             }
-            _ => return Err(invalid("B5 scenario has an unsupported settings override")),
+            _ => {
+                return Err(invalid(
+                    "sync scenario has an unsupported settings override",
+                ));
+            }
         }
     }
     Ok(settings)
@@ -259,18 +311,24 @@ async fn sync_once(
     device: &mut Device,
     remote: &mut MemoryAdapter,
     settings: &Settings,
+    now: OffsetDateTime,
     checkpoint_fault: bool,
 ) -> Result<(), SyncError> {
     let mut session = device.store.try_sync()?;
+    let context = ConflictContext {
+        device_label: &device.label,
+        now,
+    };
     if checkpoint_fault {
-        let progress = sync::reconcile(&mut session, &mut device.files, remote, settings).await?;
+        let progress =
+            sync::reconcile(&mut session, &mut device.files, remote, settings, context).await?;
         if let Some(fault) = remote.before_action(Action::Checkpoint, None) {
             return interrupted(fault);
         }
         session.commit_progress(&progress)?;
         Ok(())
     } else {
-        sync::sync(&mut session, &mut device.files, remote, settings).await
+        sync::sync(&mut session, &mut device.files, remote, settings, context).await
     }
 }
 
@@ -347,6 +405,17 @@ fn assert_device(device: &mut Device, expected: &Value) -> io::Result<()> {
         let actual = match field.as_str() {
             "checkpoint" => json!(checkpoint),
             "last_error" => device.last_error.clone(),
+            "conflicts" => {
+                let paths = device
+                    .store
+                    .try_sync()
+                    .and_then(|session| session.list_conflicts())
+                    .map_err(io::Error::other)?
+                    .into_iter()
+                    .map(|entry| entry.copy_path)
+                    .collect::<Vec<_>>();
+                json!(paths)
+            }
             "base_state" => json!(
                 bases
                     .iter()

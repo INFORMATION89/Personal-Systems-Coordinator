@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "id": "conflict_copy_immediate_edit",
+  "title": "An immediate edit to a newly synced conflict copy syncs in place",
+  "covers": [
+    "ARCHITECTURE §5.1 row 5 (conflict)",
+    "ARCHITECTURE §5.3",
+    "ARCHITECTURE §5.2 step 9"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {
+      "notes/a.md": {
+        "content": "remote edit",
+        "revision": "r2"
+      }
+    },
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/a.md": "local edit"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        }
+      },
+      "phone": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb02",
+        "label": "Phone",
+        "platform": "android",
+        "local_files": {
+          "notes/a.md": "remote edit"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:bb91903eb5a1208868a19a2e19ce7a77ae18293f241717983d18960a170fa89a",
+            "revision": "r2"
+          }
+        }
+      }
+    }
+  },
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    },
+    {
+      "op": "local_write",
+      "device": "mac",
+      "path": "notes/a (conflict Mac 2026-01-01 1200).md",
+      "content": "edited conflict copy"
+    },
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    },
+    {
+      "op": "sync",
+      "device": "phone",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_files": {
+      "notes/a.md": {
+        "content": "remote edit"
+      },
+      "notes/a (conflict Mac 2026-01-01 1200).md": {
+        "content": "edited conflict copy"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/a.md": "remote edit",
+          "notes/a (conflict Mac 2026-01-01 1200).md": "edited conflict copy"
+        },
+        "last_error": null,
+        "conflicts": [
+          "notes/a (conflict Mac 2026-01-01 1200).md"
+        ]
+      },
+      "phone": {
+        "local_files": {
+          "notes/a.md": "remote edit",
+          "notes/a (conflict Mac 2026-01-01 1200).md": "edited conflict copy"
+        },
+        "last_error": null
+      }
+    },
+    "invariants": [
+      "no_data_loss"
+    ],
+    "adapter_action_counts": {
+      "put": 2,
+      "delete": 0
+    }
+  }
+}
