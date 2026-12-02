@@ -392,3 +392,37 @@ fn abrupt_process_exit_recovers_each_durability_boundary() -> Result<(), Box<dyn
     }
     Ok(())
 }
+
+#[test]
+fn inspection_reads_older_state_and_rejects_unknown_versions_without_migrating()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("legacy.sqlite");
+    let mut connection = Connection::open(&path)?;
+    Migrations::new(vec![M::up(INITIAL_SCHEMA)]).to_latest(&mut connection)?;
+    connection.execute(
+        "INSERT INTO scope (slot, workspace_id, app_id, device_id, route)
+         VALUES (1, ?1, ?2, ?3, 'folder')",
+        params![WORKSPACE_ID, scope().app_id, DEVICE_ID],
+    )?;
+    let previous = std::fs::read(&path)?;
+    let mut reader = StateInspection::open(&path)?;
+    assert_eq!(
+        reader.status()?,
+        StoredStatus {
+            route: Some("folder".into()),
+            last_sync_at: None,
+        }
+    );
+    assert!(reader.conflicts()?.is_empty());
+    assert_eq!(std::fs::read(&path)?, previous);
+    drop(reader);
+
+    connection.pragma_update(None, "user_version", SCHEMA.len() as i64 + 1)?;
+    let previous = std::fs::read(&path)?;
+    let mut reader = StateInspection::open(&path)?;
+    assert_eq!(reader.status(), Err(StateError::Storage));
+    assert_eq!(reader.conflicts(), Err(StateError::Storage));
+    assert_eq!(std::fs::read(&path)?, previous);
+    Ok(())
+}

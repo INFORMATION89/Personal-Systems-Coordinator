@@ -1,6 +1,6 @@
 //! Device-local recovery and reporting for conflict copies.
 
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::{StateError, SyncSession};
 
@@ -43,28 +43,32 @@ pub struct ConflictCopy {
     pub copy_revision: Option<String>,
 }
 
+pub(crate) fn list_conflicts(connection: &Connection) -> Result<Vec<ConflictCopy>, StateError> {
+    let mut statement = connection.prepare(
+        "SELECT id, path, first_path, copy_path, suffix, content_hash, outgoing,
+                    staged IS NOT NULL, copy_revision
+             FROM conflict_copy ORDER BY id",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(ConflictCopy {
+            id: row.get(0)?,
+            path: row.get(1)?,
+            first_path: row.get(2)?,
+            copy_path: row.get(3)?,
+            suffix: row.get(4)?,
+            content_hash: row.get(5)?,
+            outgoing: row.get(6)?,
+            staged: row.get(7)?,
+            copy_revision: row.get(8)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 impl SyncSession<'_> {
     /// Return conflict records without loading the staged file contents.
     pub fn list_conflicts(&self) -> Result<Vec<ConflictCopy>, StateError> {
-        let mut statement = self.state.connection.prepare(
-            "SELECT id, path, first_path, copy_path, suffix, content_hash, outgoing,
-                    staged IS NOT NULL, copy_revision
-             FROM conflict_copy ORDER BY id",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok(ConflictCopy {
-                id: row.get(0)?,
-                path: row.get(1)?,
-                first_path: row.get(2)?,
-                copy_path: row.get(3)?,
-                suffix: row.get(4)?,
-                content_hash: row.get(5)?,
-                outgoing: row.get(6)?,
-                staged: row.get(7)?,
-                copy_revision: row.get(8)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        list_conflicts(&self.state.connection)
     }
 
     /// Persist the name and bytes together before any destination is modified.

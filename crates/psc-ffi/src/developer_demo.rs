@@ -18,13 +18,14 @@ use psc_core::sync::{
 };
 use psc_core::workspace::{AppProfile, open_workspace};
 use psc_folder::{FolderAdapter, FolderConfig, FolderPlatform};
-use psc_state::{IndexEntry, Scope, StateStore};
+use psc_state::{IndexEntry, Scope, StateInspection, StateStore};
 use time::{OffsetDateTime, SignedDuration};
 
 const APP_ID: &str = "psc-demo";
 const APP_NAME: &str = "Demo";
 const WORKSPACE_ID: &str = "e0d2578f-66e2-41a3-8684-397db07164b6";
 const NOTE: &str = "note.md";
+const STATE_FILE: &str = "state.sqlite";
 const FIRST_ID: &str = "92c39f48-c7ba-44f6-b2a6-bfdb7f37b6c7";
 const SECOND_ID: &str = "156897ff-661c-45de-a3a8-8e68fc590c2e";
 
@@ -150,7 +151,7 @@ impl Device {
         let content = root.join(APP_NAME);
         fs::create_dir_all(&content)?;
         let mut state = StateStore::open(
-            &root.join("state.sqlite"),
+            &root.join(STATE_FILE),
             Scope {
                 workspace_id,
                 app_id: APP_ID,
@@ -284,22 +285,13 @@ pub fn run() -> io::Result<DemoResult> {
 
     // Confirm the conflict survives closing and reopening the device's state.
     drop(first);
-    let mut first = Device::open(
-        first_root.path(),
-        &workspace.workspace_id,
-        FIRST_ID,
-        "First",
-        &settings,
-    )?;
-    let conflicts = first
-        .state
-        .try_sync()
-        .and_then(|session| session.list_conflicts())
+    let conflicts = StateInspection::open(&first_root.path().join(STATE_FILE))
+        .and_then(|mut database| database.conflicts())
         .map_err(checked_error)?;
     let [conflict] = conflicts.as_slice() else {
         return Err(io::Error::other("expected one persisted conflict"));
     };
-    for root in [&first.files.content, &second.files.content] {
+    for root in [first_root.path().join(APP_NAME), second.files.content] {
         if fs::read(root.join(NOTE))? != second_edit
             || fs::read(root.join(&conflict.copy_path))? != first_edit
         {

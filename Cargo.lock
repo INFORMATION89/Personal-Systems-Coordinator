@@ -316,6 +316,9 @@ name = "psc-cli"
 version = "0.1.0"
 dependencies = [
  "psc-ffi",
+ "psc-state",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -342,6 +345,7 @@ dependencies = [
  "psc-core",
  "psc-folder",
  "psc-state",
+ "serde_json",
  "tempfile",
  "time",
 ]
