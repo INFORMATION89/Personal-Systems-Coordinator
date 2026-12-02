@@ -12,7 +12,7 @@ Updated 2026-12-01. The owner approved [Design Freeze](docs/DECISIONS.md) on 202
 
 B6 can start now that B5 has merged. Implement [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarded destination recovery](docs/ARCHITECTURE.md#guarded-destination-writes). The offline scenarios cover retrying a recorded name that another writer takes and continuing to sync an unrelated file while an editor-save conflict is pending.
 
-The design leaves one filename case open for owner review. Device labels accept UTF-8, and a label containing a path separator, such as `Home/Mac`, needs a portable representation in the conflict filename. The approved naming pattern applies as written to filename-safe labels.
+The owner approved percent escapes for reserved characters in the filename's device-label segment. The naming fixture uses a label of `Home/Mac` and expects `Home%2FMac` in the filename.
 
 ## Phase A evidence
 

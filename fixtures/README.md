@@ -9,6 +9,7 @@ These offline scenarios record expected sync behavior. Validate them with `pytho
 | B5 competing first upload and interrupted download install | `create_race_matching_bytes`, `download_interrupted_before_install` |
 | B5 configured byte ceiling preserves both files and progress | `oversized_upload`, `oversized_download` |
 | Conflict naming, collision safety and convergence after interruption | `row_5_conflict_converges`, `conflict_copy_upload_interrupted`, `conflict_copy_checkpoint_interrupted`, `conflict_copy_name_taken_on_retry` |
+| Reserved characters in conflict filename labels | `conflict_copy_escapes_device_label` |
 | Rejected conditional write and reclassification | `stale_upload_conflict` |
 | A guarded download conflict persists through retry while other files sync | `local_edit_during_download` |
 | Destination races and interrupted folder deletion | `folder_delete_staging_race`, `folder_delete_recovery`, `folder_delete_recreated` |

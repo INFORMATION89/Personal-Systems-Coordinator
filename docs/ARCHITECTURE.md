@@ -237,7 +237,7 @@ When both sides changed the same file differently:
 - Both devices end up with both files. PSC reports the original and conflict-copy paths through `list_conflicts()`. Unresolved conflicts do not block sync for other files.
 - The consuming app presents both versions and lets the user keep the workspace version, use the conflict copy as the original, keep both as separate files, or decide later. Use ordinary edits, moves and explicit deletes to apply a choice. When replacing the original, save the chosen content before removing the conflict copy. If either version has changed since review, show the current versions before applying the choice.
 - V1 resolves conflicts at the whole-file level. Line-by-line and automatic merging are deferred.
-- The pattern is fixed by the format, so it is the same on every device and language. The device label comes from the host app.
+- The naming pattern is fixed across devices and languages. In the filename's device-label segment, replace each reserved ASCII character with `%HH` using uppercase hexadecimal. The reserved characters are ASCII controls U+0000 through U+001F and U+007F, plus percent, slash, backslash, colon, asterisk, question mark, double quote, less-than, greater-than, and vertical bar. Preserve every other character. For example, a label of `Home/Mac` produces `note (conflict Home%2FMac 2026-01-01 1200).md`. Device status and display use the original label.
 
 ### 5.4 Deletions and safety guards
 

@@ -1,6 +1,6 @@
 # Decision Register
 
-**Last updated:** 2026-11-30
+**Last updated:** 2026-12-01
 
 This register separates the direction already agreed in product discussions from technical questions that remain open. A research finding is not automatically a decision.
 
@@ -22,6 +22,7 @@ This register separates the direction already agreed in product discussions from
 | License (D6) | Apache-2.0 for PSC. Clean-room policy option B: code may be copied from permissively licensed projects (MIT, Apache-2.0, BSD and similar) with notices kept in THIRD_PARTY_NOTICES.md; never from copyleft, MPL or unclear sources. No formal two-step clean-room process | Agreed (2026-11-28) |
 | Repository (D7) | Public, open source, so users can see how their data is processed | Agreed (2026-11-28); the owner changes the visibility on GitHub |
 | File conflicts in v1 | PSC syncs both versions. The consuming app lets the user keep the workspace version, use the conflict copy, keep both, or decide later. Automatic merging is deferred. See ARCHITECTURE.md §5.3. | Agreed (2026-11-30) |
+| Device labels in conflict filenames | Apply uppercase percent escapes to filename-reserved characters in the device-label segment. Safe characters stay readable and device status displays the original label. See ARCHITECTURE.md §5.3. | Owner approved (2026-12-01) |
 | GitHub file size | 30,000,000 bytes (30 MB) per file on the GitHub route. | Owner approved (2026-11-30) |
 | Sync write and deletion recovery | Preserve both versions if replacement cannot be guarded. Commit GitHub removals with their records. On folders, journal and stage verified removals before publishing tombstones. Leave unverifiable removals pending. | Owner approved during R1 |
 | Design Freeze | The owner accepted the Phase A design, experiment evidence, specifications and offline scenarios after the R1 safeguards merged in PR #19. Phase B begins with B0. | Owner approved (2026-11-30) |
