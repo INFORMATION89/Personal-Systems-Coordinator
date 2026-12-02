@@ -4,7 +4,7 @@ use std::error::Error;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use oauth2::basic::{BasicClient, BasicErrorResponseType, BasicTokenResponse, BasicTokenType};
 use oauth2::{
@@ -59,20 +59,16 @@ impl Error for AuthError {}
 pub struct Credentials {
     access: AccessToken,
     refresh: Option<RefreshToken>,
-    expires_in: Option<Duration>,
+    expires_at: Option<u64>,
 }
 
 impl Credentials {
-    /// Restore credentials from the platform store.
-    pub fn from_stored(
-        access: String,
-        refresh: Option<String>,
-        expires_in: Option<Duration>,
-    ) -> Self {
+    /// Restore credentials and their original Unix-seconds expiry from the platform store.
+    pub fn from_stored(access: String, refresh: Option<String>, expires_at: Option<u64>) -> Self {
         Self {
             access: AccessToken::new(access),
             refresh: refresh.map(RefreshToken::new),
-            expires_in,
+            expires_at,
         }
     }
 
@@ -86,9 +82,9 @@ impl Credentials {
         self.refresh.as_ref().map(|token| token.secret().as_str())
     }
 
-    /// Expiration interval reported by the provider on receipt.
-    pub fn expires_in(&self) -> Option<Duration> {
-        self.expires_in
+    /// Access token expiry in Unix seconds, if the provider returned a lifetime.
+    pub fn expires_at(&self) -> Option<u64> {
+        self.expires_at
     }
 }
 
@@ -375,10 +371,19 @@ fn credentials(
     if token.token_type() != &BasicTokenType::Bearer || token.access_token().secret().is_empty() {
         return Err(AuthError::Provider);
     }
+    let expires_at = match token.expires_in() {
+        Some(lifetime) => {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| AuthError::Provider)?;
+            Some(now.saturating_add(lifetime).as_secs())
+        }
+        None => None,
+    };
     Ok(Credentials {
         access: token.access_token().clone(),
         refresh: token.refresh_token().or(old_refresh).cloned(),
-        expires_in: token.expires_in(),
+        expires_at,
     })
 }
 
@@ -459,6 +464,9 @@ fn basic_error(
         RequestTokenError::Request(error) => AuthError::Transport(error),
         RequestTokenError::ServerResponse(error) => match error.error() {
             BasicErrorResponseType::InvalidGrant => AuthError::Expired,
+            BasicErrorResponseType::Extension(code) if code == "bad_refresh_token" => {
+                AuthError::Expired
+            }
             _ => AuthError::Provider,
         },
         _ => AuthError::Provider,

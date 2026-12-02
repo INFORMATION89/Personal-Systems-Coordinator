@@ -479,3 +479,53 @@ async fn initializes_only_an_empty_repository_and_verifies_the_chosen_branch()
     }
     Ok(())
 }
+
+#[test]
+fn distinguishes_github_rate_limits_from_access_denied() {
+    let now = UNIX_EPOCH + std::time::Duration::from_millis(1_000_500);
+    let mut headers = HeaderMap::new();
+    let forbidden = StatusCode::FORBIDDEN;
+    let limited = |seconds| {
+        Some(RepositoryError::RateLimited {
+            retry_after_seconds: Some(seconds),
+        })
+    };
+
+    assert_eq!(
+        rate_limit(
+            forbidden,
+            &headers,
+            br#"{"message":"Resource not accessible"}"#,
+            now
+        ),
+        None
+    );
+    assert_eq!(
+        rate_limit(
+            forbidden,
+            &headers,
+            br#"{"message":"You have exceeded a secondary rate limit."}"#,
+            now
+        ),
+        limited(60)
+    );
+    assert_eq!(
+        rate_limit(StatusCode::TOO_MANY_REQUESTS, &headers, &[], now),
+        limited(60)
+    );
+
+    headers.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+    headers.insert("x-ratelimit-reset", HeaderValue::from_static("1040"));
+    assert_eq!(rate_limit(forbidden, &headers, &[], now), limited(40));
+    headers.insert(header::RETRY_AFTER, HeaderValue::from_static("55"));
+    assert_eq!(rate_limit(forbidden, &headers, &[], now), limited(55));
+    assert_eq!(
+        rate_limit(StatusCode::TOO_MANY_REQUESTS, &headers, &[], now),
+        limited(55)
+    );
+    headers.insert(
+        header::RETRY_AFTER,
+        HeaderValue::from_static("Thu, 01 Jan 1970 00:17:10 GMT"),
+    );
+    assert_eq!(rate_limit(forbidden, &headers, &[], now), limited(30));
+}

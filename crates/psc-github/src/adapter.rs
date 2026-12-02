@@ -588,6 +588,11 @@ fn adapter_error(error: RepositoryError) -> AdapterError {
             AdapterError::PermissionDenied
         }
         RepositoryError::Http(401) => AdapterError::AuthExpired,
+        RepositoryError::RateLimited {
+            retry_after_seconds,
+        } => AdapterError::RateLimited {
+            retry_after_seconds,
+        },
         RepositoryError::Http(429) => AdapterError::RateLimited {
             retry_after_seconds: None,
         },

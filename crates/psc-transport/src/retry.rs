@@ -41,7 +41,8 @@ pub(super) fn delay(
     (delay <= max_wait).then_some(delay)
 }
 
-pub(super) fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+/// Parse an HTTP Retry-After value as a delay from the supplied clock.
+pub fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
         // A numeric delay beyond the representable range must not become a short retry.
         return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));

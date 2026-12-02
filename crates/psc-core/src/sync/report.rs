@@ -215,8 +215,8 @@ impl SyncRun<'_> {
             remote.start_batch();
         }
         let mut result = reconcile(session, local, remote, settings, self, batch.as_mut()).await;
+        let mut published = false;
         if let Some(batch) = batch {
-            let mut published = false;
             result = async {
                 let mut progress = result?;
                 if self.report.incomplete_listing {
@@ -225,7 +225,6 @@ impl SyncRun<'_> {
                 self.check()?;
                 progress.checkpoint = Some(remote.commit_batch().await?);
                 published = true;
-                self.check()?;
                 // The provider now has the copy. If SQLite progress fails, the
                 // recorded copy revision can reconstruct its base on retry.
                 for conflict in batch.outgoing_conflicts {
@@ -244,7 +243,11 @@ impl SyncRun<'_> {
         let pending = self.read_pending(session);
         let progress = result?;
         pending?;
-        self.check()?;
+        // A successful remote commit must reach the local checkpoint even if
+        // cancellation or the time budget elapsed during publication.
+        if !published {
+            self.check()?;
+        }
         Ok(progress)
     }
 

@@ -220,7 +220,7 @@ What "PSC can give the information needed to other apps" means in v1:
 9. **Advance the base and checkpoint only after everything above is durably done.** A crash at any point leaves a state the next cycle can safely resume from.
 10. Release the lock and publish a sync report (counts, conflicts, errors, next suggested sync time).
 
-The host app decides **when** to sync: on app start, after edits (debounced), on a timer while open, and when the operating system allows background work. PSC accepts a time budget and a cancellation token.
+The host app decides **when** to sync: on app start, after edits (debounced), on a timer while open, and when the operating system allows background work. PSC accepts a time budget and a cancellation token. If a remote batch commit succeeds, PSC records its checkpoint and completes conflict-copy bookkeeping even when cancellation or the budget became due during publication.
 
 #### Guarded destination writes
 
