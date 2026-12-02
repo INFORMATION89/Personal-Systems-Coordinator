@@ -1045,6 +1045,13 @@ version = "0.1.0"
 [[package]]
 name = "psc-github"
 version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "psc-transport",
+ "serde",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "psc-state"

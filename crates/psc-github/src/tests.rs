@@ -1,0 +1,426 @@
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+use serde_json::json;
+
+use super::*;
+
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ROOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SUBTREE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const PREVIOUS: &str = "dddddddddddddddddddddddddddddddddddddddd";
+const BLOB: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+struct Recorded(Mutex<VecDeque<(String, StatusCode, String)>>);
+
+impl Recorded {
+    fn new(responses: impl IntoIterator<Item = (String, StatusCode, String)>) -> Self {
+        Self(Mutex::new(responses.into_iter().collect()))
+    }
+
+    fn complete(&self) -> Result<(), RepositoryError> {
+        assert!(
+            self.0
+                .lock()
+                .map_err(|_| RepositoryError::Incomplete)?
+                .is_empty()
+        );
+        Ok(())
+    }
+}
+
+impl Transport for Recorded {
+    async fn send(
+        &self,
+        request: Request,
+        _: u64,
+    ) -> Result<(StatusCode, Vec<u8>), RepositoryError> {
+        let (path, status, body) = self
+            .0
+            .lock()
+            .map_err(|_| RepositoryError::Incomplete)?
+            .pop_front()
+            .ok_or(RepositoryError::Incomplete)?;
+        let query = request
+            .url()
+            .query()
+            .map_or(String::new(), |query| format!("?{query}"));
+        assert_eq!(format!("{}{query}", request.url().path()), path);
+        assert_eq!(request.method(), Method::GET);
+        assert_eq!(
+            request.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("no-cache"))
+        );
+        assert!(request.headers()[header::AUTHORIZATION].is_sensitive());
+        Ok((status, body.into_bytes()))
+    }
+}
+
+pub(super) fn selected() -> Result<Repository, RepositoryError> {
+    Repository::new(
+        RepositoryConfig {
+            owner: "sample-owner".into(),
+            name: "sample-notes".into(),
+            branch: "devices/sample".into(),
+            user_agent: "PSC synthetic tests".into(),
+            max_response_bytes: 100_000,
+            max_file_bytes: 64_000,
+        },
+        "synthetic-credential",
+    )
+}
+
+fn response(path: &str, content: &str) -> (String, StatusCode, String) {
+    (
+        format!("/repos/sample-owner/sample-notes{path}"),
+        StatusCode::OK,
+        content.into(),
+    )
+}
+
+pub(super) fn start_snapshot() -> [(String, StatusCode, String); 3] {
+    [
+        response("", include_str!("fixtures/private-repository.json")),
+        response(
+            "/git/ref/heads/devices/sample",
+            &json!({
+                "ref": "refs/heads/devices/sample", "object": {"sha":HEAD}
+            })
+            .to_string(),
+        ),
+        response(
+            &format!("/git/commits/{HEAD}"),
+            &json!({
+                "sha":HEAD, "tree":{"sha":ROOT}
+            })
+            .to_string(),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_truncated_tree_is_replaced_by_a_complete_walk_at_the_pinned_revision()
+-> Result<(), RepositoryError> {
+    let transport = Recorded::new(start_snapshot().into_iter().chain([
+        response(
+            &format!("/git/trees/{ROOT}?recursive=1"),
+            include_str!("fixtures/truncated-root.json"),
+        ),
+        response(
+            &format!("/git/trees/{ROOT}"),
+            include_str!("fixtures/root.json"),
+        ),
+        response(
+            &format!("/git/trees/{SUBTREE}"),
+            include_str!("fixtures/notes.json"),
+        ),
+    ]));
+    let snapshot = selected()?.snapshot(&transport).await?;
+    assert_eq!(snapshot.commit, HEAD);
+    assert_eq!(snapshot.tree, ROOT);
+    assert_eq!(
+        snapshot
+            .files
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["README.md", "notes/note.md"]
+    );
+    assert_eq!(snapshot.files["notes/note.md"].sha, BLOB);
+    assert_eq!(
+        snapshot.unavailable,
+        BTreeSet::from(["notes/link.md".into()])
+    );
+    transport.complete()
+}
+
+#[tokio::test]
+async fn an_incomplete_subtree_cannot_become_a_snapshot() -> Result<(), RepositoryError> {
+    let transport = Recorded::new(
+        start_snapshot().into_iter().chain([
+            response(
+                &format!("/git/trees/{ROOT}?recursive=1"),
+                include_str!("fixtures/truncated-root.json"),
+            ),
+            response(
+                &format!("/git/trees/{ROOT}"),
+                include_str!("fixtures/root.json"),
+            ),
+            response(
+                &format!("/git/trees/{SUBTREE}"),
+                &json!({
+                    "sha":SUBTREE,"truncated":true,"tree":[]
+                })
+                .to_string(),
+            ),
+        ]),
+    );
+    assert_eq!(
+        selected()?.snapshot(&transport).await,
+        Err(RepositoryError::Incomplete)
+    );
+    transport.complete()
+}
+
+#[tokio::test]
+async fn public_or_read_only_repositories_never_get_a_branch_read() -> Result<(), RepositoryError> {
+    for body in [
+        r#"{"id":1700,"private":false,"permissions":{"push":true}}"#,
+        r#"{"id":1700,"private":true,"permissions":{"push":false}}"#,
+        r#"{"id":1700,"private":true}"#,
+    ] {
+        let transport = Recorded::new([response("", body)]);
+        assert_eq!(
+            selected()?.snapshot(&transport).await,
+            Err(RepositoryError::RepositoryNotWritablePrivate)
+        );
+        transport.complete()?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_capped_or_non_descendant_comparison_requires_a_full_walk() -> Result<(), RepositoryError>
+{
+    let repo = selected()?;
+    for (files, status) in [
+        (
+            (0..COMPARE_FILE_LIMIT)
+                .map(|i| json!({"filename":format!("notes/{i}.md"),"status":"modified"}))
+                .collect::<Vec<_>>(),
+            "ahead",
+        ),
+        (vec![], "diverged"),
+        (
+            vec![json!({"filename":"renamed.md","status":"renamed"})],
+            "ahead",
+        ),
+    ] {
+        let transport = Recorded::new([response(&format!("/compare/{PREVIOUS}...{HEAD}"), &json!({
+            "status":status, "base_commit":{"sha":PREVIOUS}, "merge_base_commit":{"sha":PREVIOUS}, "files":files
+        }).to_string())]);
+        assert_eq!(
+            repo.changed_paths(&transport, PREVIOUS, HEAD).await?,
+            ChangeSet::FullSnapshotRequired
+        );
+        transport.complete()?;
+    }
+    let transport = Recorded::new([response(
+        &format!("/compare/{PREVIOUS}...{HEAD}"),
+        &json!({
+            "status":"ahead", "base_commit":{"sha":PREVIOUS}, "merge_base_commit":{"sha":PREVIOUS},
+            "files":[{"filename":"renamed.md","status":"renamed","previous_filename":"old.md"}]
+        })
+        .to_string(),
+    )]);
+    assert_eq!(
+        repo.changed_paths(&transport, PREVIOUS, HEAD).await?,
+        ChangeSet::Paths(BTreeSet::from(["renamed.md".into(), "old.md".into()])),
+    );
+    transport.complete()
+}
+
+#[tokio::test]
+async fn reads_wrapped_blob_content_and_rejects_oversized_content() -> Result<(), RepositoryError> {
+    let repo = selected()?;
+    let path = format!("/git/blobs/{BLOB}");
+    let bytes =
+        json!({"sha":BLOB,"size":4,"encoding":"base64","content":"bm90\nZQ==\n"}).to_string();
+    let transport = Recorded::new([response(&path, &bytes), response(&path, &bytes)]);
+    assert_eq!(repo.read_blob(&transport, BLOB, 4).await?, b"note");
+    assert_eq!(
+        repo.read_blob(&transport, BLOB, 3).await,
+        Err(RepositoryError::BlobTooLarge)
+    );
+    transport.complete()
+}
+
+struct Exchange {
+    method: Method,
+    path: String,
+    body: Option<serde_json::Value>,
+    status: StatusCode,
+    response: serde_json::Value,
+}
+
+struct Batch(Mutex<VecDeque<Exchange>>);
+
+impl Transport for Batch {
+    async fn send(
+        &self,
+        request: Request,
+        _: u64,
+    ) -> Result<(StatusCode, Vec<u8>), RepositoryError> {
+        let expected = self
+            .0
+            .lock()
+            .map_err(|_| RepositoryError::Incomplete)?
+            .pop_front()
+            .ok_or(RepositoryError::Incomplete)?;
+        assert_eq!(request.method(), &expected.method);
+        assert_eq!(
+            request.url().path(),
+            format!("/repos/sample-owner/sample-notes{}", expected.path)
+        );
+        let body = request
+            .body()
+            .and_then(psc_transport::Body::as_bytes)
+            .map(serde_json::from_slice::<serde_json::Value>)
+            .transpose()
+            .map_err(|_| RepositoryError::Incomplete)?;
+        assert_eq!(body, expected.body);
+        Ok((expected.status, expected.response.to_string().into_bytes()))
+    }
+}
+
+fn observed() -> Snapshot {
+    Snapshot {
+        repository_id: 1700,
+        branch: "devices/sample".into(),
+        commit: HEAD.into(),
+        tree: ROOT.into(),
+        files: BTreeMap::from([(
+            "old.md".into(),
+            BlobEntry {
+                sha: BLOB.into(),
+                mode: "100644".into(),
+            },
+        )]),
+        unavailable: BTreeSet::new(),
+    }
+}
+
+fn ref_body(sha: &str) -> serde_json::Value {
+    json!({"ref":"refs/heads/devices/sample","object":{"sha":sha}})
+}
+
+fn repo_info() -> Exchange {
+    Exchange {
+        method: Method::GET,
+        path: String::new(),
+        body: None,
+        status: StatusCode::OK,
+        response: json!({"id":1700,"private":true,"permissions":{"push":true}}),
+    }
+}
+
+fn ref_read(sha: &str) -> Exchange {
+    Exchange {
+        method: Method::GET,
+        path: "/git/ref/heads/devices/sample".into(),
+        body: None,
+        status: StatusCode::OK,
+        response: ref_body(sha),
+    }
+}
+
+fn candidate() -> [Exchange; 6] {
+    [
+        repo_info(),
+        ref_read(HEAD),
+        Exchange {
+            method: Method::POST,
+            path: "/git/blobs".into(),
+            body: Some(json!({"content":"bm90ZQ==","encoding":"base64"})),
+            status: StatusCode::CREATED,
+            response: json!({"sha":BLOB}),
+        },
+        Exchange {
+            method: Method::POST,
+            path: "/git/trees".into(),
+            body: Some(json!({"base_tree":ROOT,"tree":[
+                {"path":"new.md","mode":"100644","type":"blob","sha":BLOB},
+                {"path":"old.md","mode":"100644","type":"blob","sha":null}
+            ]})),
+            status: StatusCode::CREATED,
+            response: json!({"sha":SUBTREE}),
+        },
+        Exchange {
+            method: Method::POST,
+            path: "/git/commits".into(),
+            body: Some(json!({"tree":SUBTREE,"parents":[HEAD],"message":"Synthetic cycle"})),
+            status: StatusCode::CREATED,
+            response: json!({"sha":PREVIOUS}),
+        },
+        ref_read(HEAD),
+    ]
+}
+
+#[tokio::test]
+async fn publishes_one_non_force_commit_or_preserves_a_concurrent_winner()
+-> Result<(), RepositoryError> {
+    let repo = selected()?;
+    let changes = [
+        Change::Put {
+            path: "new.md",
+            expected: None,
+            bytes: b"note",
+        },
+        Change::Remove {
+            path: "old.md",
+            expected: BLOB,
+        },
+    ];
+    for status in [StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY] {
+        let mut plan: VecDeque<_> = candidate().into();
+        plan.push_back(Exchange {
+            method: Method::PATCH,
+            path: "/git/refs/heads/devices/sample".into(),
+            body: Some(json!({"sha":PREVIOUS,"force":false})),
+            status,
+            response: ref_body(PREVIOUS),
+        });
+        if status != StatusCode::OK {
+            plan.push_back(ref_read(ROOT));
+        }
+        let transport = Batch(Mutex::new(plan));
+        let result = repo
+            .publish(&transport, &observed(), &changes, "Synthetic cycle")
+            .await;
+        if status == StatusCode::OK {
+            assert_eq!(result?, PREVIOUS);
+        } else {
+            assert_eq!(result, Err(RepositoryError::StaleObservation));
+        }
+        assert!(
+            transport
+                .0
+                .lock()
+                .map_err(|_| RepositoryError::Incomplete)?
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_branch_and_stale_file_guards_stop_before_any_write() -> Result<(), RepositoryError> {
+    let repo = selected()?;
+    let transport = Batch(Mutex::new([repo_info(), ref_read(ROOT)].into()));
+    let changes = [Change::Remove {
+        path: "old.md",
+        expected: BLOB,
+    }];
+    assert_eq!(
+        repo.publish(&transport, &observed(), &changes, "Synthetic cycle")
+            .await,
+        Err(RepositoryError::StaleObservation),
+    );
+    assert!(
+        transport
+            .0
+            .lock()
+            .map_err(|_| RepositoryError::Incomplete)?
+            .is_empty()
+    );
+    let changes = [Change::Remove {
+        path: "old.md",
+        expected: ROOT,
+    }];
+    assert_eq!(
+        repo.publish(&transport, &observed(), &changes, "Synthetic cycle")
+            .await,
+        Err(RepositoryError::StaleObservation),
+    );
+    Ok(())
+}

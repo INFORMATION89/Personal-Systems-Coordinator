@@ -1,0 +1,230 @@
+//! Build one commit on the observed tip and never force-update a branch.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::*;
+
+/// An explicit guarded change to a regular file.
+pub enum Change<'a> {
+    /// Create a missing path or replace the observed blob.
+    Put {
+        /// Repository-relative path.
+        path: &'a str,
+        /// Previously recorded Git blob ID, or None for creation.
+        expected: Option<&'a str>,
+        /// New file bytes.
+        bytes: &'a [u8],
+    },
+    /// Remove one observed regular-file version.
+    Remove {
+        /// Repository-relative path.
+        path: &'a str,
+        /// Previously recorded Git blob ID.
+        expected: &'a str,
+    },
+}
+
+impl Change<'_> {
+    fn guard(&self) -> (&str, Option<&str>) {
+        match self {
+            Self::Put { path, expected, .. } => (path, *expected),
+            Self::Remove { path, expected } => (path, Some(expected)),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct TreeEdit<'a> {
+    path: &'a str,
+    mode: &'a str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    sha: Option<String>,
+}
+
+impl Repository {
+    pub(super) async fn publish(
+        &self,
+        transport: &impl Transport,
+        snapshot: &Snapshot,
+        changes: &[Change<'_>],
+        message: &str,
+    ) -> Result<String, RepositoryError> {
+        if snapshot.branch != self.branch || message.trim().is_empty() {
+            return Err(RepositoryError::Configuration);
+        }
+        let changes = guarded_changes(snapshot, changes)?;
+        if changes.values().any(|change| {
+            matches!(change, Change::Put { bytes, .. } if bytes.len() as u64 > self.max_file_bytes)
+        }) {
+            return Err(RepositoryError::BlobTooLarge);
+        }
+        if self.repository_id(transport).await? != snapshot.repository_id
+            || self.tip(transport).await? != snapshot.commit
+        {
+            return Err(RepositoryError::StaleObservation);
+        }
+        let mut edits = Vec::new();
+        for (path, change) in changes {
+            let mode = snapshot
+                .files
+                .get(path)
+                .map_or("100644", |entry| &entry.mode);
+            let sha = match change {
+                Change::Put { bytes, .. } => {
+                    let response: GitId = self
+                        .write(
+                            transport,
+                            Method::POST,
+                            ["git", "blobs"],
+                            json!({"content": STANDARD.encode(bytes), "encoding": "base64"}),
+                            StatusCode::CREATED,
+                        )
+                        .await?;
+                    Some(checked_sha(response.sha)?)
+                }
+                Change::Remove { .. } => None,
+            };
+            if sha.as_ref() != snapshot.files.get(path).map(|entry| &entry.sha) {
+                edits.push(TreeEdit {
+                    path,
+                    mode,
+                    kind: "blob",
+                    sha,
+                });
+            }
+        }
+        if edits.is_empty() {
+            return Ok(snapshot.commit.clone());
+        }
+        let tree: GitId = self
+            .write(
+                transport,
+                Method::POST,
+                ["git", "trees"],
+                json!({"base_tree": snapshot.tree, "tree": edits}),
+                StatusCode::CREATED,
+            )
+            .await?;
+        let tree = checked_sha(tree.sha)?;
+        if tree == snapshot.tree {
+            return Err(RepositoryError::Incomplete);
+        }
+        let commit: GitId = self
+            .write(
+                transport,
+                Method::POST,
+                ["git", "commits"],
+                json!({"message": message, "tree":tree, "parents":[snapshot.commit]}),
+                StatusCode::CREATED,
+            )
+            .await?;
+        let commit = checked_sha(commit.sha)?;
+
+        // Check again after preparing the commit. The provider still has to reject
+        // a divergent concurrent update to the reference.
+        if self.tip(transport).await? != snapshot.commit {
+            return Err(RepositoryError::StaleObservation);
+        }
+        let published: Reference = match self
+            .write(
+                transport,
+                Method::PATCH,
+                ["git", "refs", "heads"]
+                    .into_iter()
+                    .chain(self.branch.split('/')),
+                json!({"sha":commit, "force":false}),
+                StatusCode::OK,
+            )
+            .await
+        {
+            Err(RepositoryError::Http(409 | 422))
+                if self.tip(transport).await? != snapshot.commit =>
+            {
+                return Err(RepositoryError::StaleObservation);
+            }
+            result => result?,
+        };
+        if published.reference != format!("refs/heads/{}", self.branch)
+            || published.object.sha != commit
+        {
+            return Err(RepositoryError::Incomplete);
+        }
+        Ok(commit)
+    }
+
+    async fn write<'a, T: DeserializeOwned>(
+        &self,
+        transport: &impl Transport,
+        method: Method,
+        segments: impl IntoIterator<Item = &'a str>,
+        body: Value,
+        success: StatusCode,
+    ) -> Result<T, RepositoryError> {
+        let mut url = self.endpoint.clone();
+        url.path_segments_mut()
+            .map_err(|()| RepositoryError::Configuration)?
+            .extend(segments);
+        let mut request = Request::new(method, url);
+        *request.headers_mut() = self.headers.clone();
+        request.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        *request.body_mut() = Some(psc_transport::Body::from(body.to_string()));
+        let (status, body) = transport.send(request, self.max_response_bytes).await?;
+        if status != success {
+            return Err(RepositoryError::Http(status.as_u16()));
+        }
+        serde_json::from_slice(&body).map_err(|_| RepositoryError::Incomplete)
+    }
+}
+
+fn guarded_changes<'a>(
+    snapshot: &Snapshot,
+    changes: &'a [Change<'a>],
+) -> Result<BTreeMap<&'a str, &'a Change<'a>>, RepositoryError> {
+    let mut planned = BTreeMap::new();
+    for change in changes {
+        let (path, expected) = change.guard();
+        if !valid_path(path) || planned.insert(path, change).is_some() {
+            return Err(RepositoryError::Configuration);
+        }
+        if snapshot.files.get(path).map(|entry| entry.sha.as_str()) != expected
+            || snapshot.unavailable.contains(path)
+        {
+            return Err(RepositoryError::StaleObservation);
+        }
+        // A file mutation must not replace a directory or traverse an existing
+        // regular file, symlink, or submodule.
+        let prefix = format!("{path}/");
+        if snapshot
+            .files
+            .range(prefix.clone()..)
+            .next()
+            .is_some_and(|(found, _)| found.starts_with(&prefix))
+            || snapshot
+                .unavailable
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|found| found.starts_with(&prefix))
+            || path.match_indices('/').any(|(index, _)| {
+                snapshot.files.contains_key(&path[..index])
+                    || snapshot.unavailable.contains(&path[..index])
+            })
+        {
+            return Err(RepositoryError::StaleObservation);
+        }
+    }
+    if planned.keys().any(|path| {
+        path.match_indices('/')
+            .any(|(index, _)| planned.contains_key(&path[..index]))
+    }) {
+        return Err(RepositoryError::Configuration);
+    }
+    Ok(planned)
+}
