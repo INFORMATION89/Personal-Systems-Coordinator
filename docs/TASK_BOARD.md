@@ -50,5 +50,9 @@
 | B11 | Standalone folder CLI and scripted two-folder demo | C | In progress | Demo and state inspection merged. Folder init, connect and sync need safe host coordination. | #37 |
 | B12 | HTTP client, retry limits, timeouts and redacted diagnostics | S (Codex, owner-authorized) | In review | Transport review and CI | #38 |
 | B13 | Browser PKCE, GitHub device sign-in and credential store interface | S (Codex, owner-authorized) | In review | Offline sign-in tests and B12 | #39 |
+| B14 | GitHub adapter with guarded commits | S (Codex, owner-authorized) | In progress | Recorded reads, bootstrap and guarded commits. Engine integration and live validation pending. | #40 |
+| B15 | WebDAV adapter | S | Waiting | Version 1.1, after the first release | — |
+| B16 | Google Drive adapter | S | Waiting | Version 1.1 and Drive safety checks | — |
+| B17 | CLI route binding, connect and disconnect | S | Waiting | B14 engine integration | — |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
