@@ -12,7 +12,7 @@ Updated 2026-12-01. The owner approved [Design Freeze](docs/DECISIONS.md) on 202
 
 B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarded destination recovery](docs/ARCHITECTURE.md#guarded-destination-writes). Its implementation merged into the preparation branch in [PR #30](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/30).
 
-B7 covers [confirmed deletions and recovery](docs/ARCHITECTURE.md#54-deletions-and-safety-guards). Run its offline cases for explicit tombstones, concurrent edits, mass-deletion confirmation, expired records, and guarded recovery.
+B7 is in [PR #32](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/32). It implements [confirmed deletions and recovery](docs/ARCHITECTURE.md#54-deletions-and-safety-guards). Review [PR #31](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/31), which brings B6 into main, before reviewing B7. B8 covers workspace format and version handling.
 
 ## Phase A evidence
 
