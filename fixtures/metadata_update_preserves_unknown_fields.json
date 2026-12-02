@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "id": "metadata_update_preserves_unknown_fields",
+  "title": "Compatible registry and status updates preserve unknown fields",
+  "covers": [
+    "ARCHITECTURE §3",
+    "RULES §5.7"
+  ],
+  "initial_state": {
+    "clock": "2026-01-01T12:00:00Z",
+    "route": "memory",
+    "remote_files": {
+      "notes/a.md": {
+        "content": "base",
+        "revision": "r1"
+      }
+    },
+    "devices": {
+      "mac": {
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "local_files": {
+          "notes/a.md": "local edit"
+        },
+        "base_state": {
+          "notes/a.md": {
+            "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
+            "revision": "r1"
+          }
+        },
+        "checkpoint": "before-format"
+      }
+    },
+    "remote_metadata": {
+      "PSC/workspace.json": {
+        "format": 1,
+        "min_reader_format": 1,
+        "future_extension": {
+          "enabled": true
+        },
+        "workspace_id": "04e1d088-aa61-4f06-aa69-ff36909f2925",
+        "created_at": "2026-01-01T12:00:00Z",
+        "created_by_app": "commonplace"
+      },
+      "PSC/apps/commonplace.json": {
+        "format": 2,
+        "min_reader_format": 1,
+        "app_id": "commonplace",
+        "display_name": "Old name",
+        "folder": "Commonplace",
+        "app_format": 3,
+        "published": [
+          {
+            "path": "notes/index.json",
+            "readers": [
+              "solstice"
+            ],
+            "future_rule": {
+              "priority": 2
+            }
+          }
+        ],
+        "future_registry": [
+          {
+            "limit": 9007199254740993
+          }
+        ]
+      },
+      "PSC/devices/cfe12d45-9a02-430a-8b1c-92a8c167bb01/commonplace.json": {
+        "format": 2,
+        "min_reader_format": 1,
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Old label",
+        "platform": "macos",
+        "app_version": "0.9.0",
+        "psc_version": "0.0.0",
+        "last_sync_at": "2026-01-01T11:00:00Z",
+        "future_capability": {
+          "share": false
+        }
+      }
+    }
+  },
+  "operations": [
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
+    }
+  ],
+  "expected": {
+    "remote_metadata": {
+      "PSC/workspace.json": {
+        "format": 1,
+        "min_reader_format": 1,
+        "future_extension": {
+          "enabled": true
+        },
+        "workspace_id": "04e1d088-aa61-4f06-aa69-ff36909f2925",
+        "created_at": "2026-01-01T12:00:00Z",
+        "created_by_app": "commonplace"
+      },
+      "PSC/apps/commonplace.json": {
+        "format": 2,
+        "min_reader_format": 1,
+        "app_id": "commonplace",
+        "display_name": "Commonplace",
+        "folder": "Commonplace",
+        "app_format": 3,
+        "published": [
+          {
+            "path": "notes/index.json",
+            "readers": [
+              "solstice"
+            ],
+            "future_rule": {
+              "priority": 2
+            }
+          }
+        ],
+        "future_registry": [
+          {
+            "limit": 9007199254740993
+          }
+        ]
+      },
+      "PSC/devices/cfe12d45-9a02-430a-8b1c-92a8c167bb01/commonplace.json": {
+        "format": 2,
+        "min_reader_format": 1,
+        "device_id": "cfe12d45-9a02-430a-8b1c-92a8c167bb01",
+        "label": "Mac",
+        "platform": "macos",
+        "app_version": "1.0.0",
+        "psc_version": "0.1.0",
+        "last_sync_at": "2026-01-01T12:00:00Z",
+        "future_capability": {
+          "share": false
+        }
+      }
+    },
+    "remote_files": {
+      "notes/a.md": {
+        "content": "local edit"
+      }
+    },
+    "devices": {
+      "mac": {
+        "local_files": {
+          "notes/a.md": "local edit"
+        },
+        "last_error": null
+      }
+    },
+    "adapter_action_counts": {
+      "put": 1,
+      "delete": 0
+    },
+    "invariants": [
+      "unknown_metadata_preserved"
+    ]
+  }
+}

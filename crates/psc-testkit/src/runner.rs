@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
@@ -12,12 +13,18 @@ use psc_adapter::{AdapterError, DeletionRecord};
 use psc_core::config::Settings;
 use psc_core::scanner::ScanResult;
 use psc_core::sync::{self, ConflictContext, LocalFiles, SyncError, content_hash};
+use psc_core::workspace::{self, AppProfile};
 use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, Snapshot, StateStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, SignedDuration};
 
 use crate::{Scenario, ScenarioEnvironment};
+
+const WORKSPACE_ID: &str = "04e1d088-aa61-4f06-aa69-ff36909f2925";
+const APP_ID: &str = "commonplace";
+const APP_NAME: &str = "Commonplace";
+const HOST_APP_VERSION: &str = "1.0.0";
 
 pub(crate) fn supports(id: &str) -> bool {
     matches!(
@@ -63,6 +70,10 @@ pub(crate) fn supports(id: &str) -> bool {
             | "guard_batch_changed_after_confirmation"
             | "folder_delete_recreated_same_bytes"
             | "incoming_delete_checkpoint_interrupted"
+            | "newer_format_refuses_writes"
+            | "newer_registry_refuses_writes"
+            | "newer_device_refuses_writes"
+            | "metadata_update_preserves_unknown_fields"
     )
 }
 
@@ -70,12 +81,18 @@ pub(crate) fn supports(id: &str) -> bool {
 struct InitialDevice {
     device_id: String,
     label: String,
+    #[serde(default = "default_platform")]
+    platform: String,
     #[serde(default)]
     local_files: BTreeMap<String, String>,
     #[serde(default)]
     base_state: BTreeMap<String, FixtureBase>,
     checkpoint: Option<String>,
     last_sync_at: Option<String>,
+}
+
+fn default_platform() -> String {
+    "macos".into()
 }
 
 #[derive(Deserialize)]
@@ -136,6 +153,7 @@ struct Device {
     store: StateStore,
     database: PathBuf,
     label: String,
+    platform: String,
     last_error: Value,
     failed_sync: bool,
 }
@@ -252,12 +270,39 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
     if scenario.initial_state.route.as_deref() == Some("folder") {
         environment.remote.use_journaled_removals();
     }
+    let settings = fixture_settings(scenario)?;
+    let metadata = scenario
+        .initial_state
+        .remote_metadata
+        .iter()
+        .map(|(path, value)| Ok((path.clone(), serde_json::to_vec(value)?)))
+        .collect::<serde_json::Result<BTreeMap<_, _>>>()?;
+    environment.remote = environment.remote.seed_metadata(metadata);
+    let marker_path = format!("{}/workspace.json", settings.psc_metadata_dir_name);
+    let workspace_id =
+        if let Some(marker) = scenario.initial_state.remote_metadata.get(&marker_path) {
+            marker
+                .get("workspace_id")
+                .and_then(Value::as_str)
+                .unwrap_or(WORKSPACE_ID)
+                .to_owned()
+        } else {
+            complete(workspace::open_workspace(
+                &mut environment.remote,
+                &settings,
+                WORKSPACE_ID,
+                APP_ID,
+                environment.clock.now(),
+            ))?
+            .map_err(|error| invalid(format!("workspace setup failed: {error:?}")))?
+            .workspace_id
+        };
     let temp = tempfile::tempdir()?;
     let mut devices = BTreeMap::new();
     for (slot, (name, initial)) in scenario.initial_state.devices.iter().enumerate() {
         let initial: InitialDevice = serde_json::from_value(initial.clone())?;
         let database = temp.path().join(slot.to_string());
-        let mut store = StateStore::open(&database, scope(scenario), &initial.device_id)
+        let mut store = StateStore::open(&database, scope(&workspace_id), &initial.device_id)
             .map_err(io::Error::other)?;
         store
             .try_sync()
@@ -302,12 +347,12 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                 store,
                 database,
                 label: initial.label,
+                platform: initial.platform,
                 last_error: Value::Null,
                 failed_sync: false,
             },
         );
     }
-    let settings = fixture_settings(scenario)?;
     for operation in &scenario.operations {
         match serde_json::from_value(operation.clone())? {
             Operation::LocalWrite {
@@ -370,7 +415,7 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                 ))?;
                 if matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted))) {
                     device.store =
-                        StateStore::open(&device.database, scope(scenario), &before.device_id)
+                        StateStore::open(&device.database, scope(&workspace_id), &before.device_id)
                             .map_err(io::Error::other)?;
                 }
                 let after = device.store.snapshot().map_err(io::Error::other)?;
@@ -401,10 +446,10 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
     assert_outcomes(scenario, &mut devices, &environment.remote)
 }
 
-fn scope(scenario: &Scenario) -> Scope<'_> {
+fn scope(workspace_id: &str) -> Scope<'_> {
     Scope {
-        workspace_id: &scenario.id,
-        app_id: env!("CARGO_PKG_NAME"),
+        workspace_id,
+        app_id: APP_ID,
     }
 }
 
@@ -446,20 +491,42 @@ async fn sync_once(
     checkpoint_fault: bool,
 ) -> Result<(), SyncError> {
     let mut session = device.store.try_sync()?;
+    let profile = AppProfile {
+        display_name: APP_NAME,
+        folder: APP_NAME,
+        app_format: NonZeroU32::MIN,
+        app_version: HOST_APP_VERSION,
+        platform: &device.platform,
+    };
     let context = ConflictContext {
         device_label: &device.label,
         now,
     };
     if checkpoint_fault {
-        let progress =
-            sync::reconcile(&mut session, &mut device.files, remote, settings, context).await?;
+        let progress = sync::reconcile(
+            &mut session,
+            &mut device.files,
+            remote,
+            settings,
+            context,
+            &profile,
+        )
+        .await?;
         if let Some(fault) = remote.before_action(Action::Checkpoint, None) {
             return interrupted(fault);
         }
         session.commit_progress(&progress)?;
         Ok(())
     } else {
-        sync::sync(&mut session, &mut device.files, remote, settings, context).await
+        sync::sync(
+            &mut session,
+            &mut device.files,
+            remote,
+            settings,
+            context,
+            &profile,
+        )
+        .await
     }
 }
 
@@ -484,6 +551,15 @@ fn assert_outcomes(
                         .get_mut(name.as_str())
                         .ok_or_else(|| invalid("unknown expected device"))?;
                     assert_device(device, expected)?;
+                }
+            }
+            "remote_metadata" => {
+                for (path, record) in object(expected)? {
+                    let bytes = remote
+                        .metadata_files()
+                        .get(path)
+                        .ok_or_else(|| invalid("expected metadata file missing"))?;
+                    equal(path, record, &serde_json::from_slice(bytes)?)?;
                 }
             }
             "tombstones_count" => equal(field, expected, &json!(remote.deletion_records().len()))?,
@@ -512,6 +588,13 @@ fn assert_outcomes(
                                 || !scenario.expected.contains_key("devices")
                             {
                                 return Err(invalid("invariant needs exact file maps"));
+                            }
+                        }
+                        Some("unknown_metadata_preserved") => {
+                            if !scenario.expected.contains_key("remote_metadata") {
+                                return Err(invalid(
+                                    "metadata preservation needs explicit assertions",
+                                ));
                             }
                         }
                         Some("checkpoint_not_advanced_on_error") => {

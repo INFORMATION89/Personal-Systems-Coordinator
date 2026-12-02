@@ -42,10 +42,7 @@ impl HostConfig {
             ("app_display_name", !self.app_display_name.is_empty()),
             (
                 "app_folder_name",
-                !folder.is_empty()
-                    && !matches!(folder, "." | "..")
-                    && folder != self.settings.psc_metadata_dir_name
-                    && !folder.contains(['/', '\\', ':', '\0']),
+                valid_folder_component(folder) && folder != self.settings.psc_metadata_dir_name,
             ),
             ("app_format", self.app_format > 0),
             ("app_version", !self.app_version.is_empty()),
@@ -75,7 +72,11 @@ impl HostConfig {
     }
 }
 
-fn valid_app_id(id: &str) -> bool {
+pub(crate) fn valid_folder_component(name: &str) -> bool {
+    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
+}
+
+pub(crate) fn valid_app_id(id: &str) -> bool {
     let mut bytes = id.bytes();
     let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
     bytes.next().is_some_and(alphanumeric)

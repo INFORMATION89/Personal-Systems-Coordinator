@@ -4,6 +4,7 @@
 
 pub mod memory;
 
+use std::collections::BTreeMap;
 use std::future::Future;
 
 /// Storage capabilities used to select an engine strategy.
@@ -65,6 +66,14 @@ pub struct DeletionRecord {
     pub deleted_at: String,
     /// Device that published the record.
     pub device_id: String,
+}
+
+/// A complete view of workspace metadata under one adapter guard.
+pub struct MetadataSnapshot {
+    /// Workspace-relative metadata paths and their bytes.
+    pub files: BTreeMap<String, Vec<u8>>,
+    /// Opaque revision that changes when any metadata file changes.
+    pub revision: String,
 }
 
 /// Required destination state for a guarded write.
@@ -135,6 +144,19 @@ pub trait StorageAdapter {
     fn delete(
         &mut self,
         path: &str,
+        expected_revision: &str,
+    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
+
+    /// Read a complete, consistent metadata view for reader and registration checks.
+    fn metadata(&mut self) -> impl Future<Output = Result<MetadataSnapshot, AdapterError>> + Send;
+
+    /// Write one metadata file under a guard covering the complete metadata view.
+    ///
+    /// An adapter must reject a stale or unavailable guard without writing.
+    fn write_metadata(
+        &mut self,
+        path: &str,
+        bytes: Vec<u8>,
         expected_revision: &str,
     ) -> impl Future<Output = Result<(), AdapterError>> + Send;
 

@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use crate::{
-    AdapterError, Capabilities, DeletionRecord, ListedFile, Listing, StorageAdapter, StoredFile,
-    WriteGuard,
+    AdapterError, Capabilities, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
+    StorageAdapter, StoredFile, WriteGuard,
 };
 
 /// Adapter and runner boundaries that can be faulted.
@@ -98,6 +98,9 @@ struct PendingFault {
 pub struct MemoryAdapter {
     files: BTreeMap<String, StoredFile>,
     tombstones: Vec<DeletionRecord>,
+    metadata: BTreeMap<String, Vec<u8>>,
+    metadata_revision: u64,
+    metadata_race: Option<(String, Vec<u8>)>,
     staged_removals: BTreeMap<String, StoredFile>,
     journaled_removals: bool,
     revisions: BTreeSet<String>,
@@ -113,6 +116,9 @@ impl MemoryAdapter {
         Self {
             files,
             tombstones: Vec::new(),
+            metadata: BTreeMap::new(),
+            metadata_revision: 0,
+            metadata_race: None,
             staged_removals: BTreeMap::new(),
             journaled_removals: false,
             revisions,
@@ -131,6 +137,22 @@ impl MemoryAdapter {
     /// Current files for assertions, without taking an adapter action.
     pub fn files(&self) -> &BTreeMap<String, StoredFile> {
         &self.files
+    }
+
+    /// Add fixture metadata to a fresh store.
+    pub fn seed_metadata(mut self, files: BTreeMap<String, Vec<u8>>) -> Self {
+        self.metadata = files;
+        self
+    }
+
+    /// Simulate one competing metadata write just before a guarded write.
+    pub fn race_metadata_write(&mut self, path: String, bytes: Vec<u8>) {
+        self.metadata_race = Some((path, bytes));
+    }
+
+    /// Inspect metadata outside the engine without a content transfer.
+    pub fn metadata_files(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.metadata
     }
 
     /// Seed deletion records from a fixture.
@@ -316,6 +338,37 @@ impl StorageAdapter for MemoryAdapter {
         self.check_fault(Action::Delete, path)?;
         self.check_guard(path, WriteGuard::Match(expected_revision))?;
         self.files.remove(path);
+        Ok(())
+    }
+
+    async fn metadata(&mut self) -> Result<MetadataSnapshot, AdapterError> {
+        Ok(MetadataSnapshot {
+            files: self.metadata.clone(),
+            revision: self.metadata_revision.to_string(),
+        })
+    }
+
+    async fn write_metadata(
+        &mut self,
+        path: &str,
+        bytes: Vec<u8>,
+        expected_revision: &str,
+    ) -> Result<(), AdapterError> {
+        if let Some((path, bytes)) = self.metadata_race.take() {
+            self.metadata_revision = self
+                .metadata_revision
+                .checked_add(1)
+                .ok_or(AdapterError::Storage)?;
+            self.metadata.insert(path, bytes);
+        }
+        if self.metadata_revision.to_string() != expected_revision {
+            return Err(AdapterError::PreconditionFailed);
+        }
+        self.metadata_revision = self
+            .metadata_revision
+            .checked_add(1)
+            .ok_or(AdapterError::Storage)?;
+        self.metadata.insert(path.into(), bytes);
         Ok(())
     }
 
