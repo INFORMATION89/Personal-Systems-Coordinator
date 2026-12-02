@@ -5,6 +5,8 @@
 pub mod auth;
 mod retry;
 
+pub use retry::retry_after;
+
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
@@ -31,6 +33,8 @@ pub struct RequestPolicy {
     pub offline: bool,
     /// Whether repeating this request after an ambiguous failure is safe.
     pub retry_safe: bool,
+    /// Let the provider adapter handle 429 responses using its own limit rules.
+    pub defer_rate_limits: bool,
 }
 
 /// HTTP failures safe to report to the application or the log sink.
@@ -113,6 +117,13 @@ impl HttpClient {
         let mut next = policy.retry_safe.then(|| request.try_clone()).flatten();
         let mut result = self.attempt(request).await;
         while let Some(request) = next.take() {
+            if policy.defer_rate_limits
+                && result
+                    .as_ref()
+                    .is_ok_and(|response| response.status() == StatusCode::TOO_MANY_REQUESTS)
+            {
+                break;
+            }
             let Some(delay) = retry::delay(
                 &result,
                 &mut backoffs,

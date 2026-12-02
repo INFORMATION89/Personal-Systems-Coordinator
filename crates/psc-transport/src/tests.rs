@@ -287,3 +287,29 @@ fn logs_status_and_error_code_without_tokens_or_content() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_provider_can_handle_rate_limits_without_an_automatic_retry()
+-> Result<(), Box<dyn std::error::Error>> {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = HttpClient::build(settings(), false)?;
+    let response = client
+        .send(
+            request(&server, Method::GET, "/data")?,
+            RequestPolicy {
+                retry_safe: true,
+                defer_rate_limits: true,
+                ..RequestPolicy::default()
+            },
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "0");
+    server.verify().await;
+    Ok(())
+}

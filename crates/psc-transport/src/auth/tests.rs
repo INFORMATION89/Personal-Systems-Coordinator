@@ -252,6 +252,7 @@ async fn device_refresh_sends_no_client_secret_and_keeps_rotated_credentials()
         None,
     );
     let transport = Recorded::new([(StatusCode::OK, TOKEN_RESPONSE)]);
+    let started_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let token = DeviceSignIn::refresh_using(
         APP_ID.into(),
         Url::parse("https://sign-in.example.invalid/token")?,
@@ -260,12 +261,50 @@ async fn device_refresh_sends_no_client_secret_and_keeps_rotated_credentials()
     )
     .await?;
     assert_eq!(token.refresh_token(), Some("synthetic-refresh-token"));
-    assert_eq!(token.expires_in(), Some(Duration::from_secs(300)));
+    let finished_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let expires_at = token.expires_at().ok_or(AuthError::Provider)?;
+    assert!((started_at + 300..=finished_at + 300).contains(&expires_at));
+    let restored = Credentials::from_stored(
+        token.access_token().into(),
+        token.refresh_token().map(str::to_owned),
+        token.expires_at(),
+    );
+    assert_eq!(restored.expires_at(), Some(expires_at));
     let requests = transport.requests.borrow();
     assert_eq!(requests.len(), 1);
     let body = form(&requests[0].0)?;
     assert_eq!(field(&body, "grant_type")?, "refresh_token");
     assert_eq!(field(&body, "refresh_token")?, "old-synthetic-refresh");
     assert!(!body.contains_key("client_secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn refresh_distinguishes_expired_credentials_from_other_provider_errors()
+-> Result<(), Box<dyn Error>> {
+    let current = Credentials::from_stored(
+        "old-synthetic-access".into(),
+        Some("old-synthetic-refresh".into()),
+        Some(1234),
+    );
+    assert_eq!(current.expires_at(), Some(1234));
+    for (response, expected) in [
+        (r#"{"error":"bad_refresh_token"}"#, AuthError::Expired),
+        (r#"{"error":"invalid_grant"}"#, AuthError::Expired),
+        (
+            r#"{"error":"incorrect_client_credentials"}"#,
+            AuthError::Provider,
+        ),
+    ] {
+        let transport = Recorded::new([(StatusCode::BAD_REQUEST, response)]);
+        let result = DeviceSignIn::refresh_using(
+            APP_ID.into(),
+            Url::parse("https://sign-in.example.invalid/token")?,
+            &current,
+            &transport,
+        )
+        .await;
+        assert_eq!(result.err(), Some(expected));
+    }
     Ok(())
 }

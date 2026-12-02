@@ -686,7 +686,6 @@ async fn sync_once(
         if let Some(fault) = remote.checkpoint_fault() {
             return interrupted(fault);
         }
-        run.check()?;
         session.commit_progress(&progress)?;
         Ok(())
     }

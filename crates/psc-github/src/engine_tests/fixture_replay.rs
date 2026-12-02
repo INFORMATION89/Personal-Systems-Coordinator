@@ -171,15 +171,17 @@ impl FaultPlan {
                 WireBoundary::Publication,
                 RepositoryError::Http(fault.http_status.unwrap_or(503)),
             ),
-            ("put", "rate_limited") => (
-                WireBoundary::Publication,
-                rate_limit(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    fault
-                        .retry_after_seconds
-                        .map(std::time::Duration::from_secs),
-                )?,
-            ),
+            ("put", "rate_limited") => {
+                let mut headers = HeaderMap::new();
+                if let Some(seconds) = fault.retry_after_seconds {
+                    let value = HeaderValue::from_str(&seconds.to_string()).ok()?;
+                    headers.insert(header::RETRY_AFTER, value);
+                }
+                (
+                    WireBoundary::Publication,
+                    rate_limit(StatusCode::TOO_MANY_REQUESTS, &headers, &[], UNIX_EPOCH)?,
+                )
+            }
             _ => return None,
         };
         plan.wire = Some(WireFault {

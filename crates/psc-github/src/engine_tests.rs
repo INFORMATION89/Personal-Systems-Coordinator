@@ -12,7 +12,7 @@ use psc_core::sync::{
     CancellationToken, ConflictContext, LocalFiles, SyncError, SyncOptions, SyncStatus,
 };
 use psc_core::workspace::AppProfile;
-use psc_state::{IndexEntry, Progress, Scope, StateStore};
+use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, StateStore};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
@@ -42,6 +42,7 @@ struct Replies {
     commits: u32,
     uploaded_blobs: u32,
     ref_updates: u32,
+    cancel_on_publish: Option<CancellationToken>,
     content_gets: u32,
     content_deletes: u32,
     fault: Option<fixture_replay::WireFault>,
@@ -71,6 +72,7 @@ impl Replies {
             commits: 0,
             uploaded_blobs: 0,
             ref_updates: 0,
+            cancel_on_publish: None,
             content_gets: 0,
             content_deletes: 0,
             fault: None,
@@ -177,6 +179,9 @@ impl Replies {
                     }
                     self.tip = candidate;
                     self.root = candidate_id(self.commits, NEW_TREE, 1000);
+                    if let Some(cancel) = &self.cancel_on_publish {
+                        cancel.cancel();
+                    }
                     ref_value(&self.tip)
                 }
             }
@@ -342,7 +347,7 @@ fn config() -> AdapterConfig<'static> {
 #[tokio::test]
 async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances_checkpoint()
 -> Result<(), Box<dyn std::error::Error>> {
-    for reject in [false, true] {
+    for (reject, cancel_on_publish) in [(false, false), (true, false), (false, true)] {
         let scratch = tempfile::tempdir()?;
         let local = scratch.path().join("local");
         std::fs::create_dir(&local)?;
@@ -361,12 +366,24 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
         device.try_sync()?.bind_route("github")?;
         device.try_sync()?.commit_progress(&Progress {
             index: vec![],
-            bases: vec![],
+            bases: cancel_on_publish
+                .then(|| PathChange::Set {
+                    path: NOTE.into(),
+                    entry: BaseEntry {
+                        content_hash: psc_core::sync::content_hash(b"common version"),
+                        revision: blob_id(b"common version"),
+                    },
+                })
+                .into_iter()
+                .collect(),
             checkpoint: Some("prior-checkpoint".into()),
             last_sync_at: None,
         })?;
         let repository = selected()?;
-        let network = Recorded(Mutex::new(Replies::new(reject, false)));
+        let cancel = CancellationToken::default();
+        let mut replies = Replies::new(reject, cancel_on_publish);
+        replies.cancel_on_publish = cancel_on_publish.then(|| cancel.clone());
+        let network = Recorded(Mutex::new(replies));
         let mut adapter = Batch::new(&repository, &network, config())?;
         // A caller can drop its sync future before the normal cleanup runs.
         // Seed an abandoned candidate and prove the next cycle never publishes it.
@@ -398,7 +415,7 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
                         now: OffsetDateTime::UNIX_EPOCH,
                     },
                     app: &app,
-                    cancel: &CancellationToken::default(),
+                    cancel: &cancel,
                     budget: None,
                 },
                 |_| {},
@@ -429,11 +446,28 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
         } else {
             assert!(result.is_ok());
             assert_eq!(after.checkpoint.as_deref(), Some(RESULT));
+            let expected: &[u8] = if cancel_on_publish {
+                let copies = device.try_sync()?.list_conflicts()?;
+                assert_eq!(copies.len(), 1);
+                let copy = &copies[0];
+                assert!(!copy.staged);
+                assert_eq!(
+                    replies.files[&format!("Sample/{}", copy.copy_path)],
+                    b"first note"
+                );
+                assert_eq!(
+                    after.bases.get(&copy.copy_path).map(|base| &base.revision),
+                    Some(&blob_id(b"first note"))
+                );
+                b"original note"
+            } else {
+                b"first note"
+            };
             assert_eq!(
                 after.bases.get(NOTE).map(|base| &base.revision),
-                Some(&blob_id(b"first note"))
+                Some(&blob_id(expected))
             );
-            assert_eq!(replies.files[PROVIDER_NOTE], b"first note");
+            assert_eq!(replies.files[PROVIDER_NOTE], expected);
             assert!(replies.files.contains_key("PSC/apps/sample.json"));
             assert!(
                 replies

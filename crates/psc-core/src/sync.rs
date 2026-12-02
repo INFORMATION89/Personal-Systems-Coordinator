@@ -124,7 +124,6 @@ pub async fn sync(
     run: &mut SyncRun<'_>,
 ) -> Result<(), SyncError> {
     let progress = run.prepare(session, local, remote, settings).await?;
-    run.check()?;
     session.commit_progress(&progress)?;
     Ok(())
 }

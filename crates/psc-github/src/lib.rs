@@ -5,10 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::Future;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use psc_transport::header::{self, HeaderMap, HeaderValue};
-use psc_transport::{HttpClient, HttpError, Method, Request, RequestPolicy, StatusCode, Url};
+use psc_transport::{
+    HttpClient, HttpError, Method, Request, RequestPolicy, StatusCode, Url, retry_after,
+};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -57,9 +60,9 @@ pub enum RepositoryError {
     StaleObservation,
     /// The transport failed.
     Transport(HttpError),
-    /// GitHub asked the client to slow down.
+    /// GitHub reported a primary or secondary request limit.
     RateLimited {
-        /// Minimum wait, if GitHub supplied it.
+        /// Minimum delay before another request, if available.
         retry_after_seconds: Option<u64>,
     },
     /// GitHub returned a non-success status.
@@ -523,14 +526,29 @@ impl Transport for HttpClient {
                 request,
                 RequestPolicy {
                     retry_safe,
+                    defer_rate_limits: true,
                     ..RequestPolicy::default()
                 },
             )
             .await
             .map_err(RepositoryError::Transport)?;
         let status = response.status();
-        if let Some(error) = rate_limit(status, response.retry_after()) {
-            return Err(error);
+        if matches!(
+            status,
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        ) {
+            let now = SystemTime::now();
+            if let Some(error) = rate_limit(status, response.headers(), &[], now) {
+                return Err(error);
+            }
+            // Some secondary limits use only an error message. Keep this read bounded
+            // and retain the original HTTP status if the body cannot be inspected.
+            if let Ok(body) = response.read_body(limit.min(4096)).await
+                && let Some(error) = rate_limit(status, &HeaderMap::new(), &body, now)
+            {
+                return Err(error);
+            }
+            return Ok((status, Vec::new()));
         }
         let bytes = if status.is_success() {
             response
@@ -544,19 +562,54 @@ impl Transport for HttpClient {
     }
 }
 
-fn rate_limit(status: StatusCode, delay: Option<std::time::Duration>) -> Option<RepositoryError> {
-    if status == StatusCode::TOO_MANY_REQUESTS
-        || (status == StatusCode::FORBIDDEN && delay.is_some())
-    {
-        return Some(RepositoryError::RateLimited {
-            retry_after_seconds: delay.map(|delay| {
-                delay
-                    .as_secs()
-                    .saturating_add(u64::from(delay.subsec_nanos() != 0))
-            }),
-        });
+fn rate_limit(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &[u8],
+    now: SystemTime,
+) -> Option<RepositoryError> {
+    #[derive(Deserialize)]
+    struct ErrorMessage {
+        message: String,
     }
-    None
+
+    let retry_header = headers.get(header::RETRY_AFTER);
+    let exhausted = headers
+        .get("x-ratelimit-remaining")
+        .is_some_and(|value| value == "0");
+    if status != StatusCode::TOO_MANY_REQUESTS
+        && !(status == StatusCode::FORBIDDEN
+            && (retry_header.is_some()
+                || exhausted
+                || serde_json::from_slice::<ErrorMessage>(body)
+                    .is_ok_and(|error| error.message.to_ascii_lowercase().contains("rate limit"))))
+    {
+        return None;
+    }
+    let delay = retry_header
+        .and_then(|value| retry_after(value.to_str().ok()?, now))
+        .map(|delay| {
+            delay
+                .as_secs()
+                .saturating_add(u64::from(delay.subsec_nanos() != 0))
+        })
+        .or_else(|| {
+            if !exhausted {
+                return None;
+            }
+            let reset: u64 = headers
+                .get("x-ratelimit-reset")?
+                .to_str()
+                .ok()?
+                .parse()
+                .ok()?;
+            let now = now.duration_since(UNIX_EPOCH).ok()?.as_secs();
+            Some(reset.saturating_sub(now))
+        });
+    // GitHub asks clients to wait at least one minute when it provides no usable delay.
+    Some(RepositoryError::RateLimited {
+        retry_after_seconds: Some(delay.unwrap_or(60)),
+    })
 }
 
 #[derive(Deserialize)]
