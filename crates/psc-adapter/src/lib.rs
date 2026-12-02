@@ -143,6 +143,11 @@ pub trait StorageAdapter {
     /// Capabilities of this route.
     fn capabilities(&self) -> Capabilities;
 
+    /// Start a fresh batch, discarding unpublished changes left by an abandoned sync.
+    fn start_batch(&mut self) {
+        self.discard_batch();
+    }
+
     /// Publish the staged operations for a batch-capable route and return its durable checkpoint.
     ///
     /// A failed publication may require re-observing the remote. Never replay an uncertain

@@ -322,6 +322,10 @@ impl StorageAdapter for MemoryAdapter {
         }
     }
 
+    fn start_batch(&mut self) {
+        // The test runner explicitly opens a fresh batch with its requested fault.
+    }
+
     async fn commit_batch(&mut self) -> Result<String, AdapterError> {
         let batch = self.batch.as_ref().ok_or(AdapterError::Storage)?;
         if let Some(error) = &batch.commit_error {

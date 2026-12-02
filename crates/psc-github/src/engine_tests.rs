@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::Mutex;
 
-use psc_adapter::{AdapterError, StorageAdapter};
+use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
 use psc_core::config::Settings;
 use psc_core::scanner::{ScanResult, scan_local};
 use psc_core::sync::{
@@ -241,6 +241,16 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
         let repository = selected()?;
         let network = Recorded(Mutex::new(Replies::new(reject, false)));
         let mut adapter = Batch::new(&repository, &network, config())?;
+        // A caller can drop its sync future before the normal cleanup runs.
+        // Seed an abandoned candidate and prove the next cycle never publishes it.
+        adapter
+            .put(
+                "abandoned.md",
+                b"unfinished attempt".to_vec(),
+                WriteGuard::Missing,
+            )
+            .await
+            .map_err(io_adapter)?;
         let mut status = SyncStatus::default();
         let app = AppProfile {
             display_name: "Sample",
@@ -274,6 +284,13 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
             .map_err(|_| io::Error::other("recorded state lock"))?;
         assert_eq!(replies.commits, 1);
         assert_eq!(replies.ref_updates, 1);
+        assert!(!replies.files.contains_key("Sample/abandoned.md"));
+        assert!(
+            replies
+                .tree
+                .iter()
+                .all(|entry| entry["path"] != "Sample/abandoned.md")
+        );
         if reject {
             assert!(matches!(
                 result,

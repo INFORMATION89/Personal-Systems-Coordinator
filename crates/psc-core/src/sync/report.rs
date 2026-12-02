@@ -211,6 +211,9 @@ impl SyncRun<'_> {
             .capabilities()
             .batch_commit
             .then(BatchProgress::default);
+        if batch.is_some() {
+            remote.start_batch();
+        }
         let mut result = reconcile(session, local, remote, settings, self, batch.as_mut()).await;
         if let Some(batch) = batch {
             let mut published = false;

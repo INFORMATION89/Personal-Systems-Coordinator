@@ -50,7 +50,7 @@
 | B11 | Standalone folder CLI and scripted two-folder demo | C | In progress | Demo and state inspection merged. Folder init, connect and sync need safe host coordination. | #37 |
 | B12 | HTTP client, retry limits, timeouts and redacted diagnostics | S (Codex, owner-authorized) | Done | Offline transport and license checks passed | #38 |
 | B13 | Browser PKCE, GitHub device sign-in and credential store interface | S (Codex, owner-authorized) | Done | Sign-in flows merged. Platform sign-in and credential storage remain host work. | #39, #41 |
-| B14 | GitHub adapter with guarded commits | S (Codex, owner-authorized) | In review | Engine and recorded GitHub tests under review. Full fixture replay and live validation pending. | #40, #41 |
+| B14 | GitHub adapter with guarded commits | S (Codex, owner-authorized) | In review | Engine and recorded GitHub tests under review. Full fixture replay and live validation pending. | #40, #41, #43 |
 | B15 | WebDAV adapter | S | Waiting | Version 1.1, after the first release | — |
 | B16 | Google Drive adapter | S | Waiting | Version 1.1 and Drive safety checks | — |
 | B17 | CLI route binding, connect and disconnect | S (Codex, owner-authorized) | In review | Sync rejects a mismatched bound route. CLI connect and disconnect remain pending. | #42 |
