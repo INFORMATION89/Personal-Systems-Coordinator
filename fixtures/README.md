@@ -7,6 +7,7 @@ These offline scenarios record expected sync behavior. Validate them with `pytho
 | All nine rows of the three-way comparison | `row_1_unchanged` through `row_9_edit_beats_remote_delete` |
 | B5 first-time upload and download | `create_local_upload`, `create_remote_download` |
 | B5 competing first upload and interrupted download install | `create_race_matching_bytes`, `download_interrupted_before_install` |
+| B5 configured byte ceiling preserves both files and progress | `oversized_upload`, `oversized_download` |
 | Conflict naming, collision safety and convergence after interruption | `row_5_conflict_converges`, `conflict_copy_upload_interrupted`, `conflict_copy_checkpoint_interrupted` |
 | Rejected conditional write and reclassification | `stale_upload_conflict` |
 | Destination races and interrupted folder deletion | `local_edit_during_download`, `folder_delete_staging_race`, `folder_delete_recovery`, `folder_delete_recreated` |

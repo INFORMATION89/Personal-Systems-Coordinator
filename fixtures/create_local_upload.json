@@ -7,6 +7,9 @@
     "ARCHITECTURE §5.2 guarded destination writes",
     "RULES §5.6"
   ],
+  "config_overrides": {
+    "max_file_size_bytes": 8
+  },
   "initial_state": {
     "clock": "2026-01-01T12:00:00Z",
     "route": "memory",

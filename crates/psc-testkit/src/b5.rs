@@ -31,6 +31,8 @@ pub(crate) fn supports(id: &str) -> bool {
             | "crash_before_checkpoint"
             | "crash_recovery"
             | "duplicate_listing"
+            | "oversized_upload"
+            | "oversized_download"
     )
 }
 
@@ -190,10 +192,7 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
             },
         );
     }
-    let settings = Settings::default();
-    if !scenario.config_overrides.is_empty() {
-        return Err(invalid("B5 scenario has an unsupported settings override"));
-    }
+    let settings = fixture_settings(scenario)?;
     for operation in &scenario.operations {
         match serde_json::from_value(operation.clone())? {
             Operation::LocalWrite {
@@ -217,21 +216,19 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     &settings,
                     scenario.has_fault_on(Action::Checkpoint),
                 ))?;
+                let after = device.store.snapshot().map_err(io::Error::other)?;
+                if result.is_err() {
+                    device.failed_sync = true;
+                    if after != before {
+                        return Err(invalid("failed sync committed device progress"));
+                    }
+                } else if after.checkpoint.is_none() || after.checkpoint == before.checkpoint {
+                    return Err(invalid("completed sync did not commit its checkpoint"));
+                }
                 device.last_error = match result {
-                    Ok(()) => {
-                        let after = device.store.snapshot().map_err(io::Error::other)?;
-                        if after.checkpoint.is_none() || after.checkpoint == before.checkpoint {
-                            return Err(invalid("completed sync did not commit its checkpoint"));
-                        }
-                        Value::Null
-                    }
-                    Err(SyncError::Adapter(AdapterError::Interrupted)) => {
-                        device.failed_sync = true;
-                        if device.store.snapshot().map_err(io::Error::other)? != before {
-                            return Err(invalid("interrupted sync committed device progress"));
-                        }
-                        json!("interrupted")
-                    }
+                    Ok(()) => Value::Null,
+                    Err(SyncError::Adapter(AdapterError::Interrupted)) => json!("interrupted"),
+                    Err(SyncError::Rejected(error)) => serde_json::to_value(error)?["code"].clone(),
                     Err(error) => return Err(invalid(format!("sync failed: {error:?}"))),
                 };
                 if let Some(expected) = operation.get("expect_error") {
@@ -241,6 +238,21 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
         }
     }
     assert_outcomes(scenario, &mut devices, &environment.remote)
+}
+
+fn fixture_settings(scenario: &Scenario) -> io::Result<Settings> {
+    let mut settings = Settings::default();
+    for (name, value) in &scenario.config_overrides {
+        match name.as_str() {
+            "max_file_size_bytes" => {
+                settings.max_file_size_bytes = value
+                    .as_u64()
+                    .ok_or_else(|| invalid("invalid file size limit"))?;
+            }
+            _ => return Err(invalid("B5 scenario has an unsupported settings override")),
+        }
+    }
+    Ok(settings)
 }
 
 async fn sync_once(
@@ -314,7 +326,7 @@ fn assert_outcomes(
                         }
                         Some("checkpoint_not_advanced_on_error") => {
                             if !devices.values().any(|device| device.failed_sync) {
-                                return Err(invalid("expected an interrupted sync"));
+                                return Err(invalid("expected a failed sync"));
                             }
                         }
                         _ => return Err(invalid("unsupported invariant")),

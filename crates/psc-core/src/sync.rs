@@ -7,6 +7,7 @@ use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, StateError, SyncSes
 use sha2::{Digest, Sha256};
 
 use crate::config::Settings;
+use crate::error::PscError;
 use crate::scanner::{ScanError, ScanPolicy, ScanResult, format_hash};
 
 /// Failures before a sync cycle can publish progress.
@@ -26,6 +27,8 @@ pub enum SyncError {
     Conflict,
     /// The installed content does not match the observed remote content.
     ContentMismatch,
+    /// A configured transfer policy rejected the file.
+    Rejected(PscError),
 }
 
 impl From<AdapterError> for SyncError {
@@ -150,21 +153,31 @@ pub async fn reconcile(
         match classify(local_entry, remote_file, base)? {
             Change::Common(local, remote) => record(&mut progress, path, local, remote),
             Change::Download { expected, file } => downloads.push((path, expected, file)),
-            Change::Upload { local, revision } => uploads.push(Upload {
-                path,
-                entry: local,
-                revision,
-                base,
-            }),
+            Change::Upload { local, revision } => {
+                check_size(path, local.size_bytes, settings.max_file_size_bytes)?;
+                uploads.push(Upload {
+                    path,
+                    entry: local,
+                    revision,
+                    base,
+                });
+            }
             Change::Deferred => {}
         }
     }
 
     for (path, expected, file) in downloads {
-        install(local, &mut progress, path, expected, file)?;
+        install(
+            local,
+            &mut progress,
+            path,
+            expected,
+            file,
+            settings.max_file_size_bytes,
+        )?;
     }
     for pending in uploads {
-        upload(local, remote, &mut progress, pending, settings.max_retries).await?;
+        upload(local, remote, &mut progress, pending, settings).await?;
     }
     Ok(progress)
 }
@@ -242,8 +255,10 @@ fn install(
     path: &str,
     expected: Option<&str>,
     file: ObservedRemote,
+    max_bytes: u64,
 ) -> Result<(), SyncError> {
     let bytes = file.bytes.ok_or(SyncError::ContentMismatch)?;
+    check_size(path, bytes.len() as u64, max_bytes)?;
     let installed = local.install(path, expected, &bytes, &file.entry.content_hash)?;
     if installed.content_hash != file.entry.content_hash {
         return Err(SyncError::ContentMismatch);
@@ -264,7 +279,7 @@ async fn upload(
     remote: &mut impl StorageAdapter,
     progress: &mut Progress,
     pending: Upload<'_>,
-    mut retries: u32,
+    settings: &Settings,
 ) -> Result<(), SyncError> {
     let Upload {
         path,
@@ -275,8 +290,10 @@ async fn upload(
     if !remote.capabilities().conditional_write {
         return Err(AdapterError::PreconditionFailed.into());
     }
+    let mut retries = settings.max_retries;
     loop {
         let bytes = local.read(path)?.ok_or(SyncError::LocalChanged)?;
+        check_size(path, bytes.len() as u64, settings.max_file_size_bytes)?;
         if content_hash(&bytes) != entry.content_hash {
             return Err(SyncError::LocalChanged);
         }
@@ -306,7 +323,14 @@ async fn upload(
                 return Ok(());
             }
             Change::Download { expected, file } => {
-                return install(local, progress, path, expected, file);
+                return install(
+                    local,
+                    progress,
+                    path,
+                    expected,
+                    file,
+                    settings.max_file_size_bytes,
+                );
             }
             Change::Upload {
                 revision: fresh, ..
@@ -317,6 +341,17 @@ async fn upload(
             _ => return Err(AdapterError::PreconditionFailed.into()),
         }
     }
+}
+
+fn check_size(path: &str, size_bytes: u64, max_bytes: u64) -> Result<(), SyncError> {
+    if size_bytes > max_bytes {
+        return Err(SyncError::Rejected(PscError::FileTooLarge {
+            path: path.into(),
+            size_bytes,
+            max_bytes,
+        }));
+    }
+    Ok(())
 }
 
 fn record(progress: &mut Progress, path: &str, local: &IndexEntry, remote: BaseEntry) {
