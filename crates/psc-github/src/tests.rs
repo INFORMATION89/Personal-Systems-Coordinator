@@ -479,3 +479,26 @@ async fn initializes_only_an_empty_repository_and_verifies_the_chosen_branch()
     }
     Ok(())
 }
+
+#[test]
+fn preserves_explicit_throttling_delays_and_distinguishes_permission_denials() {
+    use std::time::Duration;
+
+    assert_eq!(
+        rate_limit(StatusCode::FORBIDDEN, Some(Duration::from_millis(1250))),
+        Some(RepositoryError::RateLimited {
+            retry_after_seconds: Some(2)
+        }),
+    );
+    assert_eq!(rate_limit(StatusCode::FORBIDDEN, None), None);
+    assert_eq!(
+        rate_limit(StatusCode::UNAUTHORIZED, Some(Duration::from_secs(30))),
+        None
+    );
+    assert_eq!(
+        rate_limit(StatusCode::TOO_MANY_REQUESTS, None),
+        Some(RepositoryError::RateLimited {
+            retry_after_seconds: None
+        }),
+    );
+}

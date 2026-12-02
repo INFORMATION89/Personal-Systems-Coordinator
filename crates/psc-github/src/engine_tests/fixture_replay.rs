@@ -30,6 +30,167 @@ struct Fixture {
     expected: Expected,
 }
 
+#[derive(Deserialize)]
+struct Fault {
+    on_action: String,
+    fault: String,
+    occurrence: Option<u32>,
+    path: Option<String>,
+    http_status: Option<u16>,
+    retry_after_seconds: Option<u64>,
+    concurrent_content: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum WireBoundary {
+    Listing,
+    Publication,
+}
+
+pub(super) struct WireFault {
+    boundary: WireBoundary,
+    remaining: u32,
+    error: RepositoryError,
+}
+
+impl WireFault {
+    pub(super) fn on_request(
+        &mut self,
+        method: &Method,
+        path: &str,
+    ) -> Option<Result<(StatusCode, Value), RepositoryError>> {
+        let matches = match self.boundary {
+            WireBoundary::Listing => method == Method::GET && path.starts_with("/git/trees/"),
+            WireBoundary::Publication => method == Method::PATCH && path.starts_with("/git/refs/"),
+        };
+        if !matches || self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        if self.remaining == 0 {
+            match self.error {
+                RepositoryError::Http(status) => {
+                    Some(Ok((StatusCode::from_u16(status).ok()?, Value::Null)))
+                }
+                error => Some(Err(error)),
+            }
+        } else {
+            None
+        }
+    }
+}
+
+pub(super) enum InstallOutcome {
+    Guard(Option<String>),
+    Interrupted,
+}
+
+pub(super) struct InstallFault {
+    path: Option<String>,
+    remaining: u32,
+    outcome: InstallOutcome,
+}
+
+impl InstallFault {
+    fn from_fixture(fault: &Fault) -> Option<Self> {
+        if fault.on_action != "replace_local" {
+            return None;
+        }
+        let outcome = match fault.fault.as_str() {
+            "precondition_failed" => InstallOutcome::Guard(fault.concurrent_content.clone()),
+            "crash_process" => InstallOutcome::Interrupted,
+            _ => return None,
+        };
+        Some(Self {
+            path: fault.path.clone(),
+            remaining: fault.occurrence.unwrap_or(1),
+            outcome,
+        })
+    }
+
+    pub(super) fn on_install(&mut self, path: &str) -> Option<&InstallOutcome> {
+        if self.remaining > 0 && self.path.as_deref().is_none_or(|wanted| wanted == path) {
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                return Some(&self.outcome);
+            }
+        }
+        None
+    }
+}
+
+#[derive(Default)]
+struct FaultPlan {
+    checkpoint: Option<u32>,
+    cancel_upload: bool,
+    wire: Option<WireFault>,
+    local: Vec<InstallFault>,
+}
+
+impl FaultPlan {
+    fn from_fixture(faults: &[Fault]) -> Option<Self> {
+        if let Some(local) = faults
+            .iter()
+            .map(InstallFault::from_fixture)
+            .collect::<Option<Vec<_>>>()
+        {
+            return Some(Self {
+                local,
+                ..Self::default()
+            });
+        }
+        let [fault] = faults else {
+            return if faults.is_empty() {
+                Some(Self::default())
+            } else {
+                None
+            };
+        };
+        if fault.path.is_some() {
+            return None;
+        }
+        let count = fault.occurrence.unwrap_or(1);
+        let mut plan = Self::default();
+        let (boundary, error) = match (fault.on_action.as_str(), fault.fault.as_str()) {
+            ("checkpoint", "crash_process") => {
+                plan.checkpoint = Some(count);
+                return Some(plan);
+            }
+            ("put", "cancel_token") if count == 1 => {
+                plan.cancel_upload = true;
+                return Some(plan);
+            }
+            ("list", "auth_expired") => (WireBoundary::Listing, RepositoryError::Http(401)),
+            ("list", "offline") => (
+                WireBoundary::Listing,
+                RepositoryError::Transport(HttpError::Offline),
+            ),
+            ("put", "permission_denied") => (WireBoundary::Publication, RepositoryError::Http(403)),
+            ("put", "quota_exceeded") => (WireBoundary::Publication, RepositoryError::Http(507)),
+            ("put", "provider_5xx") => (
+                WireBoundary::Publication,
+                RepositoryError::Http(fault.http_status.unwrap_or(503)),
+            ),
+            ("put", "rate_limited") => (
+                WireBoundary::Publication,
+                rate_limit(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    fault
+                        .retry_after_seconds
+                        .map(std::time::Duration::from_secs),
+                )?,
+            ),
+            _ => return None,
+        };
+        plan.wire = Some(WireFault {
+            boundary,
+            remaining: count,
+            error,
+        });
+        Some(plan)
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettingsOverrides {
@@ -165,6 +326,7 @@ struct ExpectedDevice {
 struct Device {
     content: std::path::PathBuf,
     staging: std::path::PathBuf,
+    database: std::path::PathBuf,
     state: StateStore,
     status: SyncStatus,
     cancel: CancellationToken,
@@ -210,8 +372,9 @@ fn connect_all(
         for (path, file) in &initial.local_files {
             write_file(&content, path, file.as_bytes())?;
         }
+        let database = home.join("state.sqlite");
         let mut state = StateStore::open(
-            &home.join("state.sqlite"),
+            &database,
             Scope {
                 workspace_id: workspace_id(&fixture.initial_state),
                 app_id: APP_ID,
@@ -252,6 +415,7 @@ fn connect_all(
             Device {
                 content,
                 staging: home.join("staged"),
+                database,
                 state,
                 status: SyncStatus::default(),
                 cancel: CancellationToken::default(),
@@ -311,13 +475,18 @@ fn sync_error(status: &SyncStatus) -> Result<Option<String>, serde_json::Error> 
         .map(str::to_owned))
 }
 
-async fn replay(fixture: Fixture) -> Result<(), Box<dyn std::error::Error>> {
+async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn std::error::Error>> {
     let settings = fixture.config_overrides.apply();
     let mut now = OffsetDateTime::parse(&fixture.initial_state.clock, &Rfc3339)?;
     let root = tempfile::tempdir()?;
     let mut devices = connect_all(&fixture, root.path(), &settings)?;
     let repository = selected()?;
     let network = initial_network(&fixture.initial_state)?;
+    network
+        .0
+        .lock()
+        .map_err(|_| io::Error::other("recorded state lock"))?
+        .fault = faults.wire.take();
 
     let mut uploads = 0;
     let mut moves = 0;
@@ -361,6 +530,9 @@ async fn replay(fixture: Fixture) -> Result<(), Box<dyn std::error::Error>> {
                 let mut local = FixtureFolder {
                     content: &device.content,
                     staging: &device.staging,
+                    cancel_before_put: std::mem::take(&mut faults.cancel_upload)
+                        .then_some(&device.cancel),
+                    install_faults: &mut faults.local,
                 };
                 let mut adapter = Batch::new(&repository, &network, replay_config())?;
                 let before = device.state.snapshot()?;
@@ -370,29 +542,66 @@ async fn replay(fixture: Fixture) -> Result<(), Box<dyn std::error::Error>> {
                     .map_err(|_| io::Error::other("recorded state lock"))?
                     .tip
                     .clone();
-                let result = device
-                    .status
-                    .sync_now(
-                        &mut device.state,
-                        &mut local,
-                        &mut adapter,
-                        &settings,
-                        SyncOptions {
-                            device: ConflictContext {
-                                device_label: &initial.label,
-                                now,
-                            },
-                            app: &profile,
-                            cancel: &device.cancel,
-                            budget: None,
-                        },
-                        |_| {},
-                    )
+                let options = SyncOptions {
+                    device: ConflictContext {
+                        device_label: &initial.label,
+                        now,
+                    },
+                    app: &profile,
+                    cancel: &device.cancel,
+                    budget: None,
+                };
+                let mut interrupted_after_publication = false;
+                let result = if let Some(remaining) = &mut faults.checkpoint {
+                    let mut run = device.status.start(&settings, options, |_| {});
+                    let result = async {
+                        let mut session = device.state.try_sync()?;
+                        let progress = run
+                            .prepare(&mut session, &mut local, &mut adapter, &settings)
+                            .await?;
+                        if *remaining > 0 {
+                            *remaining -= 1;
+                            if *remaining == 0 {
+                                interrupted_after_publication = true;
+                                return Err(AdapterError::Interrupted.into());
+                            }
+                        }
+                        run.check()?;
+                        session.commit_progress(&progress)?;
+                        Ok(())
+                    }
                     .await;
+                    device.status.finish(run, &result, |_| {});
+                    result
+                } else {
+                    device
+                        .status
+                        .sync_now(
+                            &mut device.state,
+                            &mut local,
+                            &mut adapter,
+                            &settings,
+                            options,
+                            |_| {},
+                        )
+                        .await
+                        .map(|_| ())
+                };
                 device.cancel = CancellationToken::default();
+                let interrupted =
+                    matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted)));
+                if interrupted {
+                    device.state = StateStore::open(
+                        &device.database,
+                        Scope {
+                            workspace_id: workspace_id(&fixture.initial_state),
+                            app_id: APP_ID,
+                        },
+                        &initial.device_id,
+                    )?;
+                }
                 let after = device.state.snapshot()?;
-                if expect_error.is_none() {
-                    assert!(result.is_ok(), "{}: {result:?}", fixture.id);
+                if result.is_ok() {
                     let tip = network
                         .0
                         .lock()
@@ -401,24 +610,34 @@ async fn replay(fixture: Fixture) -> Result<(), Box<dyn std::error::Error>> {
                         .clone();
                     assert_eq!(after.checkpoint.as_deref(), Some(tip.as_str()));
                 } else {
-                    assert!(result.is_err(), "{}", fixture.id);
                     assert_eq!(
                         after, before,
                         "{}: failed cycle committed local progress",
                         fixture.id
                     );
-                    let remote = network
-                        .0
-                        .lock()
-                        .map_err(|_| io::Error::other("recorded state lock"))?;
-                    assert_eq!(
-                        remote.tip, prior_tip,
-                        "{}: failed cycle published a commit",
-                        fixture.id
-                    );
+                    if !interrupted_after_publication {
+                        let remote = network
+                            .0
+                            .lock()
+                            .map_err(|_| io::Error::other("recorded state lock"))?;
+                        assert_eq!(
+                            remote.tip, prior_tip,
+                            "{}: failed cycle published a commit",
+                            fixture.id
+                        );
+                    }
                 }
-                device.error = sync_error(&device.status)?;
+                device.error = if interrupted {
+                    None
+                } else {
+                    sync_error(&device.status)?
+                };
                 assert_eq!(&device.error, expect_error, "{}", fixture.id);
+                assert!(
+                    result.is_ok() || expect_error.is_some() || interrupted,
+                    "{}: {result:?}",
+                    fixture.id
+                );
                 let report = device
                     .status
                     .last_report()
@@ -459,6 +678,30 @@ async fn replay(fixture: Fixture) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+
+    assert!(
+        faults.checkpoint.is_none_or(|remaining| remaining == 0),
+        "{}: checkpoint fault was not reached",
+        fixture.id
+    );
+    assert!(
+        faults.local.iter().all(|fault| fault.remaining == 0),
+        "{}: local fault was not reached",
+        fixture.id
+    );
+    let remote = network
+        .0
+        .lock()
+        .map_err(|_| io::Error::other("recorded state lock"))?;
+    assert!(
+        remote
+            .fault
+            .as_ref()
+            .is_none_or(|fault| fault.remaining == 0),
+        "{}: wire fault was not reached",
+        fixture.id
+    );
+    drop(remote);
 
     assert_outcomes(&fixture, &settings, &mut devices, &network, uploads, moves)
 }
@@ -605,32 +848,44 @@ fn assert_outcomes(
 }
 
 #[tokio::test]
-async fn replays_shared_scenarios_without_provider_fault_injection()
+async fn replays_shared_scenarios_through_the_github_adapter()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
     let mut paths = fs::read_dir(directory)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<io::Result<Vec<_>>>()?;
     paths.sort();
-    let mut replayed = 0;
+    let mut ordinary = 0;
+    let mut injected = 0;
     for path in paths {
         if path.extension().is_none_or(|extension| extension != "json") {
             continue;
         }
-        let value: Value = serde_json::from_slice(&fs::read(path)?)?;
-        if value["faults"]
-            .as_array()
-            .is_some_and(|faults| !faults.is_empty())
-        {
+        let source = fs::read(path)?;
+        let envelope: Value = serde_json::from_slice(&source)?;
+        let faults: Vec<Fault> = envelope
+            .get("faults")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default();
+        let Some(plan) = FaultPlan::from_fixture(&faults) else {
             continue;
-        }
-        let id = value["id"].as_str().unwrap_or("unknown fixture").to_owned();
-        replay(serde_json::from_value(value)?)
+        };
+        let fixture = serde_json::from_slice(&source)?;
+        let id = envelope["id"].as_str().unwrap_or("unknown fixture");
+        replay(fixture, plan)
             .await
             .map_err(|error| io::Error::other(format!("{id}: {error}")))?;
-        replayed += 1;
+        if faults.is_empty() {
+            ordinary += 1;
+        } else {
+            injected += 1;
+        }
     }
-    assert!(replayed > 0);
-    eprintln!("Replayed {replayed} shared scenarios through the GitHub adapter.");
+    assert!(ordinary > 0 && injected > 0);
+    eprintln!(
+        "Replayed {ordinary} ordinary scenarios and {injected} fault-injection scenarios through the GitHub adapter."
+    );
     Ok(())
 }
