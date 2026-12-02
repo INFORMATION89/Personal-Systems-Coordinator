@@ -21,7 +21,7 @@ pub struct NewConflictCopy<'a> {
 }
 
 /// A conflict copy and its current recovery status.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictCopy {
     /// Device-local database identifier.
     pub id: i64,

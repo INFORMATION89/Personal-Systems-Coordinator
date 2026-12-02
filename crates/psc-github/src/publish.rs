@@ -19,6 +19,15 @@ pub enum Change<'a> {
         /// New file bytes.
         bytes: &'a [u8],
     },
+    /// Point a path at a known blob from the observed tree.
+    Reuse {
+        /// Repository-relative destination.
+        path: &'a str,
+        /// Prior destination revision, or None if absent.
+        expected: Option<&'a str>,
+        /// Existing blob ID.
+        source_sha: &'a str,
+    },
     /// Remove one observed regular-file version.
     Remove {
         /// Repository-relative path.
@@ -31,7 +40,9 @@ pub enum Change<'a> {
 impl Change<'_> {
     fn guard(&self) -> (&str, Option<&str>) {
         match self {
-            Self::Put { path, expected, .. } => (path, *expected),
+            Self::Put { path, expected, .. } | Self::Reuse { path, expected, .. } => {
+                (path, *expected)
+            }
             Self::Remove { path, expected } => (path, Some(expected)),
         }
     }
@@ -123,6 +134,16 @@ impl Repository {
         {
             return Err(RepositoryError::StaleObservation);
         }
+        let known: BTreeSet<_> = snapshot
+            .files
+            .values()
+            .map(|entry| entry.sha.as_str())
+            .collect();
+        if changes.values().any(|change| {
+            matches!(change, Change::Reuse { source_sha, .. } if !known.contains(source_sha))
+        }) {
+            return Err(RepositoryError::StaleObservation);
+        }
         let mut edits = Vec::new();
         for (path, change) in changes {
             let mode = snapshot
@@ -131,6 +152,7 @@ impl Repository {
                 .map_or("100644", |entry| &entry.mode);
             let sha = match change {
                 Change::Put { bytes, .. } => {
+                    let expected = super::adapter::blob_id(bytes);
                     let response: GitId = self
                         .write(
                             transport,
@@ -140,8 +162,12 @@ impl Repository {
                             StatusCode::CREATED,
                         )
                         .await?;
-                    Some(checked_sha(response.sha)?)
+                    if response.sha != expected {
+                        return Err(RepositoryError::Incomplete);
+                    }
+                    Some(expected)
                 }
+                Change::Reuse { source_sha, .. } => Some((*source_sha).into()),
                 Change::Remove { .. } => None,
             };
             if sha.as_ref() != snapshot.files.get(path).map(|entry| &entry.sha) {

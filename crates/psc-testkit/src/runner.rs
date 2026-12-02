@@ -30,6 +30,9 @@ use crate::{FakeClock, Scenario, ScenarioEnvironment};
 ))]
 mod folder;
 
+#[cfg(test)]
+mod batch;
+
 const WORKSPACE_ID: &str = "04e1d088-aa61-4f06-aa69-ff36909f2925";
 const APP_ID: &str = "commonplace";
 const APP_NAME: &str = "Commonplace";

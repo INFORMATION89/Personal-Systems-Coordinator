@@ -137,7 +137,8 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 |---|---|
 | Now | Answers to D1–D7 (`ARCHITECTURE.md` §1) |
 | A0b | Google test project with two OAuth clients, two Google test accounts, test GitHub App and test repository |
-| A3, B14 | Nothing: Nextcloud runs in Docker in CI |
+| A3 | Nextcloud runs in Docker in CI |
+| B14 | A manual sync check using the dedicated GitHub test repository |
 | Checkpoints 1–3 | Running the demos with the written guides |
 | B20 | A phone (or approval to rely on the emulator plus one manual check) |
 | B26 | Submitting Google verification; making the GitHub App public |

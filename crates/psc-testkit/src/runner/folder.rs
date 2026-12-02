@@ -155,6 +155,10 @@ fn adapter_error(fault: FaultKind) -> AdapterError {
 }
 
 impl StorageAdapter for FolderReplay<'_> {
+    fn route_id(&self) -> Option<&str> {
+        self.adapter.route_id()
+    }
+
     fn capabilities(&self) -> Capabilities {
         self.adapter.capabilities()
     }

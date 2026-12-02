@@ -319,6 +319,7 @@ fn ref_read(sha: &str) -> Exchange {
 }
 
 fn candidate() -> [Exchange; 6] {
+    let uploaded = adapter::blob_id(b"note");
     [
         repo_info(),
         ref_read(HEAD),
@@ -327,13 +328,13 @@ fn candidate() -> [Exchange; 6] {
             path: "/git/blobs".into(),
             body: Some(json!({"content":"bm90ZQ==","encoding":"base64"})),
             status: StatusCode::CREATED,
-            response: json!({"sha":BLOB}),
+            response: json!({"sha":uploaded}),
         },
         Exchange {
             method: Method::POST,
             path: "/git/trees".into(),
             body: Some(json!({"base_tree":ROOT,"tree":[
-                {"path":"new.md","mode":"100644","type":"blob","sha":BLOB},
+                {"path":"new.md","mode":"100644","type":"blob","sha":uploaded},
                 {"path":"old.md","mode":"100644","type":"blob","sha":null}
             ]})),
             status: StatusCode::CREATED,

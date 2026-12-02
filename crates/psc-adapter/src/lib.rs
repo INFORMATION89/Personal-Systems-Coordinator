@@ -137,8 +137,27 @@ pub enum AdapterError {
 
 /// Minimal asynchronous file operations shared by the in-memory and later adapters.
 pub trait StorageAdapter {
+    /// Route identifier used in device-local bindings. Synthetic adapters may return None.
+    fn route_id(&self) -> Option<&str>;
+
     /// Capabilities of this route.
     fn capabilities(&self) -> Capabilities;
+
+    /// Start a fresh batch, discarding unpublished changes left by an abandoned sync.
+    fn start_batch(&mut self) {
+        self.discard_batch();
+    }
+
+    /// Publish the staged operations for a batch-capable route and return its durable checkpoint.
+    ///
+    /// A failed publication may require re-observing the remote. Never replay an uncertain
+    /// mutation without a fresh observation. Immediate-write adapters do not use this method.
+    fn commit_batch(&mut self) -> impl Future<Output = Result<String, AdapterError>> + Send {
+        async { Err(AdapterError::GuardUnavailable) }
+    }
+
+    /// Discard locally staged operations after an incomplete or failed batch.
+    fn discard_batch(&mut self) {}
 
     /// Walk visible user-content paths.
     fn list(&mut self) -> impl Future<Output = Result<Listing, AdapterError>> + Send;

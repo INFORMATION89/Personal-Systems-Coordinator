@@ -94,6 +94,15 @@ struct PendingFault {
     matching_attempts: u64,
 }
 
+struct WorkingBatch {
+    files: BTreeMap<String, StoredFile>,
+    tombstones: Vec<DeletionRecord>,
+    metadata: BTreeMap<String, Vec<u8>>,
+    metadata_revision: u64,
+    staged_removals: BTreeMap<String, StoredFile>,
+    commit_error: Option<AdapterError>,
+}
+
 /// A fresh, independent in-memory store for a scenario.
 pub struct MemoryAdapter {
     files: BTreeMap<String, StoredFile>,
@@ -107,6 +116,7 @@ pub struct MemoryAdapter {
     next_revision: u64,
     faults: Vec<PendingFault>,
     attempts: BTreeMap<Action, u64>,
+    batch: Option<WorkingBatch>,
 }
 
 impl MemoryAdapter {
@@ -131,7 +141,24 @@ impl MemoryAdapter {
                 })
                 .collect(),
             attempts: BTreeMap::new(),
+            batch: None,
         }
+    }
+
+    /// Stage the next sync cycle against an isolated working view.
+    pub fn begin_batch(&mut self, commit_error: Option<AdapterError>) -> Result<(), AdapterError> {
+        if self.batch.is_some() || self.journaled_removals {
+            return Err(AdapterError::Storage);
+        }
+        self.batch = Some(WorkingBatch {
+            files: self.files.clone(),
+            tombstones: self.tombstones.clone(),
+            metadata: self.metadata.clone(),
+            metadata_revision: self.metadata_revision,
+            staged_removals: self.staged_removals.clone(),
+            commit_error,
+        });
+        Ok(())
     }
 
     /// Current files for assertions, without taking an adapter action.
@@ -280,13 +307,41 @@ fn adapter_error(fault: FaultKind) -> AdapterError {
 }
 
 impl StorageAdapter for MemoryAdapter {
+    fn route_id(&self) -> Option<&str> {
+        None
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             conditional_write: true,
             complete_listing: true,
             server_side_move: true,
             atomic_removal: !self.journaled_removals,
+            batch_commit: self.batch.is_some(),
             ..Capabilities::default()
+        }
+    }
+
+    fn start_batch(&mut self) {
+        // The test runner explicitly opens a fresh batch with its requested fault.
+    }
+
+    async fn commit_batch(&mut self) -> Result<String, AdapterError> {
+        let batch = self.batch.as_ref().ok_or(AdapterError::Storage)?;
+        if let Some(error) = &batch.commit_error {
+            return Err(error.clone());
+        }
+        self.batch = None;
+        Ok(format!("memory-batch:{}", self.attempts(Action::List)))
+    }
+
+    fn discard_batch(&mut self) {
+        if let Some(batch) = self.batch.take() {
+            self.files = batch.files;
+            self.tombstones = batch.tombstones;
+            self.metadata = batch.metadata;
+            self.metadata_revision = batch.metadata_revision;
+            self.staged_removals = batch.staged_removals;
         }
     }
 
