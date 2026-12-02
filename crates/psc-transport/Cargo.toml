@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 backon = { version = "1.6", default-features = false }
 httpdate = "1.0"
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 tokio = { version = "1", features = ["time"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 
