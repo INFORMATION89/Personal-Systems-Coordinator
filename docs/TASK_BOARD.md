@@ -53,6 +53,6 @@
 | B14 | GitHub adapter with guarded commits | S (Codex, owner-authorized) | In progress | Git-data layer merged into the sign-in branch. Engine integration and live validation pending. | #40 |
 | B15 | WebDAV adapter | S | Waiting | Version 1.1, after the first release | — |
 | B16 | Google Drive adapter | S | Waiting | Version 1.1 and Drive safety checks | — |
-| B17 | CLI route binding, connect and disconnect | S (Codex, owner-authorized) | In progress | Sync rejects a mismatched bound route. CLI connection work needs B14 engine integration. | — |
+| B17 | CLI route binding, connect and disconnect | S (Codex, owner-authorized) | In review | Sync rejects a mismatched bound route. CLI connection work needs B14 engine integration. | #42 |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
