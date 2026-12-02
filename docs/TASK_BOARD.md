@@ -44,6 +44,7 @@
 | B5 | Basic sync cycle with guarded writes and safe checkpoints | S (Codex, owner-authorized) | Done | — | #28 |
 | B6 | Preserve divergent edits with durable conflict copies | S (Codex, owner-authorized) | Done | — | #30 |
 | B7 | Confirmed deletions, tombstones and deletion recovery | S (Codex, owner-authorized) | Done | — | #32 |
-| B8 | Workspace format, initialization, registry and device metadata | S (Codex, owner-authorized) | In review | Integration PR #31, workspace CI and review | #33 |
+| B8 | Workspace format, initialization, registry and device metadata | S (Codex, owner-authorized) | Done | — | #33 |
+| B9 | Sync reports, cancellation, time budgets and full offline verification | S (Codex, owner-authorized) | In review | B8 PR #33, workspace CI and review | #34 |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
