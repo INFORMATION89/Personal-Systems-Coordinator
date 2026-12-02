@@ -57,6 +57,11 @@ pub enum RepositoryError {
     StaleObservation,
     /// The transport failed.
     Transport(HttpError),
+    /// GitHub asked the client to slow down.
+    RateLimited {
+        /// Minimum wait, if GitHub supplied it.
+        retry_after_seconds: Option<u64>,
+    },
     /// GitHub returned a non-success status.
     Http(u16),
 }
@@ -524,6 +529,9 @@ impl Transport for HttpClient {
             .await
             .map_err(RepositoryError::Transport)?;
         let status = response.status();
+        if let Some(error) = rate_limit(status, response.retry_after()) {
+            return Err(error);
+        }
         let bytes = if status.is_success() {
             response
                 .read_body(limit)
@@ -534,6 +542,21 @@ impl Transport for HttpClient {
         };
         Ok((status, bytes))
     }
+}
+
+fn rate_limit(status: StatusCode, delay: Option<std::time::Duration>) -> Option<RepositoryError> {
+    if status == StatusCode::TOO_MANY_REQUESTS
+        || (status == StatusCode::FORBIDDEN && delay.is_some())
+    {
+        return Some(RepositoryError::RateLimited {
+            retry_after_seconds: delay.map(|delay| {
+                delay
+                    .as_secs()
+                    .saturating_add(u64::from(delay.subsec_nanos() != 0))
+            }),
+        });
+    }
+    None
 }
 
 #[derive(Deserialize)]
