@@ -341,6 +341,13 @@ fn apply_base(
                  revision = excluded.revision",
                 params![path, entry.content_hash, entry.revision],
             )?;
+            // A base write consumes the recovery revision in the same transaction
+            // as the checkpoint. An interrupted commit leaves the revision available.
+            transaction.execute(
+                "UPDATE conflict_copy SET copy_revision = NULL
+                 WHERE copy_path = ?1 AND copy_revision IS NOT NULL",
+                [path],
+            )?;
         }
         PathChange::Remove(path) => {
             transaction.execute("DELETE FROM common_base WHERE path = ?1", [path])?;

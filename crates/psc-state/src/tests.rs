@@ -209,11 +209,30 @@ fn conflict_copy_migration_preserves_prior_state_and_reopens_staged_bytes()
     assert_eq!(entry.copy_path, next_name);
     assert!(entry.staged);
     assert_eq!(session.staged_conflict_bytes(entry)?, bytes);
-    session.finish_conflict_copy(entry)?;
+    session.finish_conflict_copy(entry, Some("copy-revision"))?;
     let records = session.list_conflicts()?;
     assert!(!records[0].staged);
     assert_eq!(records[0].copy_path, next_name);
+    assert_eq!(records[0].copy_revision.as_deref(), Some("copy-revision"));
     assert_eq!(session.snapshot()?.checkpoint.as_deref(), Some("previous"));
+
+    session.commit_progress(&Progress {
+        index: Vec::new(),
+        bases: vec![PathChange::Set {
+            path: next_name.into(),
+            entry: BaseEntry {
+                content_hash: entry.content_hash.clone(),
+                revision: "copy-revision".into(),
+            },
+        }],
+        checkpoint: Some("next".into()),
+    })?;
+    let records = session.list_conflicts()?;
+    assert_eq!(records[0].copy_revision, None);
+    assert_eq!(
+        session.snapshot()?.bases[next_name].revision,
+        "copy-revision"
+    );
     Ok(())
 }
 

@@ -29,7 +29,7 @@ pub(super) struct Cycle<'a, 'state, L, R> {
 }
 
 impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
-    pub(super) async fn recover(&mut self) -> Result<BTreeSet<String>, SyncError> {
+    pub(super) async fn recover(&mut self) -> Result<Vec<ConflictCopy>, SyncError> {
         let mut conflicts = self.session.list_conflicts()?;
         // An outgoing retry can also record a guarded download. Process existing
         // incoming records first so the outgoing retry can reuse them safely.
@@ -48,13 +48,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                 self.install_copy(&mut entry, &bytes).await?;
             }
         }
-        Ok(self
-            .session
-            .list_conflicts()?
-            .into_iter()
-            .filter(|entry| !entry.outgoing || entry.staged)
-            .flat_map(|entry| [entry.path, entry.copy_path])
-            .collect())
+        Ok(self.session.list_conflicts()?)
     }
 
     pub(super) async fn outgoing(
@@ -160,7 +154,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             return Ok(None);
         }
         let mut retries = self.settings.max_retries;
-        loop {
+        let copy_revision = loop {
             if self
                 .local
                 .read(&entry.copy_path)?
@@ -169,8 +163,10 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                 self.choose_another_name(entry)?;
                 continue;
             }
-            match self.remote.get(&entry.copy_path).await? {
-                Some(existing) if content_hash(&existing.bytes) == entry.content_hash => {}
+            let revision = match self.remote.get(&entry.copy_path).await? {
+                Some(existing) if content_hash(&existing.bytes) == entry.content_hash => {
+                    existing.revision
+                }
                 Some(_) => {
                     self.choose_another_name(entry)?;
                     continue;
@@ -180,11 +176,14 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                     .put(&entry.copy_path, bytes.to_vec(), WriteGuard::Missing)
                     .await
                 {
-                    Ok(_) => {}
+                    Ok(revision) => revision,
                     Err(AdapterError::PreconditionFailed) => {
                         match self.remote.get(&entry.copy_path).await? {
                             Some(existing)
-                                if content_hash(&existing.bytes) == entry.content_hash => {}
+                                if content_hash(&existing.bytes) == entry.content_hash =>
+                            {
+                                existing.revision
+                            }
                             Some(_) => {
                                 self.choose_another_name(entry)?;
                                 continue;
@@ -198,13 +197,13 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                     }
                     Err(error) => return Err(error.into()),
                 },
-            }
+            };
             match self.write_local_copy(entry, bytes)? {
-                CopyState::Present => break,
+                CopyState::Present => break revision,
                 CopyState::Occupied => self.choose_another_name(entry)?,
                 CopyState::Staged => return Ok(None),
             }
-        }
+        };
 
         // The outgoing version is now available locally and remotely. Re-read the
         // original so a later workspace edit is not replaced by a stale download.
@@ -226,7 +225,8 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             }
             None => None,
         };
-        self.session.finish_conflict_copy(entry)?;
+        self.session
+            .finish_conflict_copy(entry, Some(&copy_revision))?;
         Ok(original)
     }
 
@@ -252,7 +252,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             }
             match self.write_local_copy(entry, bytes)? {
                 CopyState::Present => {
-                    self.session.finish_conflict_copy(entry)?;
+                    self.session.finish_conflict_copy(entry, None)?;
                     return Ok(());
                 }
                 CopyState::Occupied => self.choose_another_name(entry)?,

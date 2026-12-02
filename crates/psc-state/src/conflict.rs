@@ -39,13 +39,16 @@ pub struct ConflictCopy {
     pub outgoing: bool,
     /// Whether the bytes still await a durable copy.
     pub staged: bool,
+    /// Remote revision of the durable copy awaiting its first common-base commit.
+    pub copy_revision: Option<String>,
 }
 
 impl SyncSession<'_> {
     /// Return conflict records without loading the staged file contents.
     pub fn list_conflicts(&self) -> Result<Vec<ConflictCopy>, StateError> {
         let mut statement = self.state.connection.prepare(
-            "SELECT id, path, first_path, copy_path, suffix, content_hash, outgoing, staged IS NOT NULL
+            "SELECT id, path, first_path, copy_path, suffix, content_hash, outgoing,
+                    staged IS NOT NULL, copy_revision
              FROM conflict_copy ORDER BY id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -58,6 +61,7 @@ impl SyncSession<'_> {
                 content_hash: row.get(5)?,
                 outgoing: row.get(6)?,
                 staged: row.get(7)?,
+                copy_revision: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -91,6 +95,7 @@ impl SyncSession<'_> {
             content_hash: conflict.content_hash.into(),
             outgoing: conflict.outgoing,
             staged: true,
+            copy_revision: None,
         })
     }
 
@@ -123,12 +128,19 @@ impl SyncSession<'_> {
         Ok(())
     }
 
-    /// Release a redundant staged payload after its copy has become durable.
-    pub fn finish_conflict_copy(&mut self, conflict: &ConflictCopy) -> Result<(), StateError> {
+    /// Release a redundant payload and retain its shared revision through checkpoint recovery.
+    pub fn finish_conflict_copy(
+        &mut self,
+        conflict: &ConflictCopy,
+        copy_revision: Option<&str>,
+    ) -> Result<(), StateError> {
+        if conflict.outgoing != copy_revision.is_some() {
+            return Err(StateError::PendingOperationChanged);
+        }
         let changed = self.state.connection.execute(
-            "UPDATE conflict_copy SET staged = NULL
+            "UPDATE conflict_copy SET staged = NULL, copy_revision = ?3
              WHERE id = ?1 AND copy_path = ?2 AND staged IS NOT NULL",
-            params![conflict.id, conflict.copy_path],
+            params![conflict.id, conflict.copy_path, copy_revision],
         )?;
         if changed != 1 {
             return Err(StateError::PendingOperationChanged);

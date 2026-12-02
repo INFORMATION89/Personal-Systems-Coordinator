@@ -6,10 +6,12 @@ pub use conflict::ConflictContext;
 
 use conflict::Cycle;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use psc_adapter::{AdapterError, StorageAdapter, StoredFile, WriteGuard};
-use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, StateError, SyncSession};
+use psc_state::{
+    BaseEntry, ConflictCopy, IndexEntry, PathChange, Progress, StateError, SyncSession,
+};
 use sha2::{Digest, Sha256};
 
 use crate::config::Settings;
@@ -112,7 +114,7 @@ pub async fn reconcile(
     settings: &Settings,
     context: ConflictContext<'_>,
 ) -> Result<Progress, SyncError> {
-    let previous = session.snapshot()?;
+    let mut previous = session.snapshot()?;
     let policy = ScanPolicy::new(settings)?;
     let mut cycle = Cycle {
         session,
@@ -121,7 +123,13 @@ pub async fn reconcile(
         settings,
         context,
     };
-    let blocked = cycle.recover().await?;
+    let recovered = cycle.recover().await?;
+    let blocked: BTreeSet<_> = recovered
+        .iter()
+        .filter(|entry| !entry.outgoing || entry.staged)
+        .flat_map(|entry| [entry.path.as_str(), entry.copy_path.as_str()])
+        .collect();
+    let recovered_bases = recover_copy_bases(&recovered, &mut previous.bases);
     let observed = cycle.local.scan(&previous.index, settings)?;
     let listed = cycle.remote.list().await?;
     if !listed.complete {
@@ -148,7 +156,7 @@ pub async fn reconcile(
         .collect();
     let mut progress = Progress {
         index: Vec::new(),
-        bases: Vec::new(),
+        bases: recovered_bases,
         checkpoint: listed.checkpoint.or(previous.checkpoint),
     };
     let mut uploads = Vec::new();
@@ -195,7 +203,36 @@ pub async fn reconcile(
     for pending in uploads {
         upload(&mut cycle, &mut progress, pending).await?;
     }
+    // Copies published in this cycle were absent from the scan. Record their
+    // shared versions too, with any newer per-path changes taking precedence.
+    let mut new_copy_bases =
+        recover_copy_bases(&cycle.session.list_conflicts()?, &mut previous.bases);
+    new_copy_bases.append(&mut progress.bases);
+    progress.bases = new_copy_bases;
     Ok(progress)
+}
+
+fn recover_copy_bases(
+    conflicts: &[ConflictCopy],
+    known: &mut BTreeMap<String, BaseEntry>,
+) -> Vec<PathChange<BaseEntry>> {
+    let mut changes = Vec::new();
+    for conflict in conflicts {
+        if let Some(revision) = &conflict.copy_revision
+            && let Entry::Vacant(slot) = known.entry(conflict.copy_path.clone())
+        {
+            let entry = BaseEntry {
+                content_hash: conflict.content_hash.clone(),
+                revision: revision.clone(),
+            };
+            slot.insert(entry.clone());
+            changes.push(PathChange::Set {
+                path: conflict.copy_path.clone(),
+                entry,
+            });
+        }
+    }
+    changes
 }
 
 struct ObservedRemote {

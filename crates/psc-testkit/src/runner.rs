@@ -43,6 +43,8 @@ pub(crate) fn supports(id: &str) -> bool {
             | "stale_upload_conflict"
             | "local_edit_during_download"
             | "conflict_copy_staged_until_guard_available"
+            | "conflict_copy_immediate_edit"
+            | "conflict_copy_edit_after_interrupted_checkpoint"
     )
 }
 
