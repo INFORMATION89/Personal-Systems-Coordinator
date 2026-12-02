@@ -18,7 +18,7 @@ These values are supplied by the host application at startup (`ARCHITECTURE.md` 
 | `app_folder_name` | string | Folder name (not `PSC`) | Yes | Folder under the workspace root owned by this app (§3 rule 4). |
 | `app_format` | integer | `>= 1` | Yes | App-owned data format version recorded in `PSC/apps/<app-id>.json`. |
 | `app_version` | string | SemVer / version string | Yes | Host app version recorded in `PSC/devices/<device-id>/<app-id>.json`. |
-| `device_label` | string | UTF-8 string | Yes | Host-supplied device label used in device status files and conflict copy filenames (§5.3). |
+| `device_label` | string | UTF-8 string | Yes | Host-supplied device label. Device status and display use the original value. Conflict filenames escape reserved characters in the label segment as defined in Architecture §5.3. |
 | `local_folder` | path | OS directory path | Yes | App's local folder (source of truth on this device, §5.1). |
 | `data_dir` | path | OS directory path | Yes | Directory for PSC's device-local SQLite database and locks (`psc-state`). |
 | `provider_client_ids` | map | `route -> client_id` | For OAuth routes | OAuth / GitHub App client IDs supplied by the host app; never hard-coded in PSC (§7). |

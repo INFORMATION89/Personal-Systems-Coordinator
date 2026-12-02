@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "local_edit_during_download",
-  "title": "A save during download preserves both versions",
+  "title": "An editor save during download preserves both versions across retries",
   "covers": [
     "ARCHITECTURE §5.2 (guarded destination writes)"
   ],
@@ -12,6 +12,10 @@
       "notes/a.md": {
         "content": "remote edit",
         "revision": "r2"
+      },
+      "notes/b.md": {
+        "content": "independent workspace note",
+        "revision": "r3"
       }
     },
     "devices": {
@@ -36,19 +40,32 @@
       "op": "sync",
       "device": "mac",
       "expect_error": null
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 60
+    },
+    {
+      "op": "sync",
+      "device": "mac",
+      "expect_error": null
     }
   ],
   "expected": {
     "remote_files": {
       "notes/a.md": {
         "content": "remote edit"
+      },
+      "notes/b.md": {
+        "content": "independent workspace note"
       }
     },
     "devices": {
       "mac": {
         "local_files": {
           "notes/a.md": "editor saved during sync",
-          "notes/a (conflict Mac 2026-01-01 1200).md": "remote edit"
+          "notes/a (conflict Mac 2026-01-01 1200).md": "remote edit",
+          "notes/b.md": "independent workspace note"
         },
         "last_error": null,
         "conflicts": [
@@ -58,6 +75,10 @@
           "notes/a.md": {
             "content_hash": "sha256:cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2",
             "revision": "r1"
+          },
+          "notes/b.md": {
+            "content_hash": "sha256:4f7c26951dd858158a9cf2e24af527c61a5ab3ca46a3be93ef8a07918b0e677d",
+            "revision": "r3"
           }
         }
       }

@@ -52,7 +52,7 @@ The [Phase A experiments](docs/IMPLEMENTATION_PLAN.md#2-phase-a--decide-no-produ
 - Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
 - Decided: Rust; macOS first, then Android; GitHub and local-folder routes in the first release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
 - Verified in stand-alone experiments: [Rust host bindings](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10), [Nextcloud behavior](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8), [GitHub sync and uploads](prototypes/a4-github/README.md), and [Google Drive access](prototypes/a5-drive/README.md).
-- The Rust workspace, offline scenario runner, file models, device-local state, and local file scanner have merged. The [offline scenarios](fixtures/README.md) have passed format validation. The basic sync cycle is the next build step. See the [task board](docs/TASK_BOARD.md) and [session handoff](continue.md).
+- The Rust workspace, offline scenario runner, file models, device-local state, and local file scanner have merged. The basic sync cycle has passed 13 [offline scenarios](fixtures/README.md) against in-memory storage. Conflict copies are next. See the [task board](docs/TASK_BOARD.md) and [session handoff](continue.md).
 
 ## Non-goals
 
