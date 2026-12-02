@@ -9,7 +9,7 @@ use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
 use psc_adapter::memory::{Action, FaultKind, MemoryAdapter};
-use psc_adapter::{AdapterError, DeletionRecord};
+use psc_adapter::{AdapterError, DeletionRecord, StorageAdapter, StoredFile};
 use psc_core::config::Settings;
 use psc_core::scanner::{ScanResult, rename_candidates};
 use psc_core::sync::{
@@ -20,9 +20,15 @@ use psc_core::workspace::{self, AppProfile};
 use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, Snapshot, StateStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use time::{OffsetDateTime, SignedDuration};
+use time::{OffsetDateTime, SignedDuration, UtcOffset, format_description::well_known::Rfc3339};
 
-use crate::{Scenario, ScenarioEnvironment};
+use crate::{FakeClock, Scenario, ScenarioEnvironment};
+
+#[cfg(all(
+    test,
+    any(target_os = "macos", target_os = "linux", target_os = "android")
+))]
+mod folder;
 
 const WORKSPACE_ID: &str = "04e1d088-aa61-4f06-aa69-ff36909f2925";
 const APP_ID: &str = "commonplace";
@@ -236,26 +242,90 @@ fn interrupted<T>(fault: FaultKind) -> Result<T, SyncError> {
     }
 }
 
-pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> io::Result<()> {
-    let records = scenario
+trait ReplayStorage: StorageAdapter {
+    fn inspect_files(&mut self) -> io::Result<BTreeMap<String, StoredFile>>;
+    fn write_external(&mut self, path: &str, bytes: Vec<u8>) -> io::Result<()>;
+    fn attempts(&self, action: Action) -> u64;
+    fn checkpoint_fault(&mut self) -> Option<FaultKind>;
+
+    fn fixture_revision(&self, _path: &str, revision: &str) -> String {
+        revision.into()
+    }
+
+    fn has_cursor(&self) -> bool {
+        true
+    }
+
+    fn reopen(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl ReplayStorage for MemoryAdapter {
+    fn inspect_files(&mut self) -> io::Result<BTreeMap<String, StoredFile>> {
+        Ok(self.files().clone())
+    }
+
+    fn write_external(&mut self, path: &str, bytes: Vec<u8>) -> io::Result<()> {
+        self.external_write(path, bytes)
+            .map(|_| ())
+            .map_err(adapter_io)
+    }
+
+    fn attempts(&self, action: Action) -> u64 {
+        MemoryAdapter::attempts(self, action)
+    }
+
+    fn checkpoint_fault(&mut self) -> Option<FaultKind> {
+        self.before_action(Action::Checkpoint, None)
+    }
+}
+
+fn adapter_io(error: AdapterError) -> io::Error {
+    io::Error::other(format!("{error:?}"))
+}
+
+fn seed_tombstones(scenario: &Scenario) -> io::Result<Vec<DeletionRecord>> {
+    scenario
         .initial_state
         .tombstones
         .iter()
-        .map(|value| serde_json::from_value::<FixtureDeletion>(value.clone()))
-        .map(|result| result.map(DeletionRecord::from))
-        .collect::<serde_json::Result<Vec<_>>>()?;
-    environment.remote.seed_tombstones(records);
-    if scenario.initial_state.route.as_deref() == Some("folder") {
-        environment.remote.use_journaled_removals();
-    }
-    let settings = fixture_settings(scenario)?;
-    let metadata = scenario
+        .map(|value| serde_json::from_value::<FixtureDeletion>(value.clone()).map(Into::into))
+        .collect::<serde_json::Result<_>>()
+        .map_err(Into::into)
+}
+
+fn seed_metadata(scenario: &Scenario) -> io::Result<BTreeMap<String, Vec<u8>>> {
+    scenario
         .initial_state
         .remote_metadata
         .iter()
         .map(|(path, value)| Ok((path.clone(), serde_json::to_vec(value)?)))
-        .collect::<serde_json::Result<BTreeMap<_, _>>>()?;
-    environment.remote = environment.remote.seed_metadata(metadata);
+        .collect::<serde_json::Result<_>>()
+        .map_err(Into::into)
+}
+
+pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> io::Result<()> {
+    environment
+        .remote
+        .seed_tombstones(seed_tombstones(scenario)?);
+    if scenario.initial_state.route.as_deref() == Some("folder") {
+        environment.remote.use_journaled_removals();
+    }
+    replay(
+        scenario,
+        environment.remote.seed_metadata(seed_metadata(scenario)?),
+        environment.clock,
+        &fixture_settings(scenario)?,
+    )
+}
+
+fn replay(
+    scenario: &Scenario,
+    mut remote: impl ReplayStorage,
+    mut clock: FakeClock,
+    settings: &Settings,
+) -> io::Result<()> {
     let marker_path = format!("{}/workspace.json", settings.psc_metadata_dir_name);
     let workspace_id =
         if let Some(marker) = scenario.initial_state.remote_metadata.get(&marker_path) {
@@ -266,11 +336,11 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                 .to_owned()
         } else {
             complete(workspace::open_workspace(
-                &mut environment.remote,
-                &settings,
+                &mut remote,
+                settings,
                 WORKSPACE_ID,
                 APP_ID,
-                environment.clock.now(),
+                clock.now(),
             ))?
             .map_err(|error| invalid(format!("workspace setup failed: {error:?}")))?
             .workspace_id
@@ -301,11 +371,11 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                         .base_state
                         .into_iter()
                         .map(|(path, base)| PathChange::Set {
-                            path,
                             entry: BaseEntry {
                                 content_hash: base.content_hash,
-                                revision: base.revision,
+                                revision: remote.fixture_revision(&path, &base.revision),
                             },
+                            path,
                         })
                         .collect(),
                     checkpoint: initial.checkpoint,
@@ -408,10 +478,7 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     .map_err(io::Error::other)?;
             }
             Operation::RemoteWrite { path, content } => {
-                environment
-                    .remote
-                    .external_write(&path, content.into_bytes())
-                    .map_err(|error| invalid(format!("remote fixture write failed: {error:?}")))?;
+                remote.write_external(&path, content.into_bytes())?;
             }
             Operation::AdvanceClock { seconds, days } => {
                 let duration = match (seconds, days) {
@@ -422,8 +489,7 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     ),
                     _ => return Err(invalid("invalid clock advance")),
                 };
-                environment
-                    .clock
+                clock
                     .advance(duration)
                     .ok_or_else(|| invalid("fake clock overflowed"))?;
             }
@@ -434,12 +500,17 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                 let before = device.store.snapshot().map_err(io::Error::other)?;
                 let before_metadata = (operation.get("expect_error").and_then(Value::as_str)
                     == Some("update_required"))
-                .then(|| environment.remote.metadata_files().clone());
+                .then(|| {
+                    complete(remote.metadata())?
+                        .map(|snapshot| snapshot.files)
+                        .map_err(adapter_io)
+                })
+                .transpose()?;
                 let result = complete(sync_once(
                     device,
-                    &mut environment.remote,
-                    &settings,
-                    environment.clock.now(),
+                    &mut remote,
+                    settings,
+                    clock.now(),
                     scenario.has_fault_on(Action::Checkpoint),
                 ))?;
                 if device.status.is_syncing()
@@ -449,6 +520,7 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                 }
                 device.cancel = CancellationToken::default();
                 if matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted))) {
+                    remote.reopen()?;
                     device.store =
                         StateStore::open(&device.database, scope(&workspace_id), &before.device_id)
                             .map_err(io::Error::other)?;
@@ -467,8 +539,23 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     if after != before {
                         return Err(invalid("incomplete listing committed device progress"));
                     }
-                } else if after.checkpoint.is_none() || after.checkpoint == before.checkpoint {
-                    return Err(invalid("completed sync did not commit its checkpoint"));
+                } else if remote.has_cursor() {
+                    if after.checkpoint.is_none() || after.checkpoint == before.checkpoint {
+                        return Err(invalid("completed sync did not commit its checkpoint"));
+                    }
+                } else if after.checkpoint != before.checkpoint
+                    || after.last_sync_at.as_deref()
+                        != Some(
+                            &clock
+                                .now()
+                                .to_offset(UtcOffset::UTC)
+                                .format(&Rfc3339)
+                                .map_err(io::Error::other)?,
+                        )
+                {
+                    return Err(invalid(
+                        "full scan did not commit its sync time or changed the cursor",
+                    ));
                 }
                 device.last_error = match result {
                     Ok(()) => Value::Null,
@@ -478,8 +565,8 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     }
                     Err(error) => return Err(invalid(format!("sync failed: {error:?}"))),
                 };
-                if before_metadata
-                    .is_some_and(|files| &files != environment.remote.metadata_files())
+                if let Some(files) = before_metadata
+                    && files != complete(remote.metadata())?.map_err(adapter_io)?.files
                 {
                     return Err(invalid("reader refusal changed the metadata catalog"));
                 }
@@ -489,7 +576,7 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
             }
         }
     }
-    assert_outcomes(scenario, &mut devices, &environment.remote)
+    assert_outcomes(scenario, &mut devices, &mut remote)
 }
 
 fn scope(workspace_id: &str) -> Scope<'_> {
@@ -548,7 +635,7 @@ fn fixture_settings(scenario: &Scenario) -> io::Result<Settings> {
 
 async fn sync_once(
     device: &mut Device,
-    remote: &mut MemoryAdapter,
+    remote: &mut impl ReplayStorage,
     settings: &Settings,
     now: OffsetDateTime,
     checkpoint_fault: bool,
@@ -593,7 +680,7 @@ async fn sync_once(
         let progress = run
             .prepare(&mut session, &mut device.files, remote, settings)
             .await?;
-        if let Some(fault) = remote.before_action(Action::Checkpoint, None) {
+        if let Some(fault) = remote.checkpoint_fault() {
             return interrupted(fault);
         }
         run.check()?;
@@ -610,14 +697,14 @@ async fn sync_once(
 fn assert_outcomes(
     scenario: &Scenario,
     devices: &mut BTreeMap<&str, Device>,
-    remote: &MemoryAdapter,
+    remote: &mut impl ReplayStorage,
 ) -> io::Result<()> {
     for (field, expected) in &scenario.expected {
         match field.as_str() {
             "remote_files" => {
                 let actual = remote
-                    .files()
-                    .iter()
+                    .inspect_files()?
+                    .into_iter()
                     .map(|(path, file)| Ok((path, json!({"content": text(&file.bytes)?}))))
                     .collect::<io::Result<BTreeMap<_, _>>>()?;
                 equal(field, expected, &json!(actual))?;
@@ -627,19 +714,24 @@ fn assert_outcomes(
                     let device = devices
                         .get_mut(name.as_str())
                         .ok_or_else(|| invalid("unknown expected device"))?;
-                    assert_device(device, expected)?;
+                    assert_device(device, expected, remote)?;
                 }
             }
             "remote_metadata" => {
+                let snapshot = complete(remote.metadata())?.map_err(adapter_io)?;
                 for (path, record) in object(expected)? {
-                    let bytes = remote
-                        .metadata_files()
+                    let bytes = snapshot
+                        .files
                         .get(path)
                         .ok_or_else(|| invalid("expected metadata file missing"))?;
                     equal(path, record, &serde_json::from_slice(bytes)?)?;
                 }
             }
-            "tombstones_count" => equal(field, expected, &json!(remote.deletion_records().len()))?,
+            "tombstones_count" => equal(
+                field,
+                expected,
+                &json!(complete(remote.tombstones())?.map_err(adapter_io)?.len()),
+            )?,
             "adapter_action_counts" => {
                 for (name, value) in object(expected)? {
                     let action = match name.as_str() {
@@ -689,7 +781,11 @@ fn assert_outcomes(
     Ok(())
 }
 
-fn assert_device(device: &mut Device, expected: &Value) -> io::Result<()> {
+fn assert_device(
+    device: &mut Device,
+    expected: &Value,
+    remote: &impl ReplayStorage,
+) -> io::Result<()> {
     let Snapshot {
         bases, checkpoint, ..
     } = device.store.snapshot().map_err(io::Error::other)?;
@@ -737,7 +833,18 @@ fn assert_device(device: &mut Device, expected: &Value) -> io::Result<()> {
             ),
             _ => return Err(invalid(format!("unsupported device assertion: {field}"))),
         };
-        equal(field, expected, &actual)?;
+        if field == "base_state" && !remote.has_cursor() {
+            let mut expected = object(expected)?.clone();
+            for (path, base) in &mut expected {
+                let revision = base["revision"]
+                    .as_str()
+                    .ok_or_else(|| invalid("invalid fixture revision"))?;
+                base["revision"] = json!(remote.fixture_revision(path, revision));
+            }
+            equal(field, &json!(expected), &actual)?;
+        } else {
+            equal(field, expected, &actual)?;
+        }
     }
     Ok(())
 }
@@ -745,7 +852,7 @@ fn assert_device(device: &mut Device, expected: &Value) -> io::Result<()> {
 fn complete<T>(future: impl Future<Output = T>) -> io::Result<T> {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(result) => Ok(result),
-        Poll::Pending => Err(invalid("in-memory sync unexpectedly yielded")),
+        Poll::Pending => Err(invalid("offline sync unexpectedly yielded")),
     }
 }
 
