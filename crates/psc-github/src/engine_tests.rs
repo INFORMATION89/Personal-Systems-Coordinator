@@ -45,6 +45,7 @@ struct Replies {
     cancel_on_publish: Option<CancellationToken>,
     content_gets: u32,
     content_deletes: u32,
+    fault: Option<fixture_replay::WireFault>,
 }
 
 impl Replies {
@@ -74,6 +75,7 @@ impl Replies {
             cancel_on_publish: None,
             content_gets: 0,
             content_deletes: 0,
+            fault: None,
         }
     }
 
@@ -83,6 +85,11 @@ impl Replies {
             .path()
             .strip_prefix("/repos/sample-owner/sample-notes")
             .ok_or(RepositoryError::Configuration)?;
+        if let Some(fault) = &mut self.fault
+            && let Some(failure) = fault.on_request(request.method(), path)
+        {
+            return failure;
+        }
         let body: Value = request
             .body()
             .and_then(psc_transport::Body::as_bytes)
@@ -217,6 +224,8 @@ impl Transport for Recorded {
 struct FixtureFolder<'a> {
     content: &'a Path,
     staging: &'a Path,
+    cancel_before_put: Option<&'a CancellationToken>,
+    install_faults: &'a mut [fixture_replay::InstallFault],
 }
 
 impl LocalFiles for FixtureFolder<'_> {
@@ -231,6 +240,9 @@ impl LocalFiles for FixtureFolder<'_> {
         if !valid_path(path) {
             return Err(AdapterError::PermissionDenied.into());
         }
+        if let Some(cancel) = self.cancel_before_put.take() {
+            cancel.cancel();
+        }
         match fs::read(self.content.join(path)) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -244,6 +256,30 @@ impl LocalFiles for FixtureFolder<'_> {
         bytes: &[u8],
         hash: &str,
     ) -> Result<IndexEntry, SyncError> {
+        if !valid_path(path) {
+            return Err(AdapterError::PermissionDenied.into());
+        }
+        if let Some(outcome) = self
+            .install_faults
+            .iter_mut()
+            .find_map(|fault| fault.on_install(path))
+        {
+            return match outcome {
+                fixture_replay::InstallOutcome::Interrupted => {
+                    Err(AdapterError::Interrupted.into())
+                }
+                fixture_replay::InstallOutcome::Guard(content) => {
+                    if let Some(content) = content {
+                        let destination = self.content.join(path);
+                        if let Some(parent) = destination.parent() {
+                            fs::create_dir_all(parent).map_err(|_| AdapterError::Storage)?;
+                        }
+                        fs::write(destination, content).map_err(|_| AdapterError::Storage)?;
+                    }
+                    Err(SyncError::LocalChanged)
+                }
+            };
+        }
         if psc_core::sync::content_hash(bytes) != hash {
             return Err(SyncError::ContentMismatch);
         }
@@ -319,6 +355,8 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
         let mut local = FixtureFolder {
             content: &local,
             staging: scratch.path(),
+            cancel_before_put: None,
+            install_faults: &mut [],
         };
         let scope = Scope {
             workspace_id: WORKSPACE,

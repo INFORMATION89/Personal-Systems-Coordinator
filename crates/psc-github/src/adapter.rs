@@ -593,9 +593,6 @@ fn adapter_error(error: RepositoryError) -> AdapterError {
         } => AdapterError::RateLimited {
             retry_after_seconds,
         },
-        RepositoryError::Http(429) => AdapterError::RateLimited {
-            retry_after_seconds: None,
-        },
         RepositoryError::Http(507) => AdapterError::QuotaExceeded,
         RepositoryError::Http(status) => AdapterError::ProviderError {
             http_status: Some(status),

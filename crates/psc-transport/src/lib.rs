@@ -169,6 +169,14 @@ impl Response {
         self.0.headers()
     }
 
+    /// Parse the server's minimum wait before a follow-up request.
+    pub fn retry_after(&self) -> Option<Duration> {
+        self.headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| retry::retry_after(value, SystemTime::now()))
+    }
+
     /// Read at most the caller's byte limit.
     pub async fn read_body(mut self, max_bytes: u64) -> Result<Vec<u8>, HttpError> {
         if self

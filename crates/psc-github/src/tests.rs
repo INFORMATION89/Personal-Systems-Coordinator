@@ -528,4 +528,8 @@ fn distinguishes_github_rate_limits_from_access_denied() {
         HeaderValue::from_static("Thu, 01 Jan 1970 00:17:10 GMT"),
     );
     assert_eq!(rate_limit(forbidden, &headers, &[], now), limited(30));
+    assert_eq!(
+        rate_limit(StatusCode::UNAUTHORIZED, &headers, &[], now),
+        None
+    );
 }

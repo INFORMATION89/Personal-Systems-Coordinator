@@ -89,6 +89,7 @@ async fn leaves_writes_unrepeated_and_honors_provider_waits()
             .and_then(|v| v.to_str().ok()),
         Some("120")
     );
+    assert_eq!(response.retry_after(), Some(Duration::from_secs(120)));
     server.verify().await;
     Ok(())
 }
