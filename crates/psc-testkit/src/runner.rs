@@ -406,6 +406,9 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     .get_mut(device.as_str())
                     .ok_or_else(|| invalid("unknown device"))?;
                 let before = device.store.snapshot().map_err(io::Error::other)?;
+                let before_metadata = (operation.get("expect_error").and_then(Value::as_str)
+                    == Some("update_required"))
+                .then(|| environment.remote.metadata_files().clone());
                 let result = complete(sync_once(
                     device,
                     &mut environment.remote,
@@ -437,6 +440,11 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
                     Err(SyncError::Rejected(error)) => serde_json::to_value(error)?["code"].clone(),
                     Err(error) => return Err(invalid(format!("sync failed: {error:?}"))),
                 };
+                if before_metadata
+                    .is_some_and(|files| &files != environment.remote.metadata_files())
+                {
+                    return Err(invalid("reader refusal changed the metadata catalog"));
+                }
                 if let Some(expected) = operation.get("expect_error") {
                     equal("sync result", expected, &device.last_error)?;
                 }
