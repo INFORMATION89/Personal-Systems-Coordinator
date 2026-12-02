@@ -3,9 +3,11 @@
 #![forbid(unsafe_code)]
 
 mod conflict;
+mod inspection;
 mod journal;
 
 pub use conflict::{ConflictCopy, NewConflictCopy};
+pub use inspection::{StateInspection, StoredStatus};
 pub use journal::{DeletionStage, PendingFileOperation};
 
 use std::collections::BTreeMap;
@@ -19,6 +21,7 @@ use rusqlite_migration::{M, Migrations};
 const INITIAL_SCHEMA: &str = include_str!("../migrations/001_state.sql");
 const CONFLICT_SCHEMA: &str = include_str!("../migrations/002_conflict_copies.sql");
 const DELETION_SCHEMA: &str = include_str!("../migrations/003_deletion_approval.sql");
+const SCHEMA: [&str; 3] = [INITIAL_SCHEMA, CONFLICT_SCHEMA, DELETION_SCHEMA];
 
 /// Machine-readable state failures. Underlying storage details may contain private paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,13 +155,9 @@ impl StateStore {
     ) -> Result<Self, StateError> {
         let mut connection = Connection::open(path)?;
         connection.pragma_update(None, "synchronous", "FULL")?;
-        Migrations::new(vec![
-            M::up(INITIAL_SCHEMA),
-            M::up(CONFLICT_SCHEMA),
-            M::up(DELETION_SCHEMA),
-        ])
-        .to_latest(&mut connection)
-        .map_err(|_| StateError::Storage)?;
+        Migrations::new(SCHEMA.into_iter().map(M::up).collect())
+            .to_latest(&mut connection)
+            .map_err(|_| StateError::Storage)?;
 
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute(
