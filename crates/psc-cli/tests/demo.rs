@@ -22,3 +22,13 @@ fn demo_syncs_both_directions_and_keeps_both_edits() -> Result<(), Box<dyn std::
     assert!(stdout.contains("Both devices kept both versions of 1 conflict"));
     Ok(())
 }
+
+#[test]
+fn demo_rejects_path_arguments() -> Result<(), Box<dyn std::error::Error>> {
+    let output = Command::new(env!("CARGO_BIN_EXE_psc-cli"))
+        .args(["demo", "."])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    Ok(())
+}

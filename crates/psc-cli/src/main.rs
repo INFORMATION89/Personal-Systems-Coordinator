@@ -2,18 +2,21 @@
 
 #![forbid(unsafe_code)]
 
+use std::ffi::OsStr;
 use std::process::ExitCode;
 
 const USAGE: &str = "Usage: psc-cli demo";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    match (
-        args.next().as_deref().and_then(|value| value.to_str()),
-        args.next(),
-    ) {
-        (Some("demo"), None) => demo(),
-        (Some("--help") | Some("-h") | None, None) => {
+    let command = args.next();
+    match (command.as_deref(), args.next()) {
+        (Some(command), None) if command == OsStr::new("demo") => demo(),
+        (None, None) => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        (Some(command), None) if command == OsStr::new("--help") || command == OsStr::new("-h") => {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
