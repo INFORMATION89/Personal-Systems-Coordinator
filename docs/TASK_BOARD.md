@@ -41,6 +41,7 @@
 | B2 | Core configuration, error codes, and workspace metadata models | C | Done | — | #22 |
 | B3 | Device-local SQLite state, migrations, and crash-safety tests | S (Codex, owner-authorized) | Done | — | #25 |
 | B4 | Local scanner and same-cycle rename detection | S (Codex, owner-authorized) | Done | — | #26 |
-| B5 | Basic sync cycle with guarded writes and safe checkpoints | S (Codex, owner-authorized) | In review | Workspace CI and review | #28 |
+| B5 | Basic sync cycle with guarded writes and safe checkpoints | S (Codex, owner-authorized) | Done | — | #28 |
+| B6 | Preserve divergent edits with durable conflict copies | S (Codex, owner-authorized) | **Ready** | — | — |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
