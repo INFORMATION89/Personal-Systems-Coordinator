@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::Settings;
 use crate::error::PscError;
-use crate::scanner::{ScanError, ScanPolicy, ScanResult, format_hash};
+use crate::scanner::{ScanError, ScanPolicy, ScanResult, format_hash, is_excluded};
 use crate::workspace;
 
 /// Failures before a sync cycle can publish progress.
@@ -182,6 +182,10 @@ async fn reconcile(
         result => result?,
     };
     cycle.check()?;
+    cycle
+        .report
+        .unavailable_files
+        .clone_from(&listed.unavailable);
     if !listed.complete {
         cycle.report.incomplete_listing = true;
         return Ok(Progress {
@@ -191,6 +195,11 @@ async fn reconcile(
             last_sync_at: None,
         });
     }
+    cycle
+        .report
+        .unavailable_files
+        .clone_from(&listed.unavailable);
+    let unavailable: BTreeSet<_> = listed.unavailable.iter().cloned().collect();
     let history = DeletionHistory::read(
         cycle.remote.tombstones().await?,
         previous.last_sync_at.as_deref(),
@@ -222,6 +231,7 @@ async fn reconcile(
                 && !deferred.contains(path)
                 && !blocked.contains(*path)
                 && !recovered_removals.pending.contains(*path)
+                && !is_excluded(path, &unavailable)
         })
         .collect();
     let capabilities = cycle.remote.capabilities();
@@ -541,12 +551,19 @@ async fn upload(
         mut revision,
         base,
     } = pending;
-    if !cycle.remote.capabilities().conditional_write {
-        return Err(AdapterError::PreconditionFailed.into());
+    let capabilities = cycle.remote.capabilities();
+    if !capabilities.conditional_write && !capabilities.create_if_absent {
+        return Err(AdapterError::GuardUnavailable.into());
     }
     let mut retries = cycle.settings.max_retries;
     loop {
         cycle.check()?;
+        if revision.is_some() && !capabilities.conditional_write {
+            if let Some((local, remote)) = cycle.outgoing(path, entry).await? {
+                record(progress, path, &local, remote);
+            }
+            return Ok(());
+        }
         let bytes = cycle.local.read(path)?.ok_or(SyncError::LocalChanged)?;
         check_size(path, bytes.len() as u64, cycle.settings.max_file_size_bytes)?;
         if content_hash(&bytes) != entry.content_hash {

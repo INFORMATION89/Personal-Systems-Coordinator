@@ -395,6 +395,9 @@ async fn finish_journaled(
                     return Ok(JournalOutcome::Recreated);
                 }
             }
+            Err(AdapterError::GuardUnavailable | AdapterError::Unavailable) => {
+                return Ok(JournalOutcome::Pending);
+            }
             Err(error) => return Err(error.into()),
         }
     }
@@ -432,7 +435,11 @@ async fn finish_journaled(
             cycle.session.retire_pending(id, &verified)?;
             Ok(JournalOutcome::Recreated)
         }
-        Err(AdapterError::PreconditionFailed) => Ok(JournalOutcome::Pending),
+        Err(
+            AdapterError::PreconditionFailed
+            | AdapterError::GuardUnavailable
+            | AdapterError::Unavailable,
+        ) => Ok(JournalOutcome::Pending),
         Err(error) => Err(error.into()),
     }
 }
