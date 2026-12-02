@@ -1,0 +1,354 @@
+//! Durable recovery of outgoing and incoming conflict copies.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
+use psc_state::{BaseEntry, ConflictCopy, IndexEntry, NewConflictCopy, SyncSession};
+use time::{OffsetDateTime, UtcOffset};
+
+use super::{LocalFiles, ObservedRemote, SyncError, check_size, content_hash};
+use crate::config::{CONFLICT_TIMESTAMP_FORMAT, Settings};
+use crate::error::PscError;
+
+/// Host information used to name new conflict copies.
+#[derive(Clone, Copy)]
+pub struct ConflictContext<'a> {
+    /// Human-readable label of this device.
+    pub device_label: &'a str,
+    /// Current time from the host clock. Only new names use it.
+    pub now: OffsetDateTime,
+}
+
+pub(super) struct Cycle<'a, 'state, L, R> {
+    pub(super) session: &'a mut SyncSession<'state>,
+    pub(super) local: &'a mut L,
+    pub(super) remote: &'a mut R,
+    pub(super) settings: &'a Settings,
+    pub(super) context: ConflictContext<'a>,
+}
+
+impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
+    pub(super) async fn recover(&mut self) -> Result<BTreeSet<String>, SyncError> {
+        let mut conflicts = self.session.list_conflicts()?;
+        // An outgoing retry can also record a guarded download. Process existing
+        // incoming records first so the outgoing retry can reuse them safely.
+        conflicts.sort_by_key(|entry| entry.outgoing);
+        for mut entry in conflicts {
+            if !entry.staged {
+                continue;
+            }
+            let bytes = self.session.staged_conflict_bytes(&entry)?;
+            if content_hash(&bytes) != entry.content_hash {
+                return Err(SyncError::ContentMismatch);
+            }
+            if entry.outgoing {
+                self.publish_outgoing(&mut entry, &bytes).await?;
+            } else {
+                self.install_copy(&mut entry, &bytes).await?;
+            }
+        }
+        Ok(self
+            .session
+            .list_conflicts()?
+            .into_iter()
+            .filter(|entry| !entry.outgoing || entry.staged)
+            .flat_map(|entry| [entry.path, entry.copy_path])
+            .collect())
+    }
+
+    pub(super) async fn outgoing(
+        &mut self,
+        path: &str,
+        local: &IndexEntry,
+    ) -> Result<Option<(IndexEntry, BaseEntry)>, SyncError> {
+        let bytes = self.local.read(path)?.ok_or(SyncError::LocalChanged)?;
+        if content_hash(&bytes) != local.content_hash {
+            return Err(SyncError::LocalChanged);
+        }
+        let mut conflict = self.stage(path, &bytes, &local.content_hash, true)?;
+        self.publish_outgoing(&mut conflict, &bytes).await
+    }
+
+    pub(super) async fn download(
+        &mut self,
+        path: &str,
+        expected: Option<&str>,
+        file: ObservedRemote,
+    ) -> Result<Option<(IndexEntry, BaseEntry)>, SyncError> {
+        let bytes = file.bytes.ok_or(SyncError::ContentMismatch)?;
+        check_size(path, bytes.len() as u64, self.settings.max_file_size_bytes)?;
+        let hash = &file.entry.content_hash;
+        match self.local.install(path, expected, &bytes, hash) {
+            Ok(installed) if installed.content_hash == *hash => Ok(Some((installed, file.entry))),
+            Ok(_) => Err(SyncError::ContentMismatch),
+            Err(SyncError::LocalChanged) => {
+                let mut conflict = self.stage(path, &bytes, hash, false)?;
+                self.install_copy(&mut conflict, &bytes).await?;
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn stage(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        hash: &str,
+        outgoing: bool,
+    ) -> Result<ConflictCopy, SyncError> {
+        check_size(path, bytes.len() as u64, self.settings.max_file_size_bytes)?;
+        if let Some(existing) = self.session.list_conflicts()?.into_iter().find(|entry| {
+            entry.path == path
+                && entry.content_hash == hash
+                && entry.outgoing == outgoing
+                && (entry.staged || !entry.outgoing)
+        }) {
+            return Ok(existing);
+        }
+        let first = first_name(path, self.settings, self.context)?;
+        // Persist the bytes and a candidate before probing either destination.
+        // Even an unavailable provider or local folder leaves a recoverable edit.
+        let (copy_path, suffix) = self.unreserved_name(&first, 1)?;
+        Ok(self.session.stage_conflict_copy(
+            &NewConflictCopy {
+                path,
+                first_path: &first,
+                copy_path: &copy_path,
+                suffix,
+                content_hash: hash,
+                outgoing,
+            },
+            bytes,
+        )?)
+    }
+
+    fn unreserved_name(&self, first: &str, mut suffix: u32) -> Result<(String, u32), SyncError> {
+        let reserved: BTreeSet<_> = self
+            .session
+            .list_conflicts()?
+            .into_iter()
+            .map(|entry| entry.copy_path)
+            .collect();
+        loop {
+            let path = numbered_name(first, suffix)?;
+            if !reserved.contains(&path) {
+                return Ok((path, suffix));
+            }
+            suffix = next_suffix(suffix)?;
+        }
+    }
+
+    fn choose_another_name(&mut self, entry: &mut ConflictCopy) -> Result<(), SyncError> {
+        let (path, suffix) = self.unreserved_name(&entry.first_path, next_suffix(entry.suffix)?)?;
+        self.session.rename_staged_conflict(entry, path, suffix)?;
+        Ok(())
+    }
+
+    async fn publish_outgoing(
+        &mut self,
+        entry: &mut ConflictCopy,
+        bytes: &[u8],
+    ) -> Result<Option<(IndexEntry, BaseEntry)>, SyncError> {
+        check_size(
+            &entry.path,
+            bytes.len() as u64,
+            self.settings.max_file_size_bytes,
+        )?;
+        if !self.remote.capabilities().conditional_write {
+            return Ok(None);
+        }
+        let mut retries = self.settings.max_retries;
+        loop {
+            if self
+                .local
+                .read(&entry.copy_path)?
+                .is_some_and(|existing| content_hash(&existing) != entry.content_hash)
+            {
+                self.choose_another_name(entry)?;
+                continue;
+            }
+            match self.remote.get(&entry.copy_path).await? {
+                Some(existing) if content_hash(&existing.bytes) == entry.content_hash => {}
+                Some(_) => {
+                    self.choose_another_name(entry)?;
+                    continue;
+                }
+                None => match self
+                    .remote
+                    .put(&entry.copy_path, bytes.to_vec(), WriteGuard::Missing)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(AdapterError::PreconditionFailed) => {
+                        match self.remote.get(&entry.copy_path).await? {
+                            Some(existing)
+                                if content_hash(&existing.bytes) == entry.content_hash => {}
+                            Some(_) => {
+                                self.choose_another_name(entry)?;
+                                continue;
+                            }
+                            None if retries > 0 => {
+                                retries -= 1;
+                                continue;
+                            }
+                            None => return Err(AdapterError::PreconditionFailed.into()),
+                        }
+                    }
+                    Err(error) => return Err(error.into()),
+                },
+            }
+            match self.write_local_copy(entry, bytes)? {
+                CopyState::Present => break,
+                CopyState::Occupied => self.choose_another_name(entry)?,
+                CopyState::Staged => return Ok(None),
+            }
+        }
+
+        // The outgoing version is now available locally and remotely. Re-read the
+        // original so a later workspace edit is not replaced by a stale download.
+        let original = match self.remote.get(&entry.path).await? {
+            Some(remote) => {
+                let file = ObservedRemote::from(remote);
+                if file.entry.content_hash == entry.content_hash {
+                    None
+                } else {
+                    let current = self.local.read(&entry.path)?;
+                    let hash = current.as_deref().map(content_hash);
+                    if hash.as_deref() == Some(file.entry.content_hash.as_str()) {
+                        None
+                    } else {
+                        self.download(&entry.path, Some(&entry.content_hash), file)
+                            .await?
+                    }
+                }
+            }
+            None => None,
+        };
+        self.session.finish_conflict_copy(entry)?;
+        Ok(original)
+    }
+
+    async fn install_copy(
+        &mut self,
+        entry: &mut ConflictCopy,
+        bytes: &[u8],
+    ) -> Result<(), SyncError> {
+        if !entry.staged {
+            return Ok(());
+        }
+        check_size(
+            &entry.path,
+            bytes.len() as u64,
+            self.settings.max_file_size_bytes,
+        )?;
+        loop {
+            if self.local.read(&entry.copy_path)?.is_none()
+                && self.remote.get(&entry.copy_path).await?.is_some()
+            {
+                self.choose_another_name(entry)?;
+                continue;
+            }
+            match self.write_local_copy(entry, bytes)? {
+                CopyState::Present => {
+                    self.session.finish_conflict_copy(entry)?;
+                    return Ok(());
+                }
+                CopyState::Occupied => self.choose_another_name(entry)?,
+                CopyState::Staged => return Ok(()),
+            }
+        }
+    }
+
+    fn write_local_copy(
+        &mut self,
+        entry: &ConflictCopy,
+        bytes: &[u8],
+    ) -> Result<CopyState, SyncError> {
+        if let Some(existing) = self.local.read(&entry.copy_path)? {
+            return Ok(copy_state(&existing, &entry.content_hash));
+        }
+        match self
+            .local
+            .install(&entry.copy_path, None, bytes, &entry.content_hash)
+        {
+            Ok(installed) if installed.content_hash == entry.content_hash => Ok(CopyState::Present),
+            Ok(_) => Err(SyncError::ContentMismatch),
+            Err(SyncError::LocalChanged) => Ok(self
+                .local
+                .read(&entry.copy_path)?
+                .map_or(CopyState::Staged, |existing| {
+                    copy_state(&existing, &entry.content_hash)
+                })),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+enum CopyState {
+    Present,
+    Occupied,
+    Staged,
+}
+
+fn copy_state(bytes: &[u8], hash: &str) -> CopyState {
+    if content_hash(bytes) == hash {
+        CopyState::Present
+    } else {
+        CopyState::Occupied
+    }
+}
+
+fn first_name(
+    path: &str,
+    settings: &Settings,
+    context: ConflictContext<'_>,
+) -> Result<String, SyncError> {
+    if settings.conflict_timestamp_format != CONFLICT_TIMESTAMP_FORMAT {
+        return Err(SyncError::Rejected(PscError::InvalidConfig {
+            field: String::from("conflict_timestamp_format"),
+        }));
+    }
+    let (stem, extension) = path.rsplit_once('.').ok_or(AdapterError::Storage)?;
+    let label = escaped_label(context.device_label);
+    let utc = context.now.to_offset(UtcOffset::UTC);
+    Ok(format!(
+        "{stem} (conflict {label} {:04}-{:02}-{:02} {:02}{:02}).{extension}",
+        utc.year(),
+        u8::from(utc.month()),
+        utc.day(),
+        utc.hour(),
+        utc.minute(),
+    ))
+}
+
+fn escaped_label(label: &str) -> String {
+    let mut escaped = String::with_capacity(label.len());
+    for character in label.chars() {
+        if character.is_ascii_control()
+            || matches!(
+                character,
+                '%' | '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+            )
+        {
+            // Formatting into a String is infallible.
+            let _ = write!(escaped, "%{:02X}", u32::from(character));
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
+}
+
+fn numbered_name(first: &str, suffix: u32) -> Result<String, SyncError> {
+    if suffix == 1 {
+        return Ok(first.into());
+    }
+    let (stem, extension) = first.rsplit_once(").").ok_or(AdapterError::Storage)?;
+    Ok(format!("{stem} {suffix}).{extension}"))
+}
+
+fn next_suffix(suffix: u32) -> Result<u32, SyncError> {
+    suffix.checked_add(1).ok_or(AdapterError::Storage.into())
+}

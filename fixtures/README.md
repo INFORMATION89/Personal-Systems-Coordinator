@@ -1,6 +1,6 @@
 # PSC offline sync scenarios
 
-These offline scenarios record expected sync behavior. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. The checker validates fixture data. Run `cargo run --locked -p psc-testkit -- fixtures` from the workspace root on Linux or macOS. The runner executes the basic B5 scenarios against in-memory files and a scratch SQLite database. It checks file contents, attempted writes, common bases, and checkpoints as specified by each case. Scenarios scheduled for later engine steps report `not implemented`.
+These offline scenarios record expected sync behavior. Validate them with `python3 tools/check_fixtures.py` after installing `ci/fixture-requirements.txt` in a virtual environment. The checker validates JSON Schema Draft 2020-12, date-time and UUID formats, and consistency of fixture IDs, device references, error expectations, and equal-revision hashes. The checker validates fixture data. Run `cargo run --locked -p psc-testkit -- fixtures` from the workspace root on Linux or macOS. The runner executes the basic sync and conflict scenarios (B5 and B6) against in-memory files and a scratch SQLite database. It checks file contents, attempted writes, common bases, and checkpoints as specified by each case. Scenarios scheduled for later engine steps report `not implemented`.
 
 | Requirement | Scenarios |
 | --- | --- |
@@ -11,7 +11,7 @@ These offline scenarios record expected sync behavior. Validate them with `pytho
 | Conflict naming, collision safety and convergence after interruption | `row_5_conflict_converges`, `conflict_copy_upload_interrupted`, `conflict_copy_checkpoint_interrupted`, `conflict_copy_name_taken_on_retry` |
 | Reserved characters in conflict filename labels | `conflict_copy_escapes_device_label` |
 | Rejected conditional write and reclassification | `stale_upload_conflict` |
-| A guarded download conflict persists through retry while other files sync | `local_edit_during_download` |
+| A guarded download conflict persists through retry while other files sync | `local_edit_during_download`, `conflict_copy_staged_until_guard_available` |
 | Destination races and interrupted folder deletion | `folder_delete_staging_race`, `folder_delete_recovery`, `folder_delete_recreated` |
 | Explicit deletion and complete or partial listings without a tombstone | `row_7_tombstone`, `missing_without_tombstone`, `partial_listing_keeps_local` |
 | Tombstone expiry and safe stale-device reconcile | `expired_tombstone_resurrects` |

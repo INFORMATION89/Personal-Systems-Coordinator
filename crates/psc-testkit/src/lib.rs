@@ -2,9 +2,9 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(unix)]
-mod b5;
 mod fixtures;
+#[cfg(unix)]
+mod runner;
 
 pub use fixtures::{InitialState, Scenario, load_scenarios};
 
@@ -53,7 +53,7 @@ pub struct ScenarioEnvironment {
 pub enum Outcome {
     /// The runner executed the scenario and checked its outcomes.
     Passed,
-    /// The scenario depends on work after the basic sync cycle.
+    /// The scenario depends on work after the current sync cycle.
     NotImplemented,
 }
 
@@ -61,8 +61,8 @@ pub enum Outcome {
 pub fn run_scenario(scenario: &Scenario) -> io::Result<Outcome> {
     let environment = scenario.prepare().map_err(io::Error::other)?;
     #[cfg(unix)]
-    if b5::supports(&scenario.id) {
-        b5::run(scenario, environment)?;
+    if runner::supports(&scenario.id) {
+        runner::run(scenario, environment)?;
         return Ok(Outcome::Passed);
     }
     let _ = environment;
