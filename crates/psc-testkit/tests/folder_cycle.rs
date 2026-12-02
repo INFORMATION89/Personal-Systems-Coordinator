@@ -219,6 +219,47 @@ impl Device {
 }
 
 #[test]
+fn sync_refuses_a_folder_for_a_device_bound_to_github() -> io::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let local = tempfile::tempdir()?;
+    let settings = Settings::default();
+    let mut device = Device::new(local.path(), MAC, "Mac", &settings)?;
+    checked(device.state.try_sync())?
+        .bind_route("github")
+        .map_err(io::Error::other)?;
+    let before = checked(device.state.snapshot())?;
+    fs::create_dir_all(device.content.path.join("notes"))?;
+    let note = device.content.path.join(NOTE);
+    fs::write(&note, b"local notes")?;
+    let mut remote = checked(FolderAdapter::open(
+        workspace.path(),
+        config(&settings),
+        IsolatedWriters::default(),
+    ))?;
+
+    assert!(
+        device
+            .sync(&mut remote, &settings, OffsetDateTime::UNIX_EPOCH)
+            .is_err()
+    );
+    let expected = psc_core::error::PscError::RouteMismatch {
+        expected_route: "github".into(),
+        requested_route: "folder".into(),
+    };
+    assert_eq!(
+        device
+            .status
+            .last_report()
+            .and_then(|report| report.error.as_ref()),
+        Some(&expected),
+    );
+    assert_eq!(checked(device.state.snapshot())?, before);
+    assert_eq!(fs::read(note)?, b"local notes");
+    assert!(fs::read_dir(workspace.path())?.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn real_folders_create_update_and_recover_a_confirmed_deletion() -> io::Result<()> {
     let workspace = tempfile::tempdir()?;
     let mac_dir = tempfile::tempdir()?;

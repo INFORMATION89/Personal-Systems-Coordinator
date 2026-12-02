@@ -144,6 +144,16 @@ async fn reconcile(
     let app = run.app;
     let control = &run.control;
     let mut previous = session.snapshot()?;
+    if let (Some(expected_route), Some(requested_route)) =
+        (previous.route.as_deref(), remote.route_id())
+        && expected_route != requested_route
+    {
+        return Err(StateError::RouteMismatch {
+            expected_route: expected_route.into(),
+            requested_route: requested_route.into(),
+        }
+        .into());
+    }
     run.report.unexpected_metadata = workspace::register_app(
         remote,
         settings,
