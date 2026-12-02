@@ -121,6 +121,18 @@ impl GitHubRepository {
         self.repository.snapshot(&self.client).await
     }
 
+    /// Create the first workspace marker on the chosen branch of an empty repository.
+    pub async fn bootstrap(
+        &self,
+        marker_path: &str,
+        marker_bytes: &[u8],
+        message: &str,
+    ) -> Result<String, RepositoryError> {
+        self.repository
+            .bootstrap(&self.client, marker_path, marker_bytes, message)
+            .await
+    }
+
     /// Publish one non-force commit for a guarded batch based on an earlier snapshot.
     pub async fn publish(
         &self,

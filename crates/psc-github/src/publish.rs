@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::*;
@@ -46,7 +46,62 @@ struct TreeEdit<'a> {
     sha: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct FirstContent {
+    commit: FirstCommit,
+}
+
+#[derive(Deserialize)]
+struct FirstCommit {
+    sha: String,
+    parents: Vec<serde::de::IgnoredAny>,
+}
+
 impl Repository {
+    pub(super) async fn bootstrap(
+        &self,
+        transport: &impl Transport,
+        marker_path: &str,
+        marker_bytes: &[u8],
+        message: &str,
+    ) -> Result<String, RepositoryError> {
+        if !valid_path(marker_path) || message.trim().is_empty() {
+            return Err(RepositoryError::Configuration);
+        }
+        if marker_bytes.len() as u64 > self.max_file_bytes {
+            return Err(RepositoryError::BlobTooLarge);
+        }
+        let repository_id = self.repository_id(transport).await?;
+        let mut url = self.endpoint.clone();
+        url.path_segments_mut()
+            .map_err(|()| RepositoryError::Configuration)?
+            .push("commits");
+        url.query_pairs_mut().append_pair("per_page", "1");
+        let mut request = Request::new(Method::GET, url);
+        *request.headers_mut() = self.headers.clone();
+        let (status, _) = transport.send(request, self.max_response_bytes).await?;
+        match status {
+            StatusCode::CONFLICT => {}
+            StatusCode::OK => return Err(RepositoryError::StaleObservation),
+            status => return Err(RepositoryError::Http(status.as_u16())),
+        }
+        let result: FirstContent = self.write(
+            transport,
+            Method::PUT,
+            std::iter::once("contents").chain(marker_path.split('/')),
+            json!({"message": message, "content": STANDARD.encode(marker_bytes), "branch": self.branch}),
+            StatusCode::CREATED,
+        ).await?;
+        let sha = checked_sha(result.commit.sha)?;
+        if !result.commit.parents.is_empty()
+            || self.repository_id(transport).await? != repository_id
+            || self.tip(transport).await? != sha
+        {
+            return Err(RepositoryError::StaleObservation);
+        }
+        Ok(sha)
+    }
+
     pub(super) async fn publish(
         &self,
         transport: &impl Transport,

@@ -258,8 +258,12 @@ impl Transport for Batch {
             .pop_front()
             .ok_or(RepositoryError::Incomplete)?;
         assert_eq!(request.method(), &expected.method);
+        let query = request
+            .url()
+            .query()
+            .map_or(String::new(), |query| format!("?{query}"));
         assert_eq!(
-            request.url().path(),
+            format!("{}{query}", request.url().path()),
             format!("/repos/sample-owner/sample-notes{}", expected.path)
         );
         let body = request
@@ -422,5 +426,55 @@ async fn stale_branch_and_stale_file_guards_stop_before_any_write() -> Result<()
             .await,
         Err(RepositoryError::StaleObservation),
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn initializes_only_an_empty_repository_and_verifies_the_chosen_branch()
+-> Result<(), RepositoryError> {
+    let repo = selected()?;
+    for empty in [false, true] {
+        let mut plan = VecDeque::from([
+            repo_info(),
+            Exchange {
+                method: Method::GET,
+                path: "/commits?per_page=1".into(),
+                body: None,
+                status: if empty {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::OK
+                },
+                response: json!({}),
+            },
+        ]);
+        if empty {
+            plan.extend([
+                Exchange {
+                    method: Method::PUT, path: "/contents/PSC/workspace.json".into(),
+                    body: Some(json!({"message":"Synthetic init","branch":"devices/sample","content":"e30="})),
+                    status: StatusCode::CREATED, response: json!({"commit":{"sha":HEAD,"parents":[]}}),
+                },
+                repo_info(),
+                ref_read(HEAD),
+            ]);
+        }
+        let transport = Batch(Mutex::new(plan));
+        let result = repo
+            .bootstrap(&transport, "PSC/workspace.json", b"{}", "Synthetic init")
+            .await;
+        if empty {
+            assert_eq!(result?, HEAD);
+        } else {
+            assert_eq!(result, Err(RepositoryError::StaleObservation));
+        }
+        assert!(
+            transport
+                .0
+                .lock()
+                .map_err(|_| RepositoryError::Incomplete)?
+                .is_empty()
+        );
+    }
     Ok(())
 }
