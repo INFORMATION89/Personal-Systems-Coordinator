@@ -12,7 +12,9 @@ Updated 2026-12-01. The owner approved [Design Freeze](docs/DECISIONS.md) on 202
 
 B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarded destination recovery](docs/ARCHITECTURE.md#guarded-destination-writes). Its implementation merged into the preparation branch in [PR #30](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/30).
 
-B7 is in [PR #32](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/32). It implements [confirmed deletions and recovery](docs/ARCHITECTURE.md#54-deletions-and-safety-guards). Review [PR #31](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/31), which brings B6 into main, before reviewing B7. B8 covers workspace format and version handling.
+[PR #32](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/32) merged B7's [confirmed deletion and recovery](docs/ARCHITECTURE.md#54-deletions-and-safety-guards) into the integration branch. [PR #31](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/31) brings B6 and B7 into main.
+
+B8 is in [PR #33](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/33). It implements [workspace metadata](docs/ARCHITECTURE.md#json-formats-v1), including reader compatibility, guarded initialization, and preservation of unknown fields. B9 covers sync status, events, cancellation, and time budgets.
 
 ## Phase A evidence
 

@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use crate::config::Settings;
 use crate::error::PscError;
 use crate::scanner::{ScanError, ScanPolicy, ScanResult, format_hash};
+use crate::workspace::{self, AppProfile};
 
 /// Failures before a sync cycle can publish progress.
 #[derive(Debug, PartialEq, Eq)]
@@ -117,8 +118,9 @@ pub async fn sync(
     remote: &mut impl StorageAdapter,
     settings: &Settings,
     context: ConflictContext<'_>,
+    app: &AppProfile<'_>,
 ) -> Result<(), SyncError> {
-    let progress = reconcile(session, local, remote, settings, context).await?;
+    let progress = reconcile(session, local, remote, settings, context, app).await?;
     session.commit_progress(&progress)?;
     Ok(())
 }
@@ -132,8 +134,10 @@ pub async fn reconcile(
     remote: &mut impl StorageAdapter,
     settings: &Settings,
     context: ConflictContext<'_>,
+    app: &AppProfile<'_>,
 ) -> Result<Progress, SyncError> {
     let mut previous = session.snapshot()?;
+    workspace::register_app(remote, settings, &previous, app, context.device_label).await?;
     let policy = ScanPolicy::new(settings)?;
     let mut cycle = Cycle {
         session,
@@ -198,7 +202,7 @@ pub async fn reconcile(
     let mut progress = Progress {
         index: Vec::new(),
         bases: recovered_bases,
-        checkpoint: listed.checkpoint.or(previous.checkpoint),
+        checkpoint: listed.checkpoint.or_else(|| previous.checkpoint.clone()),
         last_sync_at: Some(now.clone()),
     };
     let mut uploads = Vec::new();
@@ -324,6 +328,15 @@ pub async fn reconcile(
         recover_copy_bases(&cycle.session.list_conflicts()?, &mut previous.bases);
     new_copy_bases.append(&mut progress.bases);
     progress.bases = new_copy_bases;
+    workspace::publish_device(
+        cycle.remote,
+        settings,
+        &previous,
+        app,
+        context.device_label,
+        &now,
+    )
+    .await?;
     Ok(progress)
 }
 

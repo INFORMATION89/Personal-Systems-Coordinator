@@ -9,3 +9,5 @@ pub mod metadata;
 pub mod scanner;
 #[cfg(unix)]
 pub mod sync;
+#[cfg(unix)]
+pub mod workspace;

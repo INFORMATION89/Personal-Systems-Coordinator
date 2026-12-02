@@ -35,7 +35,7 @@ fn loads_and_reports_every_checked_in_scenario() -> Result<(), Box<dyn std::erro
             .iter()
             .filter(|&&outcome| outcome == Outcome::Passed)
             .count(),
-        41
+        45
     );
 
     let output = Command::new(env!("CARGO_BIN_EXE_psc-testkit"))

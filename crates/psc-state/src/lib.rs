@@ -116,6 +116,10 @@ pub struct Progress {
 /// Coherent persisted view of one app and workspace.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Snapshot {
+    /// Workspace identity bound to this state file.
+    pub workspace_id: String,
+    /// Application identity bound to this state file.
+    pub app_id: String,
     /// Stable device UUID supplied at initial creation.
     pub device_id: String,
     /// Bound route identifier, if a route has been chosen.
@@ -184,11 +188,22 @@ impl StateStore {
     /// Read the checkpoint, index, and common states from the same SQLite snapshot.
     pub fn snapshot(&mut self) -> Result<Snapshot, StateError> {
         let transaction = self.connection.transaction()?;
-        let (device_id, route, checkpoint, last_sync_at) = transaction.query_row(
-            "SELECT device_id, route, checkpoint, last_sync_at FROM scope WHERE slot = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?;
+        let (workspace_id, app_id, device_id, route, checkpoint, last_sync_at) = transaction
+            .query_row(
+                "SELECT workspace_id, app_id, device_id, route, checkpoint, last_sync_at
+                 FROM scope WHERE slot = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )?;
         let index = transaction
             .prepare("SELECT path, size_bytes, modified_at_ns, content_hash FROM local_index")?
             .query_map([], |row| {
@@ -219,6 +234,8 @@ impl StateStore {
             .collect::<rusqlite::Result<_>>()?;
         transaction.commit()?;
         Ok(Snapshot {
+            workspace_id,
+            app_id,
             device_id,
             route,
             checkpoint,
