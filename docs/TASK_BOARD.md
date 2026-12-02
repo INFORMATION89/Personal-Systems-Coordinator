@@ -51,6 +51,7 @@
 | B12 | HTTP client, retry limits, timeouts and redacted diagnostics | S (Codex, owner-authorized) | Done | Offline transport and license checks passed | #38 |
 | B13 | Browser PKCE, GitHub device sign-in and credential store interface | S (Codex, owner-authorized) | Done | Sign-in flows merged. Platform sign-in and credential storage remain host work. | #39, #41 |
 | B14 | GitHub adapter with guarded commits | S (Codex, owner-authorized) | In review | Engine integration passed Ubuntu and macOS CI. All 31 shared scenarios without injected faults pass through the GitHub adapter. Main integration, fault replay and live validation are pending. Interim security review 2026-12-02: tests, clippy and CI pass; 7 findings confirmed, fixes 1, 2, 3 and 5 needed before live validation ([review](REVIEW_B12-B14_2026-12-02.md)). Opus review pending until live checks. | #40, #41, #43 |
+| B14-F | Fix interim review findings 1, 2, 3 and 5 ([handoff](REVIEW_B12-B14_2026-12-02.md#handoff-for-the-fix-session)) | S or C | **Ready** | — | — |
 | B15 | WebDAV adapter | S | Waiting | Version 1.1, after the first release | — |
 | B16 | Google Drive adapter | S | Waiting | Version 1.1 and Drive safety checks | — |
 | B17 | CLI route binding, connect and disconnect | S (Codex, owner-authorized) | In review | Route guard merged into the integration branch. PR #43 brings it to main. CLI connect and disconnect remain pending. | #42, #43 |
