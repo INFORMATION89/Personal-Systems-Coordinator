@@ -24,7 +24,7 @@ B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarde
 
 ## Next task
 
-B18 is ready. Implement the public `Psc` API in `psc-ffi` and export it through UniFFI. Follow [Architecture §8](docs/ARCHITECTURE.md#8-public-api-and-bindings) for configuration, host services, connection, workspace metadata, sync and conflict inspection. Verify async calls, status callbacks, cancellation and structured errors through the Rust API. A2 demonstrated the binding approach. B19 and B20 cover native credential stores and Swift and Android packages.
+B18 is in progress. The first bindings change exposes the typed `Psc` handle, folder connection, workspace and conflict inspection, consent for pending deletions, and lifecycle callbacks. Continue with host credential services and GitHub connection, followed by guarded workspace creation and sync with cancellation and a time budget. Follow [Architecture §8](docs/ARCHITECTURE.md#8-public-api-and-bindings). B19 and B20 cover native credential stores and Swift and Android packages.
 
 B14 still needs live validation on the dedicated GitHub test repository. B11 still needs safe host coordination for folder initialization and guarded sync in ordinary shared folders.
 

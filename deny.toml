@@ -10,7 +10,17 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
-# Document any permitted MPL-2.0 exception for the specific crate in its PR.
+# The approved binding generator and runtime are used unmodified.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "uniffi@0.29.4" },
+    { allow = ["MPL-2.0"], crate = "uniffi_bindgen@0.29.4" },
+    { allow = ["MPL-2.0"], crate = "uniffi_core@0.29.4" },
+    { allow = ["MPL-2.0"], crate = "uniffi_internal_macros@0.29.4" },
+    { allow = ["MPL-2.0"], crate = "uniffi_macros@0.29.4" },
+    { allow = ["MPL-2.0"], crate = "uniffi_meta@0.29.4" },
+    { allow = ["MPL-2.0"], crate = "uniffi_pipeline@0.29.4" },
+    { allow = ["MPL-2.0"], crate = "uniffi_udl@0.29.4" },
+]
 
 [bans]
 wildcards = "deny"

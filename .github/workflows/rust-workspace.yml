@@ -39,6 +39,24 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Run workspace tests
         run: cargo test --workspace --all-features --locked
+      - name: Generate host bindings
+        shell: bash
+        run: |
+          cargo build --locked -p psc-ffi --features bindgen
+          extension=so
+          if [[ "$RUNNER_OS" == macOS ]]; then extension=dylib; fi
+          bindings="$(mktemp -d)"
+          target/debug/psc-bindgen generate --library "target/debug/libpsc_ffi.$extension" \
+            --language swift --language kotlin --no-format --out-dir "$bindings"
+          test -s "$bindings/psc_ffi.swift"
+          test -s "$bindings/uniffi/psc_ffi/psc_ffi.kt"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            swiftc -I "$bindings" -Xcc "-fmodule-map-file=$bindings/psc_ffiFFI.modulemap" \
+              -L target/debug -lpsc_ffi -Xlinker -rpath -Xlinker "$PWD/target/debug" \
+              "$bindings/psc_ffi.swift" crates/psc-ffi/tests/host/Smoke.swift \
+              -o "$bindings/psc-smoke"
+            "$bindings/psc-smoke"
+          fi
       - name: Check dependency policy
         shell: bash
         env:
