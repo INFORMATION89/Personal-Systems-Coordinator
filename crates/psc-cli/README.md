@@ -25,12 +25,15 @@ cargo run --locked -p psc-cli -- conflicts /path/to/state.sqlite
 
 On macOS or Linux, select an initialized workspace. Place the SQLite database
 in a device-local directory outside the workspace. Supply the app ID, its
-workspace folder name, and a device UUID for a new database.
+workspace folder name, and a device UUID for a new database. Choose one of
+the two connection commands for a given state database.
 
 ```sh
 cargo run --locked -p psc-cli -- connect device.sqlite sample Sample "$DEVICE_UUID" folder /path/to/workspace
 PSC_GITHUB_CLIENT_ID="$PSC_TEST_CLIENT_ID" \
   cargo run --locked -p psc-cli -- connect device.sqlite sample Sample "$DEVICE_UUID" github test-owner/psc-sync-test
+
+# Inspect and disconnect the route you selected.
 cargo run --locked -p psc-cli -- status device.sqlite
 cargo run --locked -p psc-cli -- disconnect device.sqlite
 ```
