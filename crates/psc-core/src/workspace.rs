@@ -31,6 +31,60 @@ pub struct AppProfile<'a> {
     pub platform: &'a str,
 }
 
+/// Verify an initialized workspace and the app's intended folder without writing remotely.
+pub fn connect_workspace(
+    metadata: &MetadataSnapshot,
+    settings: &Settings,
+    app_id: &str,
+    folder: &str,
+    device_id: &str,
+) -> Result<WorkspaceMetadata, SyncError> {
+    validate_connection(settings, app_id, folder, device_id)?;
+    let catalog = Catalog::load(metadata, settings)?;
+    if let Some(owner) = catalog
+        .apps
+        .values()
+        .find(|entry| entry.app_id != app_id && entry.folder.eq_ignore_ascii_case(folder))
+    {
+        return Err(SyncError::Rejected(PscError::FolderNameConflict {
+            folder: folder.into(),
+            owner_app_id: owner.app_id.clone(),
+        }));
+    }
+    if catalog
+        .apps
+        .get(app_id)
+        .is_some_and(|app| app.folder != folder)
+    {
+        return Err(invalid_config("app_folder_name"));
+    }
+    catalog
+        .workspace
+        .ok_or_else(|| corrupt(&workspace_path(settings)))
+}
+
+/// Validate host-supplied identifiers before opening or initializing the selected route.
+pub fn validate_connection(
+    settings: &Settings,
+    app_id: &str,
+    folder: &str,
+    device_id: &str,
+) -> Result<(), SyncError> {
+    if !valid_folder_component(&settings.psc_metadata_dir_name) {
+        return Err(invalid_config("psc_metadata_dir_name"));
+    }
+    for (field, valid) in [
+        ("app_id", valid_app_id(app_id)),
+        ("app_folder_name", valid_folder(folder, settings)),
+        ("device_id", valid_uuid(device_id)),
+    ] {
+        if !valid {
+            return Err(invalid_config(field));
+        }
+    }
+    Ok(())
+}
+
 /// Read the workspace identity or create it once under the adapter's guard.
 ///
 /// An intervening creator wins. Use the returned ID when opening device-local state.
@@ -53,29 +107,50 @@ pub async fn open_workspace(
             if !catalog.apps.is_empty() || !catalog.devices.is_empty() {
                 return Err(corrupt(&path));
             }
-            if !valid_uuid(candidate_id) {
-                return Err(invalid_config("workspace_id"));
-            }
-            if !valid_app_id(creator) {
-                return Err(invalid_config("app_id"));
-            }
-            write_value(
-                path,
-                WorkspaceMetadata {
-                    format: NonZeroU32::MIN,
-                    min_reader_format: NonZeroU32::MIN,
-                    workspace_id: candidate_id.into(),
-                    created_at: now
-                        .to_offset(UtcOffset::UTC)
-                        .format(&Rfc3339)
-                        .map_err(|_| invalid_config("clock"))?,
-                    created_by_app: creator.into(),
-                    extra: BTreeMap::new(),
-                },
-            )
+            write_value(path, new_workspace(candidate_id, creator, now)?)
         },
     )
     .await
+}
+
+/// Prepare the same validated initial workspace marker for a route that needs a first commit.
+pub fn initial_workspace_marker(
+    settings: &Settings,
+    workspace_id: &str,
+    creator: &str,
+    now: OffsetDateTime,
+) -> Result<(String, Vec<u8>), SyncError> {
+    if !valid_folder_component(&settings.psc_metadata_dir_name) {
+        return Err(invalid_config("psc_metadata_dir_name"));
+    }
+    let path = workspace_path(settings);
+    let marker = new_workspace(workspace_id, creator, now)?;
+    let bytes = serde_json::to_vec(&marker).map_err(|_| corrupt(&path))?;
+    Ok((path, bytes))
+}
+
+fn new_workspace(
+    workspace_id: &str,
+    creator: &str,
+    now: OffsetDateTime,
+) -> Result<WorkspaceMetadata, SyncError> {
+    if !valid_uuid(workspace_id) {
+        return Err(invalid_config("workspace_id"));
+    }
+    if !valid_app_id(creator) {
+        return Err(invalid_config("app_id"));
+    }
+    Ok(WorkspaceMetadata {
+        format: NonZeroU32::MIN,
+        min_reader_format: NonZeroU32::MIN,
+        workspace_id: workspace_id.into(),
+        created_at: now
+            .to_offset(UtcOffset::UTC)
+            .format(&Rfc3339)
+            .map_err(|_| invalid_config("clock"))?,
+        created_by_app: creator.into(),
+        extra: BTreeMap::new(),
+    })
 }
 
 pub(crate) async fn register_app(

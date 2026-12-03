@@ -481,6 +481,31 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
 }
 
 #[tokio::test]
+async fn github_connection_reads_the_workspace_without_publishing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let repository = selected()?;
+    let network = Recorded(Mutex::new(Replies::new(false, true)));
+    let mut adapter = Batch::new(&repository, &network, config())?;
+    let metadata = adapter.metadata().await.map_err(io_adapter)?;
+    let workspace = psc_core::workspace::connect_workspace(
+        &metadata,
+        &Settings::default(),
+        "sample",
+        "Sample",
+        DEVICE,
+    )
+    .map_err(|error| io::Error::other(format!("{error:?}")))?;
+    assert_eq!(workspace.workspace_id, WORKSPACE);
+    let replies = network
+        .0
+        .lock()
+        .map_err(|_| io::Error::other("recorded state lock"))?;
+    assert_eq!(replies.commits, 0);
+    assert_eq!(replies.ref_updates, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_adapter_publishes_a_deleted_file_and_its_tombstone_together()
 -> Result<(), Box<dyn std::error::Error>> {
     let repository = selected()?;

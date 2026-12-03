@@ -15,7 +15,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior, params};
 use rusqlite_migration::{M, Migrations};
 
 const INITIAL_SCHEMA: &str = include_str!("../migrations/001_state.sql");
@@ -41,6 +41,8 @@ pub enum StateError {
     },
     /// A pending operation with the same ID has different contents.
     PendingOperationChanged,
+    /// A route still has recoverable work that must be completed before disconnecting.
+    PendingRecovery,
 }
 
 impl fmt::Display for StateError {
@@ -51,6 +53,7 @@ impl fmt::Display for StateError {
             Self::WrongScope => "wrong_scope",
             Self::RouteMismatch { .. } => "route_mismatch",
             Self::PendingOperationChanged => "pending_operation_changed",
+            Self::PendingRecovery => "pending_recovery",
         })
     }
 }
@@ -154,10 +157,7 @@ impl StateStore {
         initial_device_id: &str,
     ) -> Result<Self, StateError> {
         let mut connection = Connection::open(path)?;
-        connection.pragma_update(None, "synchronous", "FULL")?;
-        Migrations::new(SCHEMA.into_iter().map(M::up).collect())
-            .to_latest(&mut connection)
-            .map_err(|_| StateError::Storage)?;
+        Self::prepare_connection(&mut connection)?;
 
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute(
@@ -175,6 +175,32 @@ impl StateStore {
         }
         transaction.commit()?;
 
+        Self::with_connection(path, connection)
+    }
+
+    /// Open state already owned by an app and workspace, without creating a database.
+    pub fn open_existing(path: &Path) -> Result<Self, StateError> {
+        let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let valid: bool = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM scope WHERE slot = 1)",
+            [],
+            |row| row.get(0),
+        )?;
+        if !valid {
+            return Err(StateError::WrongScope);
+        }
+        Self::prepare_connection(&mut connection)?;
+        Self::with_connection(path, connection)
+    }
+
+    fn prepare_connection(connection: &mut Connection) -> Result<(), StateError> {
+        connection.pragma_update(None, "synchronous", "FULL")?;
+        Migrations::new(SCHEMA.into_iter().map(M::up).collect())
+            .to_latest(connection)
+            .map_err(|_| StateError::Storage)
+    }
+
+    fn with_connection(path: &Path, connection: Connection) -> Result<Self, StateError> {
         let canonical = std::fs::canonicalize(path).map_err(|_| StateError::Storage)?;
         let mut lock_path = canonical.into_os_string();
         lock_path.push(".sync-lock");
@@ -297,6 +323,38 @@ impl SyncSession<'_> {
             None => {
                 transaction.execute("UPDATE scope SET route = ?1 WHERE slot = 1", [requested])?;
             }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Release the route and its progress while retaining files and conflict records.
+    ///
+    /// Recovery from an interrupted operation still needs the original route.
+    pub fn disconnect_route(&mut self) -> Result<(), StateError> {
+        let transaction = self
+            .state
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let disconnected = transaction.execute(
+            "UPDATE scope SET route = NULL, checkpoint = NULL, last_sync_at = NULL,
+                              deletion_batch = NULL, deletion_confirmed = 0
+             WHERE slot = 1 AND route IS NOT NULL",
+            [],
+        )?;
+        if disconnected != 0 {
+            let pending: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pending_operation)
+                     OR EXISTS(SELECT 1 FROM conflict_copy
+                               WHERE staged IS NOT NULL OR copy_revision IS NOT NULL)",
+                [],
+                |row| row.get(0),
+            )?;
+            if pending {
+                return Err(StateError::PendingRecovery);
+            }
+            transaction.execute("DELETE FROM local_index", [])?;
+            transaction.execute("DELETE FROM common_base", [])?;
         }
         transaction.commit()?;
         Ok(())
