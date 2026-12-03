@@ -127,6 +127,8 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
     let fixture = Fixture::new()?;
     let marker = fixture.root.join("PSC/workspace.json");
     let original = fs::read(&marker)?;
+    let local_note = fixture.local.join("note.md");
+    fs::write(&local_note, b"retain this note")?;
     let psc = Psc::new(fixture.config())?;
     assert_eq!(psc.status()?, Status::default());
     assert!(!fixture.state().exists());
@@ -161,6 +163,12 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
     assert_eq!(devices[0].label, "sample");
     assert_eq!(fs::read(&marker)?, original);
 
+    let mut state = StateStore::open_existing(&fixture.state())?;
+    assert!(!state.try_sync()?.deletion_batch_approved("first")?);
+    psc.confirm_pending_deletions()?;
+    assert!(state.try_sync()?.deletion_batch_approved("first")?);
+    assert!(!state.try_sync()?.deletion_batch_approved("changed")?);
+
     let persisted = psc.status()?;
     assert_eq!(
         psc.disconnect(false),
@@ -170,6 +178,7 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
     );
     assert_eq!(psc.status()?, persisted);
     psc.disconnect(true)?;
+    assert_eq!(fs::read(local_note)?, b"retain this note");
     assert_eq!(psc.status()?, Status::default());
     assert_eq!(
         psc.clone().workspace_info().await,
