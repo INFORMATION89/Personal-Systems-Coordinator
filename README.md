@@ -52,7 +52,9 @@ The [Phase A experiments](docs/IMPLEMENTATION_PLAN.md#2-phase-a--decide-no-produ
 - Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
 - Decided: Rust; macOS first, then Android; GitHub and local-folder routes in the first release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
 - Verified in stand-alone experiments: [Rust host bindings](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10), [Nextcloud behavior](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8), [GitHub sync and uploads](prototypes/a4-github/README.md), and [Google Drive access](prototypes/a5-drive/README.md).
-- The Rust workspace, offline scenario runner, file models, device-local state, and local file scanner have merged. All 58 [offline scenarios](fixtures/README.md) pass against in-memory storage and device-local SQLite state. The next step is the real-folder adapter. See the [task board](docs/TASK_BOARD.md) and [session handoff](continue.md).
+- The Rust workspace, offline scenario runner, file models, device-local state, and local file scanner have merged. All 58 [offline scenarios](fixtures/README.md) pass against in-memory storage and device-local SQLite state. Folder and GitHub adapters also have offline coverage. Live GitHub validation remains open. See the [task board](docs/TASK_BOARD.md) and [session handoff](continue.md).
+
+See the [developer CLI guide](crates/psc-cli/README.md) for connection and disconnection commands.
 
 ## Non-goals
 

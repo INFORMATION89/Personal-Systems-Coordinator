@@ -114,6 +114,13 @@ impl<P: FolderPlatform> FolderAdapter<P> {
         })
     }
 
+    /// Read workspace metadata for connection checks without authorizing mutations.
+    ///
+    /// This observation must never be used as a guarded write precondition.
+    pub fn inspect_metadata(&self) -> Result<MetadataSnapshot, AdapterError> {
+        self.metadata_view()
+    }
+
     fn content_path(&self, path: &str) -> Result<String, AdapterError> {
         if !path.split('/').all(component) {
             return Err(AdapterError::PermissionDenied);
