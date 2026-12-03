@@ -91,6 +91,10 @@ pub struct Status {
     pub route: Option<String>,
     /// Last completed sync time in RFC 3339 format.
     pub last_sync_at: Option<String>,
+    /// Whether a sync cycle is running in this handle.
+    pub syncing: bool,
+    /// Most recent sync report from this handle.
+    pub last_report: Option<super::SyncReport>,
 }
 
 /// Persisted conflict paths relative to app content.

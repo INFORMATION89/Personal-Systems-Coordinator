@@ -36,6 +36,30 @@ final class OfflineServices: PlatformServices {
     }
 }
 
+final class FixtureCoordinator: FileCoordinator, @unchecked Sendable {
+    private let lock = NSLock()
+    private var held = false
+
+    func acquire(directories: [String]) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !held && !directories.isEmpty else { return nil }
+        held = true
+        return "swift-fixture"
+    }
+
+    func release(lease: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        precondition(held && lease == "swift-fixture")
+        held = false
+    }
+
+    func removeAppFiles(lease: String, directory: String) -> Bool {
+        false
+    }
+}
+
 @main struct Smoke {
     static func main() async throws {
         let fs = FileManager.default
@@ -44,33 +68,38 @@ final class OfflineServices: PlatformServices {
         for path in ["state", "local", "workspace/PSC"] {
             try fs.createDirectory(at: root.appendingPathComponent(path), withIntermediateDirectories: true)
         }
-        let workspaceID = "fe87ff00-db14-4aa8-b732-7d1a930736fe"
-        let metadata = """
-        {"format":1,"min_reader_format":1,"workspace_id":"\(workspaceID)",
-        "created_at":"2026-01-01T12:00:00Z","created_by_app":"sample"}
-        """
-        try metadata.write(to: root.appendingPathComponent("workspace/PSC/workspace.json"), atomically: true, encoding: .utf8)
         let config = Config(appId: "sample", appDisplayName: "Sample", appFolderName: "Sample",
                             appFormat: 1, appVersion: "1", deviceLabel: "Smoke",
                             localFolder: root.appendingPathComponent("local").path,
                             dataDir: root.appendingPathComponent("state").path,
                             providerClientIds: [:], settings: nil)
-        let psc = try Psc(config: config, platformServices: nil)
+        let psc = try Psc(config: config, platformServices: nil, fileCoordinator: FixtureCoordinator())
         let listener = Listener()
         let subscription = try psc.subscribe(listener: listener)
         _ = try await psc.beginConnect(route: .folder)
-        let workspace = try await psc.completeConnect(response: .folder(path: root.appendingPathComponent("workspace").path))
-        precondition(workspace.workspaceId == workspaceID)
+        let workspace = try await psc.openOrCreateWorkspace(response: .initializeFolder(path: root.appendingPathComponent("workspace").path))
+        precondition(UUID(uuidString: workspace.workspaceId) != nil)
+        try "swift note".write(to: root.appendingPathComponent("local/note.md"), atomically: true, encoding: .utf8)
+        let report = try await psc.syncNow(budgetMs: nil, cancellation: nil)
+        precondition(report.uploaded == 1 && report.error == nil)
+        let note = try String(contentsOf: root.appendingPathComponent("workspace/Sample/note.md"), encoding: .utf8)
+        precondition(note == "swift note")
+        let cancellation = SyncCancellation()
+        cancellation.cancel()
+        let cancelled = try await psc.syncNow(budgetMs: nil, cancellation: cancellation)
+        guard case .Cancelled? = cancelled.error else {
+            preconditionFailure("The cancelled sync returned an unexpected report")
+        }
         let status = try psc.status()
         precondition(status.connected)
         try psc.disconnect(keepLocalFiles: true)
-        precondition(listener.snapshot() == [.connected, .disconnected])
+        precondition(listener.snapshot() == [.connected, .syncStarted, .syncFinished, .syncStarted, .syncFinished, .disconnected])
         withExtendedLifetime(subscription) {}
-        let offline = try Psc(config: config, platformServices: OfflineServices())
+        let offline = try Psc(config: config, platformServices: OfflineServices(), fileCoordinator: nil)
         do {
             _ = try await offline.beginConnect(route: .gitHub(owner: "test-owner", repository: "sample", branch: nil))
             preconditionFailure("GitHub connect ignored the host's offline hint")
         } catch PscError.Offline {}
-        print("Swift folder connection and GitHub offline callback passed")
+        print("Swift workspace initialization, sync, cancellation, and GitHub offline callback passed")
     }
 }

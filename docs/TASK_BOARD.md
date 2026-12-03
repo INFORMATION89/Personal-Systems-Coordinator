@@ -55,6 +55,6 @@
 | B15 | WebDAV adapter | S | Waiting | Version 1.1, after the first release | — |
 | B16 | Google Drive adapter | S | Waiting | Version 1.1 and Drive safety checks | — |
 | B17 | CLI route binding, connect and disconnect | S (Codex, owner-authorized) | Done | Route guard and CLI commands merged. Offline checks cover route mismatch and pending recovery. Live GitHub validation remains under B14. | #42, #43, #46 |
-| B18 | Public Rust API and UniFFI bindings | S (Codex, owner-authorized) | In progress | Typed folder and GitHub connections, secure-store callbacks, and metadata inspection are in draft review. Workspace creation and guarded sync remain open. | #48 |
+| B18 | Public Rust API and UniFFI bindings | S (Codex, owner-authorized) | In review | Connections, guarded workspace initialization and sync, cancellation, budgets, callbacks, and structured reports have offline tests. Native host coordination and packaging follow in B19/B20. Live GitHub validation remains under B14. | #48 |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.

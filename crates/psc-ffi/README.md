@@ -1,6 +1,6 @@
 # PSC host bindings
 
-The first B18 implementation exports a draft `Psc` handle for Swift and Kotlin.
+B18 exports a `Psc` handle for Swift and Kotlin.
 It connects to an existing folder or private GitHub workspace and reads its
 identity, registered apps, this app's device status records, and device-local
 conflicts. Keep the
@@ -18,8 +18,31 @@ constructor takes platform services backed by the host's secure credential
 store. PSC can reuse a saved access token while it is valid. When sign-in is
 required, present the device code and open its verification URL in the system
 browser before completing the handshake. PSC clears the host-store key on
-disconnect. GitHub initialization, guarded sync, and native packages are
-follow-up work.
+disconnect. An explicit request to remove local files calls the host's
+`remove_app_files` callback **after** the route is cleared and pending recovery
+has been checked. The host applies its own app-data retention policy. If cleanup
+fails, the route stays disconnected and PSC reports `local_cleanup_failed`.
+
+## Initialize and sync
+
+After `begin_connect`, pass `InitializeFolder` or `InitializeGitHub` to
+`open_or_create_workspace` to authorize first-time setup. Existing workspace
+markers are preserved. GitHub bootstrap applies to an empty private repository.
+Calling `open_or_create_workspace` without a response reads the active workspace.
+
+Folder initialization and both sync routes require a `FileCoordinator` supplied
+to the constructor. The host grants a lease only when it can exclude every
+writer of the requested directories until release. For a folder sync this covers
+device content, private recovery staging, and the shared workspace. For GitHub
+it covers the local directories. Device content and recovery staging must be on
+the same volume for atomic guarded moves. Hosts that cannot coordinate these
+paths get `guard_unavailable` before any sync writes.
+
+`sync_now` returns a structured report with operation counts and any failure.
+The optional time budget is in milliseconds. Cancellation stops at a safe
+engine boundary. Retain a subscription to receive start and finish events and
+read the latest report from `status`. Native coordinators, secure stores and
+packages are B19/B20 work.
 
 ## Generate Swift and Kotlin
 

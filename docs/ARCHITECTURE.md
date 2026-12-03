@@ -340,6 +340,8 @@ Generated bindings are build output. They are never edited by hand and never com
 - **Browser hand-off:** open a URL in the system browser or the platform's authentication session, and return the redirect.
 - **Log sink:** where PSC's redacted logs go.
 - **Network state** (optional): hints for "offline" and "metered".
+- **File coordination:** for workspace initialization and sync, the host grants a lease only when it can coordinate every writer of the requested directories. Folder sync needs access to the workspace, the app's local content and the private recovery directory. GitHub sync uses the provider's guarded commit and needs a lease for the local content and recovery directory. PSC releases the lease after the operation.
+- **Local cleanup:** after a disconnect succeeds with `keep_local_files: false`, the host removes only its app-owned files under the same coordination contract. An interrupted sync must recover before disconnect can proceed.
 
 ### 8.4 Packaging
 

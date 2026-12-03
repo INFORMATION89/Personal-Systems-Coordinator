@@ -2,24 +2,34 @@
 
 mod config;
 mod error;
+mod files;
 mod github;
 mod records;
+mod synchronization;
 
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::time::Duration;
 
-use psc_adapter::AdapterError;
+use psc_adapter::{AdapterError, StorageAdapter};
 use psc_core::{
     config::HostConfig,
-    workspace::{WorkspaceCatalog, connect_workspace, read_workspace_catalog},
+    sync::{self, ConflictContext, SyncError, SyncOptions, SyncRun, SyncStatus},
+    workspace::{
+        AppProfile, WorkspaceCatalog, connect_workspace, open_workspace, read_workspace_catalog,
+    },
 };
-use psc_folder::{FolderAdapter, FolderConfig, Uncoordinated};
+use psc_folder::{DeviceFolder, FolderAdapter, FolderConfig, FolderPlatform, Uncoordinated};
 use psc_github::GitHubRepository;
 use psc_state::{Scope, StateInspection, StateStore};
 
 pub use config::{Config, ConfigOverrides};
 pub use error::PscError;
+pub use files::FileCoordinator;
+use files::{Lease, Local};
 pub use github::{CredentialLookup, GitHubCredential, PlatformServices};
+pub use synchronization::{SyncCancellation, SyncConflict, SyncReport};
 
 use github::{GitHubSignIn, GitHubTarget};
 pub use records::{AppInfo, ConflictInfo, DeviceInfo, Status, WorkspaceInfo};
@@ -68,6 +78,13 @@ pub enum ConnectResponse {
     },
     /// Finish GitHub authorization or verify saved credentials.
     GitHub,
+    /// Create an initialized workspace in the selected folder if it is missing.
+    InitializeFolder {
+        /// Selected workspace directory.
+        path: String,
+    },
+    /// Initialize an empty private GitHub repository if it has no commits.
+    InitializeGitHub,
 }
 
 /// A connection lifecycle event. Hosts can query the updated status from a callback.
@@ -77,6 +94,10 @@ pub enum StatusEvent {
     Connected,
     /// The route was disconnected.
     Disconnected,
+    /// A sync cycle has started.
+    SyncStarted,
+    /// A sync cycle has finished. The latest report is available from status.
+    SyncFinished,
 }
 
 /// Receives status events. PSC calls the listener without holding a session lock.
@@ -122,6 +143,8 @@ struct ConnectionState {
     active: Option<Arc<ActiveConnection>>,
     pending: Option<Pending>,
     transitioning: bool,
+    syncing: bool,
+    last_report: Option<SyncReport>,
 }
 
 struct Transition<'a>(&'a Psc);
@@ -130,6 +153,7 @@ impl Drop for Transition<'_> {
     fn drop(&mut self) {
         if let Ok(mut connection) = self.0.connection.lock() {
             connection.transitioning = false;
+            connection.syncing = false;
         }
     }
 }
@@ -139,6 +163,7 @@ impl Drop for Transition<'_> {
 pub struct Psc {
     config: HostConfig,
     services: Option<Box<dyn PlatformServices>>,
+    coordinator: Option<Box<dyn FileCoordinator>>,
     connection: Mutex<ConnectionState>,
     listeners: Mutex<Vec<Weak<Subscription>>>,
 }
@@ -150,10 +175,12 @@ impl Psc {
     pub fn new(
         config: Config,
         platform_services: Option<Box<dyn PlatformServices>>,
+        file_coordinator: Option<Box<dyn FileCoordinator>>,
     ) -> Result<Arc<Self>, PscError> {
         Ok(Arc::new(Self {
             config: config.validated()?,
             services: platform_services,
+            coordinator: file_coordinator,
             connection: Mutex::default(),
             listeners: Mutex::default(),
         }))
@@ -192,17 +219,34 @@ impl Psc {
     ) -> Result<WorkspaceInfo, PscError> {
         match response {
             ConnectResponse::Folder { path } => blocking(move || self.connect_folder(&path)).await,
-            ConnectResponse::GitHub => on_worker(async move { self.connect_github().await }).await,
+            ConnectResponse::InitializeFolder { path } => {
+                on_worker(async move { self.initialize_folder(&path).await }).await
+            }
+            ConnectResponse::GitHub => {
+                on_worker(async move { self.connect_github(false).await }).await
+            }
+            ConnectResponse::InitializeGitHub => {
+                on_worker(async move { self.connect_github(true).await }).await
+            }
         }
     }
 
-    /// Release the route, leaving the local files and conflict records in place.
+    /// Release the route. An explicit request to remove local files is handled by the host.
+    ///
+    /// Credential and recovery checks run first. A cleanup failure leaves the route disconnected.
     pub fn disconnect(&self, keep_local_files: bool) -> Result<(), PscError> {
-        if !keep_local_files {
-            return Err(PscError::invalid("keep_local_files"));
-        }
         let transition = self.transition()?;
         let state = self.state_path()?;
+        let cleanup = if keep_local_files {
+            None
+        } else {
+            if !state.try_exists().map_err(|_| PscError::StorageError)? {
+                return Err(PscError::NotConnected);
+            }
+            let local = canonical_dir(&self.config.local_folder, "local_folder")?;
+            let lease = Lease::acquire(self.coordinator()?, &[&local])?;
+            Some((local, lease))
+        };
         let had_connection = if state.try_exists().map_err(|_| PscError::StorageError)? {
             let mut store = StateStore::open_existing(&state)?;
             let mut session = store.try_sync()?;
@@ -225,17 +269,53 @@ impl Psc {
         let mut connection = self.lock()?;
         connection.active = None;
         connection.pending = None;
+        connection.last_report = None;
         drop(connection);
+        let result = match cleanup {
+            Some((local, lease)) => lease.remove_app_files(&local),
+            None => Ok(()),
+        };
         drop(transition);
         if had_connection {
             self.notify(|| StatusEvent::Disconnected);
         }
-        Ok(())
+        result
     }
 
     /// Read the connected workspace's current validated identity.
     pub async fn workspace_info(self: Arc<Self>) -> Result<WorkspaceInfo, PscError> {
         on_worker(async move { Ok(self.catalog().await?.workspace.into()) }).await
+    }
+
+    /// Open the connected workspace, or confirm an explicit initialization response.
+    ///
+    /// Without a response this reads the active workspace. A folder or GitHub initialization
+    /// response permits only the guarded first marker; existing workspace identity is preserved.
+    pub async fn open_or_create_workspace(
+        self: Arc<Self>,
+        response: Option<ConnectResponse>,
+    ) -> Result<WorkspaceInfo, PscError> {
+        match response {
+            Some(response) => self.complete_connect(response).await,
+            None => self.workspace_info().await,
+        }
+    }
+
+    /// Run a sync cycle with an optional monotonic budget and cooperative cancellation.
+    pub async fn sync_now(
+        self: Arc<Self>,
+        budget_ms: Option<u64>,
+        cancellation: Option<Arc<SyncCancellation>>,
+    ) -> Result<SyncReport, PscError> {
+        let cancellation = cancellation.unwrap_or_default();
+        let mut cancel_on_drop = synchronization::CancelOnDrop(Some(cancellation.clone()));
+        let worker = workers()?.spawn(async move {
+            self.run_sync(budget_ms.map(Duration::from_millis), &cancellation)
+                .await
+        });
+        let report = worker.await.map_err(|_| PscError::StorageError)?;
+        cancel_on_drop.0 = None;
+        report
     }
 
     /// Read registered apps from the connected workspace.
@@ -282,6 +362,8 @@ impl Psc {
 
             route: stored.route,
             last_sync_at: stored.last_sync_at,
+            syncing: connection.syncing,
+            last_report: connection.last_report.clone(),
         })
     }
 
@@ -329,26 +411,52 @@ impl Psc {
 impl Psc {
     fn connect_folder(&self, path: &str) -> Result<WorkspaceInfo, PscError> {
         let transition = self.transition()?;
-        if !matches!(self.lock()?.pending, Some(Pending::Folder)) {
-            return Err(PscError::invalid("connection_response"));
-        }
-        let root = canonical_dir(Path::new(path), "workspace_folder")?;
-        let state_path = self.state_path()?;
-        if state_path.starts_with(&root) {
-            return Err(PscError::invalid("data_dir"));
-        }
+        let (root, state) = self.selected_folder(path)?;
         let metadata = self
             .folder(&root)?
             .inspect_metadata()
             .map_err(folder_error)?;
-        let workspace = self.bind(state_path, Location::Folder(root), &metadata, None)?;
-        self.lock()?.pending = None;
+        let workspace = self.bind(state, Location::Folder(root), &metadata, None)?;
         drop(transition);
         self.notify(|| StatusEvent::Connected);
         Ok(workspace)
     }
 
-    async fn connect_github(&self) -> Result<WorkspaceInfo, PscError> {
+    async fn initialize_folder(&self, path: &str) -> Result<WorkspaceInfo, PscError> {
+        let transition = self.transition()?;
+        let (root, state) = self.selected_folder(path)?;
+        self.ensure_unbound_or_existing(&state, FOLDER_ROUTE)?;
+        let lease = Lease::acquire(self.coordinator()?, &[&root])?;
+        let mut remote = self.folder_with(&root, lease.platform())?;
+        let candidate = new_id();
+        let metadata = self
+            .initialize_remote(&state, &mut remote, &candidate)
+            .await?;
+        let workspace = self.bind(state, Location::Folder(root.clone()), &metadata, None)?;
+        drop(remote);
+        drop(lease);
+        drop(transition);
+        self.notify(|| StatusEvent::Connected);
+        Ok(workspace)
+    }
+
+    fn selected_folder(&self, path: &str) -> Result<(PathBuf, PathBuf), PscError> {
+        if !matches!(self.lock()?.pending, Some(Pending::Folder)) {
+            return Err(PscError::invalid("connection_response"));
+        }
+        let root = canonical_dir(Path::new(path), "workspace_folder")?;
+        let state = self.state_path()?;
+        let local = canonical_dir(&self.config.local_folder, "local_folder")?;
+        if state.starts_with(&root) {
+            return Err(PscError::invalid("data_dir"));
+        }
+        if local.starts_with(&root) || root.starts_with(&local) {
+            return Err(PscError::invalid("workspace_folder"));
+        }
+        Ok((root, state))
+    }
+
+    async fn connect_github(&self, initialize: bool) -> Result<WorkspaceInfo, PscError> {
         let transition = self.transition()?;
         let pending = {
             let mut connection = self.lock()?;
@@ -364,7 +472,12 @@ impl Psc {
         let (credential, save) = sign_in.complete().await?;
         let repo = target.repository(&credential, &self.config.settings)?;
         let path = self.state_path()?;
-        let metadata = match github::metadata(&repo, &self.config).await {
+        let result = if initialize {
+            self.initialize_github(&path, &repo).await
+        } else {
+            github::metadata(&repo, &self.config).await
+        };
+        let metadata = match result {
             Err(PscError::AuthExpired) if !save => {
                 self.forget_rejected_credential(&path, &credential)?;
                 return Err(PscError::AuthExpired);
@@ -389,7 +502,7 @@ impl Psc {
         metadata: &psc_adapter::MetadataSnapshot,
         credential: Option<(GitHubCredential, bool)>,
     ) -> Result<WorkspaceInfo, PscError> {
-        let candidate = uuid::Uuid::new_v4().to_string();
+        let candidate = new_id();
         let workspace = connect_workspace(
             metadata,
             &self.config.settings,
@@ -428,12 +541,186 @@ impl Psc {
             }
         }
         session.bind_route(location.route())?;
-        self.lock()?.active = Some(Arc::new(ActiveConnection {
+        let mut connection = self.lock()?;
+        connection.active = Some(Arc::new(ActiveConnection {
             state_path,
             location,
             workspace_id: workspace.workspace_id.clone(),
         }));
+        connection.pending = None;
+        connection.last_report = None;
         Ok(workspace.into())
+    }
+
+    fn coordinator(&self) -> Result<&dyn FileCoordinator, PscError> {
+        self.coordinator
+            .as_deref()
+            .ok_or(PscError::GuardUnavailable)
+    }
+
+    fn ensure_unbound_or_existing(&self, state: &Path, route: &str) -> Result<bool, PscError> {
+        if !state.try_exists().map_err(|_| PscError::StorageError)? {
+            return Ok(false);
+        }
+        let snapshot = StateStore::open_existing(state)?.snapshot()?;
+        self.verify_app(&snapshot.app_id)?;
+        verify_route(snapshot.route.as_deref(), route)?;
+        Ok(true)
+    }
+
+    async fn initialize_remote(
+        &self,
+        state: &Path,
+        remote: &mut impl StorageAdapter,
+        candidate: &str,
+    ) -> Result<psc_adapter::MetadataSnapshot, PscError> {
+        // Existing device state may only reconnect to its original workspace. In particular
+        // it cannot initialize a newly selected, empty destination.
+        if state.try_exists().map_err(|_| PscError::StorageError)? {
+            return remote.metadata().await.map_err(folder_error);
+        }
+        open_workspace(
+            remote,
+            &self.config.settings,
+            candidate,
+            &self.config.app_id,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await
+        .map_err(sync_error)?;
+        remote.metadata().await.map_err(folder_error)
+    }
+
+    async fn initialize_github(
+        &self,
+        state: &Path,
+        repo: &GitHubRepository,
+    ) -> Result<psc_adapter::MetadataSnapshot, PscError> {
+        if !self.ensure_unbound_or_existing(state, github::ROUTE)? {
+            github::bootstrap_if_empty(repo, &self.config, &new_id()).await?;
+        }
+        github::metadata(repo, &self.config).await
+    }
+
+    async fn run_sync(
+        &self,
+        budget: Option<Duration>,
+        cancellation: &SyncCancellation,
+    ) -> Result<SyncReport, PscError> {
+        let transition = self.transition()?;
+        let active = {
+            let mut connection = self.lock()?;
+            let active = connection.active.clone().ok_or(PscError::NotConnected)?;
+            connection.syncing = true;
+            active
+        };
+        self.notify(|| StatusEvent::SyncStarted);
+        let mut status = SyncStatus::default();
+        let profile = AppProfile {
+            display_name: &self.config.app_display_name,
+            folder: &self.config.app_folder_name,
+            app_format: NonZeroU32::new(self.config.app_format)
+                .ok_or_else(|| PscError::invalid("app_format"))?,
+            app_version: &self.config.app_version,
+            platform: std::env::consts::OS,
+        };
+        let mut run = status.start(
+            &self.config.settings,
+            SyncOptions {
+                app: &profile,
+                device: ConflictContext {
+                    device_label: &self.config.device_label,
+                    now: time::OffsetDateTime::now_utc(),
+                },
+                cancel: &cancellation.0,
+                budget,
+            },
+            |_| {},
+        );
+        let result = self.sync_cycle(&active, &mut run).await;
+        let (core_outcome, public_error) = match result {
+            Ok(()) => (Ok(()), None),
+            Err(CycleError::Engine(error)) => (Err(error), None),
+            Err(CycleError::Public(error)) => (Ok(()), Some(error)),
+        };
+        let mut report = SyncReport::from(status.finish(run, &core_outcome, |_| {}).clone());
+        if let Some(error) = public_error {
+            report.error = Some(error);
+        }
+        self.lock()?.last_report = Some(report.clone());
+        drop(transition);
+        self.notify(|| StatusEvent::SyncFinished);
+        Ok(report)
+    }
+
+    async fn sync_cycle(
+        &self,
+        active: &ActiveConnection,
+        run: &mut SyncRun<'_>,
+    ) -> Result<(), CycleError> {
+        run.check()?;
+        if self.state_path()? != active.state_path {
+            return Err(PscError::NotConnected.into());
+        }
+        let local = canonical_dir(&self.config.local_folder, "local_folder")?;
+        let data = active.state_path.parent().ok_or(PscError::StorageError)?;
+        let mut paths = vec![local.as_path(), data];
+        if let Location::Folder(root) = &active.location {
+            if local.starts_with(root) || root.starts_with(&local) || data.starts_with(root) {
+                return Err(PscError::invalid("workspace_folder").into());
+            }
+            paths.push(root);
+        } else {
+            self.online_services()?;
+        }
+        let lease = Lease::acquire(self.coordinator()?, &paths)?;
+        run.check()?;
+        let mut local = Local {
+            disk: DeviceFolder::open(
+                &local,
+                data,
+                &self.config.app_id,
+                self.config.settings.max_file_size_bytes,
+                lease.platform(),
+            )
+            .map_err(folder_error)?,
+            root: local,
+            settings: self.config.settings.clone(),
+        };
+        let mut store = StateStore::open_existing(&active.state_path).map_err(PscError::from)?;
+        let mut session = store.try_sync().map_err(PscError::from)?;
+        let snapshot = session.snapshot().map_err(PscError::from)?;
+        self.verify_app(&snapshot.app_id)?;
+        if snapshot.workspace_id != active.workspace_id
+            || snapshot.route.as_deref() != Some(active.location.route())
+        {
+            return Err(PscError::NotConnected.into());
+        }
+        match &active.location {
+            Location::Folder(root) => {
+                let mut remote = self.folder_with(root, lease.platform())?;
+                sync::sync(
+                    &mut session,
+                    &mut local,
+                    &mut remote,
+                    &self.config.settings,
+                    run,
+                )
+                .await?;
+            }
+            Location::GitHub(repo) => {
+                let mut remote = github::adapter(repo, &self.config)?;
+                sync::sync(
+                    &mut session,
+                    &mut local,
+                    &mut remote,
+                    &self.config.settings,
+                    run,
+                )
+                .await?;
+            }
+        }
+        Ok(())
     }
 
     fn saved_credential(
@@ -540,6 +827,14 @@ impl Psc {
     }
 
     fn folder(&self, root: &Path) -> Result<FolderAdapter, PscError> {
+        self.folder_with(root, Uncoordinated)
+    }
+
+    fn folder_with<P: FolderPlatform>(
+        &self,
+        root: &Path,
+        platform: P,
+    ) -> Result<FolderAdapter<P>, PscError> {
         FolderAdapter::open(
             root,
             FolderConfig {
@@ -548,7 +843,7 @@ impl Psc {
                 metadata_folder: &self.config.settings.psc_metadata_dir_name,
                 max_file_size_bytes: self.config.settings.max_file_size_bytes,
             },
-            Uncoordinated,
+            platform,
         )
         .map_err(folder_error)
     }
@@ -594,6 +889,31 @@ impl Psc {
     }
 }
 
+enum CycleError {
+    Engine(SyncError),
+    Public(PscError),
+}
+
+impl From<SyncError> for CycleError {
+    fn from(value: SyncError) -> Self {
+        Self::Engine(value)
+    }
+}
+
+impl From<PscError> for CycleError {
+    fn from(value: PscError) -> Self {
+        Self::Public(value)
+    }
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn sync_error(error: SyncError) -> PscError {
+    error.public_error().into()
+}
+
 fn canonical_dir(path: &Path, field: &str) -> Result<PathBuf, PscError> {
     path.canonicalize()
         .ok()
@@ -602,7 +922,10 @@ fn canonical_dir(path: &Path, field: &str) -> Result<PathBuf, PscError> {
 }
 
 fn folder_error(error: AdapterError) -> PscError {
-    PscError::from(psc_core::sync::SyncError::from(error).public_error())
+    if error == AdapterError::GuardUnavailable {
+        return PscError::GuardUnavailable;
+    }
+    sync_error(error.into())
 }
 
 fn verify_route(route: Option<&str>, requested: &str) -> Result<(), PscError> {

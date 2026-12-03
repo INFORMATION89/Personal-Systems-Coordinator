@@ -129,7 +129,7 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
     let original = fs::read(&marker)?;
     let local_note = fixture.local.join("note.md");
     fs::write(&local_note, b"retain this note")?;
-    let psc = Psc::new(fixture.config(), None)?;
+    let psc = Psc::new(fixture.config(), None, None)?;
     assert_eq!(psc.status()?, Status::default());
     assert!(!fixture.state().exists());
     let observed = Arc::new(Mutex::new(Vec::new()));
@@ -170,12 +170,7 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
     assert!(!state.try_sync()?.deletion_batch_approved("changed")?);
 
     let persisted = psc.status()?;
-    assert_eq!(
-        psc.disconnect(false),
-        Err(PscError::InvalidConfig {
-            field: "keep_local_files".into()
-        })
-    );
+    assert_eq!(psc.disconnect(false), Err(PscError::GuardUnavailable));
     assert_eq!(psc.status()?, persisted);
     psc.disconnect(true)?;
     assert_eq!(fs::read(local_note)?, b"retain this note");
@@ -216,7 +211,7 @@ async fn invalid_or_replaced_workspaces_fail_and_disconnect_preserves_recovery()
     let fixture = Fixture::new()?;
     let mut config = fixture.config();
     config.data_dir = fixture.root.to_string_lossy().into_owned();
-    let bad_location = Psc::new(config, None)?;
+    let bad_location = Psc::new(config, None, None)?;
     bad_location.clone().begin_connect(Route::Folder).await?;
     assert_eq!(
         bad_location.complete_connect(fixture.response()).await,
@@ -226,7 +221,7 @@ async fn invalid_or_replaced_workspaces_fail_and_disconnect_preserves_recovery()
     );
     assert!(!Path::new(&fixture.root).join("sample.sqlite").exists());
 
-    let psc = Psc::new(fixture.config(), None)?;
+    let psc = Psc::new(fixture.config(), None, None)?;
     psc.clone().begin_connect(Route::Folder).await?;
     fixture.write_marker(WORKSPACE, 2)?;
     assert_eq!(
@@ -356,6 +351,7 @@ async fn github_reuses_scoped_credentials_and_preserves_binding_if_deletion_fail
     let psc = Psc::new(
         fixture.config(),
         Some(Box::new(SecureStore(secure.clone()))),
+        None,
     )?;
     let route = || Route::GitHub {
         owner: "test-owner".into(),
@@ -396,6 +392,158 @@ async fn github_reuses_scoped_credentials_and_preserves_binding_if_deletion_fail
             .map_err(|_| std::io::Error::other("test store lock"))?
             .credentials
             .is_empty()
+    );
+    Ok(())
+}
+
+#[derive(Default)]
+struct LeaseState {
+    held: bool,
+    refused: bool,
+    requests: usize,
+    releases: usize,
+}
+
+struct TestCoordinator(Arc<Mutex<LeaseState>>);
+
+impl psc_ffi::FileCoordinator for TestCoordinator {
+    fn acquire(&self, directories: Vec<String>) -> Option<String> {
+        let mut state = self.0.lock().ok()?;
+        state.requests += 1;
+        assert!(!directories.is_empty());
+        assert!(directories.windows(2).all(|pair| pair[0] < pair[1]));
+        if state.refused || state.held {
+            return None;
+        }
+        state.held = true;
+        Some("test-lease".into())
+    }
+
+    fn release(&self, lease: String) {
+        assert_eq!(lease, "test-lease");
+        if let Ok(mut state) = self.0.lock() {
+            assert!(state.held);
+            state.held = false;
+            state.releases += 1;
+        }
+    }
+
+    fn remove_app_files(&self, lease: String, directory: String) -> bool {
+        assert_eq!(lease, "test-lease");
+        // The fixture host owns these generated files and deletes only the test note.
+        fs::remove_file(Path::new(&directory).join("notes/test.md")).is_ok()
+    }
+}
+
+#[tokio::test]
+async fn initializes_and_syncs_two_folder_devices_through_coordinated_public_api()
+-> Result<(), Box<dyn std::error::Error>> {
+    let first = Fixture::new()?;
+    let second = Fixture::new()?;
+    let empty = first._scratch.path().join("empty workspace");
+    fs::create_dir(&empty)?;
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let psc = Psc::new(
+        first.config(),
+        None,
+        Some(Box::new(TestCoordinator(lease.clone()))),
+    )?;
+    let other = Psc::new(
+        second.config(),
+        None,
+        Some(Box::new(TestCoordinator(lease.clone()))),
+    )?;
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let _subscription = psc.subscribe(Box::new(Listener {
+        psc: Arc::downgrade(&psc),
+        observed: observed.clone(),
+    }))?;
+
+    let path = empty.to_string_lossy().into_owned();
+    psc.clone().begin_connect(Route::Folder).await?;
+    let workspace = psc
+        .clone()
+        .open_or_create_workspace(Some(ConnectResponse::InitializeFolder {
+            path: path.clone(),
+        }))
+        .await?;
+    assert!(empty.join("PSC/workspace.json").is_file());
+    assert_eq!(psc.clone().open_or_create_workspace(None).await?, workspace);
+    other.clone().begin_connect(Route::Folder).await?;
+    let joined = other
+        .clone()
+        .complete_connect(ConnectResponse::Folder { path })
+        .await?;
+    assert_eq!(joined.workspace_id, workspace.workspace_id);
+    fs::create_dir(first.local.join("notes"))?;
+    fs::write(first.local.join("notes/test.md"), b"first device edit")?;
+    let upload = psc.clone().sync_now(None, None).await?;
+    assert_eq!(upload.error, None);
+    assert_eq!(upload.uploaded, 1);
+    let download = other.clone().sync_now(None, None).await?;
+    assert_eq!(download.error, None);
+    assert_eq!(download.downloaded, 1);
+    assert_eq!(
+        fs::read(second.local.join("notes/test.md"))?,
+        b"first device edit"
+    );
+    assert_eq!(psc.status()?.last_report.as_ref(), Some(&upload));
+
+    {
+        let mut access = lease
+            .lock()
+            .map_err(|_| std::io::Error::other("test lease lock"))?;
+        assert!(!access.held);
+        assert_eq!(access.releases, 3);
+        assert_eq!(access.requests, 3);
+        access.refused = true;
+    }
+    let cancellation = psc_ffi::SyncCancellation::new();
+    cancellation.cancel();
+    assert_eq!(
+        psc.clone().sync_now(None, Some(cancellation)).await?.error,
+        Some(PscError::Cancelled)
+    );
+    assert_eq!(
+        psc.clone().sync_now(Some(0), None).await?.error,
+        Some(PscError::Cancelled)
+    );
+    assert_eq!(
+        psc.clone().sync_now(None, None).await?.error,
+        Some(PscError::GuardUnavailable)
+    );
+    assert_eq!(
+        fs::read(empty.join("Sample/notes/test.md"))?,
+        b"first device edit"
+    );
+    assert!(!psc.status()?.syncing);
+    lease
+        .lock()
+        .map_err(|_| std::io::Error::other("test lease lock"))?
+        .refused = false;
+    psc.disconnect(false)?;
+    assert!(!first.local.join("notes/test.md").exists());
+    assert_eq!(
+        fs::read(empty.join("Sample/notes/test.md"))?,
+        b"first device edit"
+    );
+    assert!(!psc.status()?.connected);
+    let events = observed
+        .lock()
+        .map_err(|_| std::io::Error::other("test listener lock"))?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(event, _)| *event == StatusEvent::SyncStarted)
+            .count(),
+        4
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(event, _)| *event == StatusEvent::SyncFinished)
+            .count(),
+        4
     );
     Ok(())
 }

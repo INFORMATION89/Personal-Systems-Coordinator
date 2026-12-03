@@ -40,6 +40,12 @@
 | `invalid_config` | `field: string` | No | Required configuration field in `Psc::new` is missing or malformed (`spec/CONFIG.md` §1). | Fix host app configuration passed to `Psc::new`. |
 | `corrupt_metadata` | `path: string` | No | A file in `PSC/` cannot be parsed as valid JSON or fails required schema checks. | Surface diagnostic error; do not overwrite silently. |
 | `storage_error` | — | Sometimes | Local filesystem I/O failure or `psc-state` SQLite error (never contains tokens or personal paths in public error). | Check disk space / folder permissions and retry. |
+| `not_connected` | — | After connecting | The handle has no active workspace or its route was disconnected. | Complete the connection before reading workspace data or syncing. |
+| `wrong_scope` | — | After selecting the matching state | The database belongs to a different app or workspace. | Choose the matching state directory or start with a fresh one. |
+| `credential_storage` | — | Sometimes | The host could not read, save, or delete credentials in its secure store. | Restore access to the platform credential store and retry. |
+| `guard_unavailable` | — | After obtaining coordination | The host cannot exclude concurrent writers or the content and recovery directories cannot support an atomic move. | Obtain a valid lease and keep recovery staging on the same volume as local content. |
+| `pending_recovery` | — | After recovery | An interrupted operation still references the current route. | Complete recovery using the bound route before disconnecting. |
+| `local_cleanup_failed` | — | Sometimes | The host could not finish the requested cleanup after the route disconnected. | Retry cleanup under the app’s retention policy. |
 
 ---
 

@@ -83,6 +83,10 @@ pub enum PscError {
     NotConnected,
     /// The host secure store could not complete the credential operation.
     CredentialStorage,
+    /// The host cannot guarantee coordinated writes for the requested files.
+    GuardUnavailable,
+    /// The connection was removed, but the host could not finish local cleanup.
+    LocalCleanupFailed,
     /// This database belongs to a different workspace or app.
     WrongScope,
     /// Interrupted operations still need recovery through the connected route.
@@ -120,6 +124,8 @@ impl fmt::Display for PscError {
             Self::StorageError => "storage_error",
             Self::NotConnected => "not_connected",
             Self::CredentialStorage => "credential_storage",
+            Self::GuardUnavailable => "guard_unavailable",
+            Self::LocalCleanupFailed => "local_cleanup_failed",
             Self::WrongScope => "wrong_scope",
             Self::PendingRecovery => "pending_recovery",
         })

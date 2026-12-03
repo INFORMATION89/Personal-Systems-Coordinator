@@ -24,7 +24,7 @@ B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarde
 
 ## Next task
 
-B18 is in progress. The first bindings change in [draft PR #48](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/48) exposes the typed `Psc` handle, folder and GitHub connections, host secure-store callbacks, workspace and conflict inspection, consent for pending deletions, and lifecycle callbacks. Continue with guarded workspace creation and sync with cancellation and a time budget. Follow [Architecture §8](docs/ARCHITECTURE.md#8-public-api-and-bindings). B19 and B20 cover native credential stores and Swift and Android packages.
+B18 is in review in [PR #48](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/48). The public `Psc` API exposes folder and GitHub connections, host secure-store callbacks, guarded workspace initialization, sync with cancellation and a time budget, workspace and conflict inspection, consent for pending deletions, and lifecycle callbacks. Tests use generated files and a host lease covering every fixture writer. After B18, B19 and B20 provide native coordination and credential storage, package the bindings, and run the platform samples.
 
 B14 still needs live validation on the dedicated GitHub test repository. B11 still needs safe host coordination for folder initialization and guarded sync in ordinary shared folders.
 

@@ -197,19 +197,54 @@ impl GitHubSignIn {
     }
 }
 
+pub(super) fn adapter<'a>(
+    repo: &'a GitHubRepository,
+    config: &HostConfig,
+) -> Result<impl StorageAdapter + use<'a>, PscError> {
+    repo.adapter(AdapterConfig {
+        app_id: &config.app_id,
+        app_folder: &config.app_folder_name,
+        metadata_folder: &config.settings.psc_metadata_dir_name,
+        commit_message: "Sync PSC workspace",
+    })
+    .map_err(repository_error)
+}
+
 pub(super) async fn metadata(
     repo: &GitHubRepository,
     config: &HostConfig,
 ) -> Result<MetadataSnapshot, PscError> {
-    let mut adapter = repo
-        .adapter(AdapterConfig {
-            app_id: &config.app_id,
-            app_folder: &config.app_folder_name,
-            metadata_folder: &config.settings.psc_metadata_dir_name,
-            commit_message: "Sync PSC workspace",
-        })
-        .map_err(repository_error)?;
-    adapter.metadata().await.map_err(folder_error)
+    adapter(repo, config)?
+        .metadata()
+        .await
+        .map_err(folder_error)
+}
+
+pub(super) async fn bootstrap_if_empty(
+    repo: &GitHubRepository,
+    config: &HostConfig,
+    candidate: &str,
+) -> Result<(), PscError> {
+    match repo.snapshot().await {
+        Ok(_) => return Ok(()),
+        Err(RepositoryError::BranchMissing | RepositoryError::GitDatabaseConflict) => {}
+        Err(error) => return Err(repository_error(error)),
+    }
+    let (path, marker) = psc_core::workspace::initial_workspace_marker(
+        &config.settings,
+        candidate,
+        &config.app_id,
+        time::OffsetDateTime::now_utc(),
+    )
+    .map_err(super::sync_error)?;
+    match repo
+        .bootstrap(&path, &marker, "Initialize PSC workspace")
+        .await
+    {
+        // Re-read the winner's valid marker if another device initialized this repository.
+        Ok(_) | Err(RepositoryError::StaleObservation | RepositoryError::Http(409 | 422)) => Ok(()),
+        Err(error) => Err(repository_error(error)),
+    }
 }
 
 fn http(settings: &Settings) -> Result<HttpClient, PscError> {
