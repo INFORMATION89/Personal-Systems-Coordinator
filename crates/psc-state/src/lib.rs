@@ -328,10 +328,33 @@ impl SyncSession<'_> {
         Ok(())
     }
 
+    /// Reject disconnection when interrupted file operations still need recovery.
+    pub fn check_disconnect_recovery(&self) -> Result<(), StateError> {
+        let pending: bool = self.state.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pending_operation)
+                 OR EXISTS(SELECT 1 FROM conflict_copy
+                           WHERE staged IS NOT NULL OR copy_revision IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )?;
+        if pending {
+            return Err(StateError::PendingRecovery);
+        }
+        Ok(())
+    }
+
     /// Release the route and its progress while retaining files and conflict records.
     ///
     /// Recovery from an interrupted operation still needs the original route.
     pub fn disconnect_route(&mut self) -> Result<(), StateError> {
+        let route: Option<String> = self.state.connection.query_row(
+            "SELECT route FROM scope WHERE slot = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        if route.is_some() {
+            self.check_disconnect_recovery()?;
+        }
         let transaction = self
             .state
             .connection
@@ -343,16 +366,6 @@ impl SyncSession<'_> {
             [],
         )?;
         if disconnected != 0 {
-            let pending: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pending_operation)
-                     OR EXISTS(SELECT 1 FROM conflict_copy
-                               WHERE staged IS NOT NULL OR copy_revision IS NOT NULL)",
-                [],
-                |row| row.get(0),
-            )?;
-            if pending {
-                return Err(StateError::PendingRecovery);
-            }
             transaction.execute("DELETE FROM local_index", [])?;
             transaction.execute("DELETE FROM common_base", [])?;
         }

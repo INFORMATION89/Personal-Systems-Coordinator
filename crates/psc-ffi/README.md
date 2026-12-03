@@ -1,8 +1,9 @@
 # PSC host bindings
 
 The first B18 implementation exports a draft `Psc` handle for Swift and Kotlin.
-It connects to an existing folder workspace and reads its identity, registered
-apps, this app's device status records, and device-local conflicts. Keep the
+It connects to an existing folder or private GitHub workspace and reads its
+identity, registered apps, this app's device status records, and device-local
+conflicts. Keep the
 returned subscription handle alive to receive connection events. Hosts may query
 updated status from a callback.
 
@@ -12,8 +13,13 @@ SQLite database there when the folder handshake succeeds. Put the directory
 outside both the workspace and the app's synchronized content.
 
 Disconnect keeps local files and conflict records. It refuses to discard a
-binding when an interrupted operation still needs recovery. GitHub connection,
-workspace initialization, sync execution, and native packages are follow-up work.
+binding when an interrupted operation still needs recovery. For GitHub, the
+constructor takes platform services backed by the host's secure credential
+store. PSC can reuse a saved access token while it is valid. When sign-in is
+required, present the device code and open its verification URL in the system
+browser before completing the handshake. PSC clears the host-store key on
+disconnect. GitHub initialization, guarded sync, and native packages are
+follow-up work.
 
 ## Generate Swift and Kotlin
 

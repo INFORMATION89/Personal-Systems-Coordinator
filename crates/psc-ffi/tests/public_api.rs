@@ -129,7 +129,7 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
     let original = fs::read(&marker)?;
     let local_note = fixture.local.join("note.md");
     fs::write(&local_note, b"retain this note")?;
-    let psc = Psc::new(fixture.config())?;
+    let psc = Psc::new(fixture.config(), None)?;
     assert_eq!(psc.status()?, Status::default());
     assert!(!fixture.state().exists());
     let observed = Arc::new(Mutex::new(Vec::new()));
@@ -139,7 +139,7 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
     }))?;
 
     assert_eq!(
-        psc.begin_connect(Route::Folder)?,
+        psc.clone().begin_connect(Route::Folder).await?,
         ConnectStep::RequestFolder
     );
     assert_eq!(
@@ -198,7 +198,7 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
         );
     }
     drop(subscription);
-    psc.begin_connect(Route::Folder)?;
+    psc.clone().begin_connect(Route::Folder).await?;
     psc.clone().complete_connect(fixture.response()).await?;
     assert_eq!(
         observed
@@ -216,8 +216,8 @@ async fn invalid_or_replaced_workspaces_fail_and_disconnect_preserves_recovery()
     let fixture = Fixture::new()?;
     let mut config = fixture.config();
     config.data_dir = fixture.root.to_string_lossy().into_owned();
-    let bad_location = Psc::new(config)?;
-    bad_location.begin_connect(Route::Folder)?;
+    let bad_location = Psc::new(config, None)?;
+    bad_location.clone().begin_connect(Route::Folder).await?;
     assert_eq!(
         bad_location.complete_connect(fixture.response()).await,
         Err(PscError::InvalidConfig {
@@ -226,8 +226,8 @@ async fn invalid_or_replaced_workspaces_fail_and_disconnect_preserves_recovery()
     );
     assert!(!Path::new(&fixture.root).join("sample.sqlite").exists());
 
-    let psc = Psc::new(fixture.config())?;
-    psc.begin_connect(Route::Folder)?;
+    let psc = Psc::new(fixture.config(), None)?;
+    psc.clone().begin_connect(Route::Folder).await?;
     fixture.write_marker(WORKSPACE, 2)?;
     assert_eq!(
         psc.clone().complete_connect(fixture.response()).await,
@@ -262,6 +262,140 @@ async fn invalid_or_replaced_workspaces_fail_and_disconnect_preserves_recovery()
     assert_eq!(
         store.try_sync()?.staged_conflict_bytes(&copy)?,
         b"preserve my edit"
+    );
+    Ok(())
+}
+
+#[derive(Default)]
+struct SecureState {
+    credentials: HashMap<String, psc_ffi::GitHubCredential>,
+    attempted_deletes: Vec<String>,
+    offline: bool,
+    refuse_delete: bool,
+}
+
+struct SecureStore(Arc<Mutex<SecureState>>);
+
+impl psc_ffi::PlatformServices for SecureStore {
+    fn load_github_credential(&self, connection: String) -> psc_ffi::CredentialLookup {
+        let Ok(state) = self.0.lock() else {
+            return psc_ffi::CredentialLookup::Unavailable;
+        };
+        match state.credentials.get(&connection) {
+            Some(value) => psc_ffi::CredentialLookup::Available {
+                credential: psc_ffi::GitHubCredential {
+                    access_token: value.access_token.clone(),
+                    refresh_token: value.refresh_token.clone(),
+                    expires_at: value.expires_at,
+                },
+            },
+            None => psc_ffi::CredentialLookup::Missing,
+        }
+    }
+
+    fn save_github_credential(
+        &self,
+        connection: String,
+        credential: psc_ffi::GitHubCredential,
+    ) -> bool {
+        let Ok(mut state) = self.0.lock() else {
+            return false;
+        };
+        state.credentials.insert(connection, credential);
+        true
+    }
+
+    fn delete_github_credential(&self, connection: String) -> bool {
+        let Ok(mut state) = self.0.lock() else {
+            return false;
+        };
+        state.attempted_deletes.push(connection.clone());
+        if state.refuse_delete {
+            return false;
+        }
+        state.credentials.remove(&connection);
+        true
+    }
+
+    fn is_offline(&self) -> bool {
+        self.0.lock().map_or(true, |state| state.offline)
+    }
+}
+
+#[tokio::test]
+async fn github_reuses_scoped_credentials_and_preserves_binding_if_deletion_fails()
+-> Result<(), Box<dyn std::error::Error>> {
+    use psc_state::Scope;
+
+    let fixture = Fixture::new()?;
+    let mut state = StateStore::open(
+        &fixture.state(),
+        Scope {
+            workspace_id: WORKSPACE,
+            app_id: "sample",
+        },
+        DEVICE,
+    )?;
+    state.try_sync()?.bind_route("github")?;
+    let key = format!("psc/sample/{DEVICE}/github");
+    let secure = Arc::new(Mutex::new(SecureState::default()));
+    {
+        let mut host = secure
+            .lock()
+            .map_err(|_| std::io::Error::other("test store lock"))?;
+        host.credentials.insert(
+            key.clone(),
+            psc_ffi::GitHubCredential {
+                access_token: "synthetic-stored".into(),
+                refresh_token: None,
+                expires_at: None,
+            },
+        );
+        host.refuse_delete = true;
+    }
+    let psc = Psc::new(
+        fixture.config(),
+        Some(Box::new(SecureStore(secure.clone()))),
+    )?;
+    let route = || Route::GitHub {
+        owner: "test-owner".into(),
+        repository: "sandbox".into(),
+        branch: None,
+    };
+    assert_eq!(
+        psc.clone().begin_connect(route()).await?,
+        ConnectStep::Ready
+    );
+    assert_eq!(
+        psc.clone().complete_connect(fixture.response()).await,
+        Err(PscError::InvalidConfig {
+            field: "connection_response".into()
+        })
+    );
+
+    assert_eq!(psc.disconnect(true), Err(PscError::CredentialStorage));
+    assert_eq!(state.snapshot()?.route.as_deref(), Some("github"));
+    {
+        let mut host = secure
+            .lock()
+            .map_err(|_| std::io::Error::other("test store lock"))?;
+        assert!(host.credentials.contains_key(&key));
+        assert_eq!(host.attempted_deletes.as_slice(), [key.as_str()]);
+        host.offline = true;
+        host.refuse_delete = false;
+    }
+    assert_eq!(
+        psc.clone().begin_connect(route()).await,
+        Err(PscError::Offline)
+    );
+    psc.disconnect(true)?;
+    assert!(state.snapshot()?.route.is_none());
+    assert!(
+        secure
+            .lock()
+            .map_err(|_| std::io::Error::other("test store lock"))?
+            .credentials
+            .is_empty()
     );
     Ok(())
 }

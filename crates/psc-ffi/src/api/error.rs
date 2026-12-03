@@ -81,6 +81,8 @@ pub enum PscError {
     StorageError,
     /// This handle has no active connection.
     NotConnected,
+    /// The host secure store could not complete the credential operation.
+    CredentialStorage,
     /// This database belongs to a different workspace or app.
     WrongScope,
     /// Interrupted operations still need recovery through the connected route.
@@ -117,6 +119,7 @@ impl fmt::Display for PscError {
             Self::CorruptMetadata { .. } => "corrupt_metadata",
             Self::StorageError => "storage_error",
             Self::NotConnected => "not_connected",
+            Self::CredentialStorage => "credential_storage",
             Self::WrongScope => "wrong_scope",
             Self::PendingRecovery => "pending_recovery",
         })
