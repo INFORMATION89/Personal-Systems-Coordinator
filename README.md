@@ -54,32 +54,7 @@ The [Phase A experiments](docs/IMPLEMENTATION_PLAN.md#2-phase-a--decide-no-produ
 - Verified in stand-alone experiments: [Rust host bindings](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10), [Nextcloud behavior](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8), [GitHub sync and uploads](prototypes/a4-github/README.md), and [Google Drive access](prototypes/a5-drive/README.md).
 - The Rust workspace, offline scenario runner, file models, device-local state, and local file scanner have merged. All 58 [offline scenarios](fixtures/README.md) pass against in-memory storage and device-local SQLite state. Folder and GitHub adapters also have offline coverage. Live GitHub validation remains open. See the [task board](docs/TASK_BOARD.md) and [session handoff](continue.md).
 
-## Connect and disconnect a developer workspace
-
-On macOS or Linux, select an initialized workspace. Place the SQLite database
-in a device-local directory outside the workspace. Supply the app ID, its
-workspace folder name, and a device UUID for a new database.
-
-```sh
-psc-cli connect device.sqlite sample Sample "$DEVICE_UUID" folder /path/to/workspace
-PSC_GITHUB_CLIENT_ID="$PSC_TEST_CLIENT_ID" \
-  psc-cli connect device.sqlite sample Sample "$DEVICE_UUID" github test-owner/psc-sync-test
-psc-cli status device.sqlite
-psc-cli disconnect device.sqlite
-```
-
-GitHub connect verifies that the repository is private and writable. The branch
-defaults to `main`. Supply a branch name after the repository to choose another.
-For an empty test repository, append `--bootstrap <workspace-uuid>` and use a
-new database path. This enables the adapter's guarded first commit. If the test
-GitHub App client ID is absent, the CLI reads a test access token from standard
-input. Credentials are held only for the duration of the command.
-
-Folder connect reads workspace metadata without requiring permission to modify
-the shared folder. Folder initialization and guarded sync are separate
-operations. Disconnect retains the files, device ID, and conflict records and
-clears the old route's checkpoint and comparison state. If recovery is pending,
-finish it through the original route before disconnecting.
+See the [developer CLI guide](crates/psc-cli/README.md) for connection and disconnection commands.
 
 ## Non-goals
 
