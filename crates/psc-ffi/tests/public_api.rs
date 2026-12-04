@@ -547,3 +547,104 @@ async fn initializes_and_syncs_two_folder_devices_through_coordinated_public_api
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn two_offline_editors_converge_with_notes_images_and_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let desktop = Fixture::new()?;
+    let phone = Fixture::new()?;
+    let coordinator = Arc::new(Mutex::new(LeaseState::default()));
+    let desktop_psc = Psc::new(
+        desktop.config(),
+        None,
+        Some(Box::new(TestCoordinator(coordinator.clone()))),
+    )?;
+    let phone_psc = Psc::new(
+        phone.config(),
+        None,
+        Some(Box::new(TestCoordinator(coordinator))),
+    )?;
+    let shared_path = desktop.root.to_string_lossy().into_owned();
+    desktop_psc.clone().begin_connect(Route::Folder).await?;
+    let desktop_workspace = desktop_psc
+        .clone()
+        .complete_connect(ConnectResponse::Folder {
+            path: shared_path.clone(),
+        })
+        .await?;
+    phone_psc.clone().begin_connect(Route::Folder).await?;
+    let phone_workspace = phone_psc
+        .clone()
+        .complete_connect(ConnectResponse::Folder { path: shared_path })
+        .await?;
+    assert_eq!(desktop_workspace.workspace_id, phone_workspace.workspace_id);
+
+    let note = "notes/field-notes.md";
+    let layout = "boards/layout.json";
+    let image = "assets/swatch.png";
+    let linked_image = "![Color swatch](../assets/swatch.png)";
+    let original = format!("---\nid: field-notes\n---\n# Field notes\n\n{linked_image}\n");
+    let desktop_edit = format!("{original}\nMade an observation on desktop.\n");
+    let phone_edit = format!("{original}\nAdded an idea on the phone.\n");
+    let original_layout = br#"{"field-notes":{"x":40,"y":80}}"#;
+    let moved_layout = br#"{"field-notes":{"x":120,"y":240}}"#;
+    let png = include_bytes!("fixtures/commonplace-swatch.png");
+
+    for directory in ["notes", "boards", "assets"] {
+        fs::create_dir(desktop.local.join(directory))?;
+    }
+    fs::write(desktop.local.join(note), original.as_bytes())?;
+    fs::write(desktop.local.join(layout), original_layout)?;
+    fs::write(desktop.local.join(image), png)?;
+    let initial_upload = desktop_psc.clone().sync_now(None, None).await?;
+    assert_eq!(initial_upload.error, None);
+    assert_eq!(initial_upload.uploaded, 3);
+    let initial_download = phone_psc.clone().sync_now(None, None).await?;
+    assert_eq!(initial_download.error, None);
+    assert_eq!(initial_download.downloaded, 3);
+    assert_eq!(fs::read(phone.local.join(note))?, original.as_bytes());
+    assert_eq!(fs::read(phone.local.join(layout))?, original_layout);
+    assert_eq!(fs::read(phone.local.join(image))?, png);
+
+    // Complete both devices' edits before either device reconnects to the workspace.
+    fs::write(desktop.local.join(note), desktop_edit.as_bytes())?;
+    fs::write(phone.local.join(note), phone_edit.as_bytes())?;
+    fs::write(phone.local.join(layout), moved_layout)?;
+    let phone_note = "notes/phone-only.md";
+    let phone_only = b"---\nid: phone-only\n---\n# New note from the phone\n";
+    fs::write(phone.local.join(phone_note), phone_only)?;
+
+    assert_eq!(desktop_psc.clone().sync_now(None, None).await?.error, None);
+    let conflict = phone_psc.clone().sync_now(None, None).await?;
+    assert_eq!(conflict.error, None);
+    assert_eq!(conflict.conflicts.len(), 1);
+    assert_eq!(conflict.conflicts[0].path, note);
+    let retained = &conflict.conflicts[0].copy_path;
+    assert_ne!(retained, note);
+    assert_eq!(desktop_psc.clone().sync_now(None, None).await?.error, None);
+
+    let remote_content = desktop.root.join("Sample");
+    for content in [&desktop.local, &phone.local, &remote_content] {
+        assert_eq!(fs::read(content.join(note))?, desktop_edit.as_bytes());
+        assert_eq!(fs::read(content.join(retained))?, phone_edit.as_bytes());
+        assert_eq!(fs::read(content.join(phone_note))?, phone_only);
+        assert_eq!(fs::read(content.join(layout))?, moved_layout);
+        assert_eq!(fs::read(content.join(image))?, png);
+        assert_eq!(fs::read_dir(content.join("notes"))?.count(), 3);
+    }
+
+    for client in [desktop_psc, phone_psc] {
+        let repeat = client.sync_now(None, None).await?;
+        assert_eq!(repeat.error, None);
+        assert_eq!(
+            (
+                repeat.uploaded,
+                repeat.downloaded,
+                repeat.deleted,
+                repeat.renamed
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+    Ok(())
+}

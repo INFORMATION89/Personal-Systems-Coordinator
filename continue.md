@@ -1,6 +1,6 @@
 # Continue PSC
 
-Updated 2026-12-03. The owner approved [Design Freeze](docs/DECISIONS.md) on 2026-11-30, and PSC is in Phase B. Use the [task board](docs/TASK_BOARD.md) for assignments and the [implementation plan](docs/IMPLEMENTATION_PLAN.md#b2-sync-engine) for prerequisites.
+Updated 2026-12-04. The owner approved [Design Freeze](docs/DECISIONS.md) on 2026-11-30, and PSC is in Phase B. Use the [task board](docs/TASK_BOARD.md) for assignments and the [implementation plan](docs/IMPLEMENTATION_PLAN.md#b2-sync-engine) for prerequisites.
 
 ## Where work stands
 
@@ -26,9 +26,9 @@ B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarde
 
 B18 merged into main in [PR #48](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/48). The public `Psc` API exposes folder and GitHub connection, host credential and file coordination callbacks, guarded initialization and sync, cancellation and time budgets, metadata inspection, deletion approval, and lifecycle callbacks.
 
-B19 was reviewed and merged into the B18 feature branch in [PR #50](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/50). [PR #51](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/51) brings the native macOS host, Swift package, and sample to main. Universal XCFramework packaging and XCTest passed. Signed Keychain and live GitHub testing remain open.
+B19's reviewed native macOS host, Swift package, and sample reached main in [PR #51](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/51). Universal XCFramework packaging and XCTest passed. Signed Keychain and live GitHub testing remain open.
 
-B20 is ready after the B18 merge. Build the Android AAR, native host services, and sample, then verify it on an emulator before physical-device confirmation.
+[B20 PR #52](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/52) adds the [Android AAR and host sample](bindings/android/README.md). Three tests passed on the arm64 API 36 emulator, covering Keystore, file coordination and folder sync through WorkManager. The arm64 phone check and live GitHub sign-in still need the dedicated test setup.
 
 B14 still needs live validation on the dedicated GitHub test repository. B11 still needs safe host coordination for folder initialization and guarded sync in ordinary shared folders.
 
