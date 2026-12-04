@@ -30,7 +30,11 @@ lipo -create \
     "$scratch/build/aarch64-apple-darwin/release/libpsc_ffi.a" \
     "$scratch/build/x86_64-apple-darwin/release/libpsc_ffi.a" \
     -output "$scratch/libpsc_ffi.a"
-lipo -verify_arch arm64 x86_64 "$scratch/libpsc_ffi.a"
+architectures="$(lipo -archs "$scratch/libpsc_ffi.a" | tr ' ' '\n' | LC_ALL=C sort)"
+if [[ "$architectures" != $'arm64\nx86_64' ]]; then
+    echo "The macOS archive does not contain exactly arm64 and x86_64." >&2
+    exit 1
+fi
 mkdir "$scratch/headers"
 cp "$scratch/generated/psc_ffiFFI.h" "$scratch/headers"
 cp "$scratch/generated/psc_ffiFFI.modulemap" "$scratch/headers/module.modulemap"
