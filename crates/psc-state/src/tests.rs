@@ -176,6 +176,13 @@ fn conflict_copy_migration_preserves_prior_state_and_reopens_staged_bytes()
             "INSERT INTO common_base (path, content_hash, revision) VALUES (?1, ?2, ?3)",
             params![PATH, "previous-hash", "previous-revision"],
         )?;
+        previous.execute(
+            "INSERT INTO pending_operation (id, record) VALUES (?1, ?2)",
+            params![
+                OPERATION_ID,
+                serde_json::to_string(&deletion(DeletionStage::Staged))?,
+            ],
+        )?;
     }
 
     let first_name = "notes/a (conflict Mac 2026-01-01 1200).md";
@@ -187,6 +194,10 @@ fn conflict_copy_migration_preserves_prior_state_and_reopens_staged_bytes()
         let prior = session.snapshot()?;
         assert_eq!(prior.checkpoint.as_deref(), Some("previous"));
         assert_eq!(prior.bases[PATH].revision, "previous-revision");
+        assert_eq!(
+            session.pending_operations()?.get(OPERATION_ID),
+            Some(&deletion(DeletionStage::Staged))
+        );
         let mut entry = session.stage_conflict_copy(
             &NewConflictCopy {
                 path: PATH,
