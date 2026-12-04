@@ -80,6 +80,10 @@ impl Fixture {
     }
 
     fn config(&self) -> Config {
+        Self::config_for(&self.local, &self.data)
+    }
+
+    fn config_for(local: &Path, data: &Path) -> Config {
         Config {
             app_id: "sample".into(),
             app_display_name: "Sample".into(),
@@ -87,8 +91,8 @@ impl Fixture {
             app_format: 1,
             app_version: "1".into(),
             device_label: "Synthetic device".into(),
-            local_folder: self.local.to_string_lossy().into_owned(),
-            data_dir: self.data.to_string_lossy().into_owned(),
+            local_folder: local.to_string_lossy().into_owned(),
+            data_dir: data.to_string_lossy().into_owned(),
             provider_client_ids: HashMap::new(),
             settings: None,
         }
@@ -644,6 +648,240 @@ async fn two_offline_editors_converge_with_notes_images_and_layout()
                 repeat.renamed
             ),
             (0, 0, 0, 0)
+        );
+    }
+    Ok(())
+}
+
+const CRASH_WORKSPACE: &str = "PSC_TEST_CRASH_WORKSPACE";
+const CRASH_PHASE: &str = "PSC_TEST_CRASH_PHASE";
+
+struct PausingCoordinator {
+    stop_at_release: bool,
+    ready: PathBuf,
+}
+
+impl PausingCoordinator {
+    fn pause(&self) {
+        if let Err(error) = fs::write(&self.ready, b"ready") {
+            eprintln!("Could not write the crash rendezvous marker: {error}");
+            return;
+        }
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+impl psc_ffi::FileCoordinator for PausingCoordinator {
+    fn acquire(&self, _directories: Vec<String>) -> Option<String> {
+        if !self.stop_at_release {
+            self.pause();
+        }
+        Some("subprocess-lease".into())
+    }
+
+    fn release(&self, _lease: String) {
+        if self.stop_at_release {
+            self.pause();
+        }
+    }
+
+    fn remove_app_files(&self, _lease: String, _directory: String) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn folder_crash_child() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(path) = std::env::var_os(CRASH_WORKSPACE).map(PathBuf::from) else {
+        return Ok(());
+    };
+    let psc = Psc::new(
+        Fixture::config_for(&path.join("content"), &path.join("state")),
+        None,
+        Some(Box::new(PausingCoordinator {
+            stop_at_release: std::env::var(CRASH_PHASE)?.as_str() == "release",
+            ready: path.join("ready"),
+        })),
+    )?;
+    psc.clone().begin_connect(Route::Folder).await?;
+    psc.clone()
+        .complete_connect(ConnectResponse::Folder {
+            path: path.join("workspace").to_string_lossy().into_owned(),
+        })
+        .await?;
+    psc.sync_now(None, None).await?;
+    Err(std::io::Error::other("crash child finished without pausing").into())
+}
+
+#[tokio::test]
+async fn killed_folder_host_reopens_and_converges() -> Result<(), Box<dyn std::error::Error>> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let old = b"original text";
+    let next = b"edit on the device before its process is killed";
+    for phase in ["acquire", "release"] {
+        let fixture = Fixture::new()?;
+        let content = fixture.local.join("test.md");
+        let published = fixture.root.join("Sample/test.md");
+        fs::write(&content, old)?;
+        let open = || {
+            Psc::new(
+                fixture.config(),
+                None,
+                Some(Box::new(TestCoordinator(Arc::default()))),
+            )
+        };
+        let seed = open()?;
+        seed.clone().begin_connect(Route::Folder).await?;
+        seed.clone().complete_connect(fixture.response()).await?;
+        assert_eq!(seed.sync_now(None, None).await?.error, None);
+        assert_eq!(fs::read(&published)?, old);
+        fs::write(&content, next)?;
+
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["--exact", "folder_crash_child"])
+            .env(CRASH_WORKSPACE, fixture._scratch.path())
+            .env(CRASH_PHASE, phase)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let ready = fixture._scratch.path().join("ready");
+        while !ready.is_file() && Instant::now() < deadline {
+            if child.try_wait()?.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let killed = child.kill();
+        let status = child.wait()?;
+        assert!(ready.is_file(), "child never reached {phase}");
+        killed?;
+        assert!(!status.success(), "{phase}");
+        assert_eq!(fs::read(&content)?, next, "{phase}");
+        let before_retry = if phase == "release" {
+            next.as_slice()
+        } else {
+            old.as_slice()
+        };
+        assert_eq!(fs::read(&published)?, before_retry, "{phase}");
+
+        let reopened = open()?;
+        reopened.clone().begin_connect(Route::Folder).await?;
+        reopened
+            .clone()
+            .complete_connect(fixture.response())
+            .await?;
+        let retry = reopened.clone().sync_now(None, None).await?;
+        assert_eq!(retry.error, None, "{phase}");
+        assert_eq!(retry.uploaded, u64::from(phase == "acquire"), "{phase}");
+        assert_eq!(fs::read(&published)?, next, "{phase}");
+        assert_eq!(
+            fs::read_dir(fixture.root.join("Sample"))?.count(),
+            1,
+            "{phase}"
+        );
+        let settled = reopened.sync_now(None, None).await?;
+        assert_eq!(settled.error, None, "{phase}");
+        assert_eq!(
+            (settled.uploaded, settled.downloaded, settled.deleted),
+            (0, 0, 0),
+            "{phase}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn folder_soak_reconciles_many_images_and_sparse_edits()
+-> Result<(), Box<dyn std::error::Error>> {
+    const IMAGES: usize = 384;
+    const NOTES: usize = 128;
+    const ROUNDS: usize = 4;
+    const UPDATED: usize = 8;
+    let source = Fixture::new()?;
+    let receiver = Fixture::new()?;
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let open = |fixture: &Fixture| {
+        Psc::new(
+            fixture.config(),
+            None,
+            Some(Box::new(TestCoordinator(lease.clone()))),
+        )
+    };
+    let writer = open(&source)?;
+    let reader = open(&receiver)?;
+    for client in [&writer, &reader] {
+        client.clone().begin_connect(Route::Folder).await?;
+        client.clone().complete_connect(source.response()).await?;
+    }
+
+    fs::create_dir(source.local.join("images"))?;
+    fs::create_dir(source.local.join("notes"))?;
+    let png = include_bytes!("fixtures/commonplace-swatch.png");
+    for i in 0..IMAGES {
+        fs::write(source.local.join(format!("images/{i:04}.png")), png)?;
+    }
+    for i in 0..NOTES {
+        fs::write(
+            source.local.join(format!("notes/{i:04}.md")),
+            format!("# Note {i}\n"),
+        )?;
+    }
+
+    for round in 0..=ROUNDS {
+        if round > 0 {
+            for i in 0..UPDATED {
+                fs::write(
+                    source.local.join(format!("notes/{i:04}.md")),
+                    format!("# Note {i}\nEdit sequence {round}\n"),
+                )?;
+            }
+        }
+        let changes = if round == 0 { IMAGES + NOTES } else { UPDATED };
+        let uploaded = writer.clone().sync_now(None, None).await?;
+        let downloaded = reader.clone().sync_now(None, None).await?;
+        for report in [&uploaded, &downloaded] {
+            assert_eq!(report.error, None, "round {round}");
+            assert_eq!(report.deleted, 0, "round {round}");
+            assert!(report.conflicts.is_empty(), "round {round}");
+            assert!(report.unavailable_files.is_empty(), "round {round}");
+        }
+        assert_eq!(uploaded.uploaded, changes as u64, "round {round}");
+        assert_eq!(downloaded.downloaded, changes as u64, "round {round}");
+    }
+
+    for (directory, count) in [("images", IMAGES), ("notes", NOTES)] {
+        assert_eq!(fs::read_dir(receiver.local.join(directory))?.count(), count);
+        assert_eq!(
+            fs::read_dir(source.root.join("Sample").join(directory))?.count(),
+            count
+        );
+        for entry in fs::read_dir(source.local.join(directory))? {
+            let entry = entry?;
+            let relative = Path::new(directory).join(entry.file_name());
+            let expected = fs::read(entry.path())?;
+            assert_eq!(
+                fs::read(receiver.local.join(&relative))?,
+                expected,
+                "{relative:?}"
+            );
+            assert_eq!(
+                fs::read(source.root.join("Sample").join(&relative))?,
+                expected,
+                "{relative:?}"
+            );
+        }
+    }
+    for client in [writer, reader] {
+        let settled = client.sync_now(None, None).await?;
+        assert_eq!(settled.error, None);
+        assert_eq!(
+            (settled.uploaded, settled.downloaded, settled.deleted),
+            (0, 0, 0)
         );
     }
     Ok(())
