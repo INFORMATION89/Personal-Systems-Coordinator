@@ -26,7 +26,7 @@ B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarde
 
 B18 merged into main in [PR #48](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/48). The public `Psc` API exposes folder and GitHub connection, host credential and file coordination callbacks, guarded initialization and sync, cancellation and time budgets, metadata inspection, deletion approval, and lifecycle callbacks.
 
-B19 was reviewed and merged into the B18 feature branch in [PR #50](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/50). The integration branch brings the native macOS host, Swift package, and sample to main. Universal XCFramework packaging and XCTest passed. Signed Keychain and live GitHub testing remain open.
+B19 was reviewed and merged into the B18 feature branch in [PR #50](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/50). [PR #51](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/51) brings the native macOS host, Swift package, and sample to main. Universal XCFramework packaging and XCTest passed. Signed Keychain and live GitHub testing remain open.
 
 B20 is ready after the B18 merge. Build the Android AAR, native host services, and sample, then verify it on an emulator before physical-device confirmation.
 
