@@ -1,22 +1,21 @@
 # B14 GitHub verification
 
 The offline replay runs the real GitHub adapter against synthetic REST replies.
-It now covers 48 shared scenarios. A targeted interruption before GitHub creates
-the tree verifies that the retry publishes the staged conflict copy only once.
+It now covers 49 shared scenarios. An interruption before GitHub creates the tree
+verifies that the retry publishes the staged conflict copy only once, including
+when another writer takes the original candidate name.
 The snapshot tests verify that duplicate tree entries and incomplete subtrees
 cannot become a usable snapshot.
 
-## Known replay gap
+## Route-specific replay scope
 
-The shared conflict-name collision scenario expects exactly one preserved local
-copy and the winning writer's file. A simulated external write after an
-interrupted GitHub tree submission preserved both versions, but the next sync
-published an extra copy from the abandoned local candidate. The original
-scenario remains outside the GitHub replay until batch recovery can distinguish
-an abandoned candidate from a later user edit. The adapter also has no
-provider-issued listing cursor. The folder deletion-journal scenarios stay with
-the folder route, where the deletion and its record cannot be published as one
-Git commit.
+When a competing writer takes the first conflict name after a batch interruption,
+the retry restores the competing version under a local byte guard and publishes
+the staged edit at another name. Both versions survive without an extra copy.
+
+The GitHub adapter has no provider-issued listing cursor. Folder deletion-journal
+scenarios stay with the folder route, where the deletion and its record cannot
+be published as one Git commit.
 
 ## Dedicated live workspace
 

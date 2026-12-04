@@ -287,6 +287,10 @@ enum Operation {
         path: String,
         content: String,
     },
+    RemoteWrite {
+        path: String,
+        content: String,
+    },
     LocalDelete {
         device: String,
         path: String,
@@ -519,6 +523,17 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
             | Operation::ConfirmPendingDeletions { device }
             | Operation::ConnectRoute { device, .. }
             | Operation::CancelSync { device } => device,
+            Operation::RemoteWrite { path, content } => {
+                if !valid_path(path) {
+                    return Err(io::Error::other("invalid remote fixture path").into());
+                }
+                network
+                    .0
+                    .lock()
+                    .map_err(|_| io::Error::other("recorded state lock"))?
+                    .outside_write(format!("{CONTENT}{path}"), content.as_bytes().to_vec());
+                continue;
+            }
             Operation::AdvanceClock { days, seconds } => {
                 let delta = match (days, seconds) {
                     (Some(days), None) => SignedDuration::seconds(
@@ -708,8 +723,8 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
                 assert_eq!(&device.error, expect_error, "{}", fixture.id);
             }
             Operation::CancelSync { .. } => device.cancel.cancel(),
-            Operation::AdvanceClock { .. } => {
-                return Err(io::Error::other("clock step in device operations").into());
+            Operation::AdvanceClock { .. } | Operation::RemoteWrite { .. } => {
+                return Err(io::Error::other("global step in device operations").into());
             }
         }
     }
@@ -905,12 +920,6 @@ async fn replays_shared_scenarios_through_the_github_adapter()
             .transpose()?
             .unwrap_or_default();
         let id = envelope["id"].as_str().unwrap_or("unknown fixture");
-        // Published batch recovery and local copy-name collisions can currently
-        // preserve an extra or recently abandoned copy. This shared fixture
-        // expects a precise content map and needs a dedicated recovery fix.
-        if id == "conflict_copy_name_taken_on_retry" {
-            continue;
-        }
         let Some(plan) = FaultPlan::from_fixture(&faults) else {
             continue;
         };
@@ -924,7 +933,7 @@ async fn replays_shared_scenarios_through_the_github_adapter()
             injected += 1;
         }
     }
-    assert_eq!((ordinary, injected), (31, 17));
+    assert_eq!((ordinary, injected), (31, 18));
     eprintln!(
         "Replayed {ordinary} ordinary scenarios and {injected} fault-injection scenarios through the GitHub adapter."
     );
