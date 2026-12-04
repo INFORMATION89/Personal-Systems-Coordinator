@@ -163,6 +163,27 @@ async fn an_incomplete_subtree_cannot_become_a_snapshot() -> Result<(), Reposito
 }
 
 #[tokio::test]
+async fn duplicate_git_tree_entries_are_rejected_before_a_snapshot_is_used()
+-> Result<(), RepositoryError> {
+    let repository = selected()?;
+    let duplicate = json!({
+        "path": "notes/entry.md", "mode": "100644", "type": "blob", "sha": BLOB,
+    });
+    let network = Recorded::new(
+        start_snapshot().into_iter().chain([response(
+            &format!("/git/trees/{ROOT}?recursive=1"),
+            &json!({"sha": ROOT, "truncated": false, "tree": [duplicate.clone(), duplicate]})
+                .to_string(),
+        )]),
+    );
+    assert!(matches!(
+        repository.snapshot(&network).await,
+        Err(RepositoryError::Incomplete)
+    ));
+    network.complete()
+}
+
+#[tokio::test]
 async fn public_or_read_only_repositories_never_get_a_branch_read() -> Result<(), RepositoryError> {
     for body in [
         r#"{"id":1700,"private":false,"permissions":{"push":true}}"#,

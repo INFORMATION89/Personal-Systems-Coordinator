@@ -85,11 +85,6 @@ impl Replies {
             .path()
             .strip_prefix("/repos/sample-owner/sample-notes")
             .ok_or(RepositoryError::Configuration)?;
-        if let Some(fault) = &mut self.fault
-            && let Some(failure) = fault.on_request(request.method(), path)
-        {
-            return failure;
-        }
         let body: Value = request
             .body()
             .and_then(psc_transport::Body::as_bytes)
@@ -97,6 +92,11 @@ impl Replies {
             .transpose()
             .map_err(|_| RepositoryError::Incomplete)?
             .unwrap_or(Value::Null);
+        if let Some(fault) = &mut self.fault
+            && let Some(failure) = fault.on_request(request.method(), path, &body)
+        {
+            return failure;
+        }
         let mut status = StatusCode::OK;
         let result = match (request.method(), path) {
             (&Method::GET, "") => json!({"id":1700,"private":true,"permissions":{"push":true}}),
