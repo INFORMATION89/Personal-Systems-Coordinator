@@ -19,6 +19,7 @@ The intended model is permanently decentralized, local-first and provider-neutra
 - [Solstice integration](docs/INTEGRATION_SOLSTICE.md) — second client: small preference JSON.
 - [Decision register](docs/DECISIONS.md) — confirmed direction and unresolved choices.
 - [Architecture and design decisions](docs/ARCHITECTURE.md) — the approved design for PSC.
+- [App integration guide](docs/APP_INTEGRATION.md) — package setup, workspace connections, sync and compatibility.
 - [Task board](docs/TASK_BOARD.md) — assignments and current task status.
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md) — build steps and prerequisites through the first release.
 - [Future integrations](docs/FUTURE_INTEGRATIONS.md) — far-future context: Clock Pomodoro sync, the Solstice menubar app, Calendar ↔ Commonplace mentions.
