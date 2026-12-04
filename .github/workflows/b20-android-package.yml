@@ -1,0 +1,81 @@
+name: B20 Android package
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/b20-android-package.yml'
+      - 'bindings/android/**'
+      - 'crates/**'
+      - 'Cargo.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: b20-android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android AAR and emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GRADLE_VERSION: '9.4.1'
+      GRADLE_SHA256: '2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb'
+      NDK_VERSION: '28.2.13676358'
+      EMULATOR_IMAGE: 'system-images;android-36;google_apis;x86_64'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Android toolchain and pinned Gradle
+        shell: bash
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install --version 4.1.2 --locked cargo-ndk
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' "ndk;$NDK_VERSION" emulator "$EMULATOR_IMAGE"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/gradle.zip" \
+            "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+          printf '%s  %s\n' "$GRADLE_SHA256" "$RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP/gradle"
+          echo "$RUNNER_TEMP/gradle/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
+      - name: Build public Android assets
+        shell: bash
+        run: |
+          bindings/android/build-native.sh "$RUNNER_TEMP/psc-native"
+          gradle -p bindings/android --no-daemon -PpscNativeDir="$RUNNER_TEMP/psc-native" \
+            :library:assembleRelease :sample:assembleDebug :sample:assembleDebugAndroidTest
+          aar=bindings/android/library/build/outputs/aar/library-release.aar
+          unzip -Z1 "$aar" > "$RUNNER_TEMP/aar-files"
+          grep -Fx 'jni/arm64-v8a/libpsc_ffi.so' "$RUNNER_TEMP/aar-files"
+          grep -Fx 'jni/x86_64/libpsc_ffi.so' "$RUNNER_TEMP/aar-files"
+      - name: Test the Android host on an emulator
+        shell: bash
+        run: |
+          sudo chmod a+rw /dev/kvm
+          echo no | avdmanager create avd --name psc-api36 --package "$EMULATOR_IMAGE"
+          "$ANDROID_HOME/emulator/emulator" -avd psc-api36 -no-window -no-audio \
+            -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            adb emu kill >/dev/null 2>&1 || kill "$emulator_pid" 2>/dev/null || true
+            tail -75 "$RUNNER_TEMP/emulator.log"
+          }
+          trap cleanup EXIT
+          timeout 240 adb wait-for-device
+          for attempt in {1..90}; do
+            [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          gradle -p bindings/android --no-daemon -PpscNativeDir="$RUNNER_TEMP/psc-native" \
+            :sample:connectedDebugAndroidTest
+      - name: Attach the verified AAR
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: psc-android-aar
+          path: bindings/android/library/build/outputs/aar/library-release.aar
+          if-no-files-found: error
