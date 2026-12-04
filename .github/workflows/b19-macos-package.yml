@@ -1,0 +1,31 @@
+name: B19 macOS package
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/b19-macos-package.yml'
+      - 'bindings/macos/**'
+      - 'crates/psc-ffi/**'
+      - 'Cargo.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: b19-macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Universal XCFramework and Swift package
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: bindings/macos/build-package.sh "$RUNNER_TEMP/psc-swift"
+      - run: swift test --package-path "$RUNNER_TEMP/psc-swift"
+      - run: swift build --package-path "$RUNNER_TEMP/psc-swift" --product PSCSample
