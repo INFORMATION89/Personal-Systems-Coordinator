@@ -111,6 +111,9 @@ class AndroidHostTest {
                     File(folder.local, "sample.md").readText(),
                     File(folder.workspace, "Sample/sample.md").readText(),
                 )
+                val app = folder.psc.listApps().single()
+                assertEquals("psc-sample", app.appId)
+                assertEquals("Sample", app.folder)
             }
         }
     }

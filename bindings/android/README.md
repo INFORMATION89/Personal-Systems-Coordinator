@@ -46,4 +46,6 @@ acceptance step.
   or multiprocess workers.
 - For folder mode, select **Connect sample folder**, write a note, then sync now
   or queue a WorkManager run. The sample's GitHub route can connect to an
-  initialized private repository after device approval.
+  initialized private repository after device approval. Both platform samples
+  register the same app ID and content folder. Select the same repository and
+  branch in each to sync the sample files across macOS and Android.

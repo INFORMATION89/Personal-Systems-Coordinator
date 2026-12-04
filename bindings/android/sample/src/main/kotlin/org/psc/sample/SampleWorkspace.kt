@@ -22,7 +22,8 @@ internal class SampleWorkspace(
     private val coordinator = ManagedFileCoordinator(listOf(local, state, workspace))
     val psc = Psc(
         config = Config(
-            appId = "psc-android-sample", appDisplayName = "PSC Android Sample",
+            // Match the macOS sample so both can join the same GitHub workspace.
+            appId = "psc-sample", appDisplayName = "PSC Sample",
             appFolderName = "Sample", appFormat = 1u, appVersion = "0.1.0",
             deviceLabel = android.os.Build.MODEL.ifBlank { "Android" },
             localFolder = local.path, dataDir = state.path,
