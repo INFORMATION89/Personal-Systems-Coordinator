@@ -1,0 +1,29 @@
+// Apply the release inventory tool without adding it to the Android build.
+import org.cyclonedx.gradle.CyclonedxPlugin
+
+initscript {
+    repositories {
+        gradlePluginPortal()
+    }
+    dependencies {
+        classpath 'org.cyclonedx.bom:org.cyclonedx.bom.gradle.plugin:3.6.1'
+    }
+}
+
+def runtimeConfigurations = [
+    ':library': 'releaseRuntimeClasspath',
+    ':sample': 'debugRuntimeClasspath'
+]
+
+gradle.beforeProject { project ->
+    def configuration = runtimeConfigurations[project.path]
+    if (configuration != null) {
+        def releaseVersion = project.providers.gradleProperty('pscReleaseVersion').get()
+        project.apply plugin: CyclonedxPlugin
+        project.tasks.named('cyclonedxDirectBom') {
+            includeConfigs = [configuration]
+            componentName = "psc-android-${project.name}"
+            componentVersion = releaseVersion
+        }
+    }
+}

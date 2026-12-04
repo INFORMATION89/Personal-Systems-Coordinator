@@ -59,4 +59,10 @@
 | B19 | macOS Swift package, native host services and sample | S (Codex, owner-authorized) | Done | Mac host integration reached main in #51. Universal packaging and XCTest passed. Signed Keychain and live GitHub checks remain open. | #50, #51 |
 | B20 | Android AAR, native host services and sample | S (Codex, owner-authorized) | In review | Android packaging, Keystore, Custom Tabs, and WorkManager sample are implemented. Three arm64 API 36 emulator tests passed locally. x86_64 emulator CI and the phone check are tracked separately. | #52 |
 
+### Release preparation
+
+| Step | Task | Tier | Status | Waiting for | PR |
+|---|---|---|---|---|---|
+| B26 | Release notes, dependency inventories and notices | C (preparation portion) | In review | Candidate materials are staged for review. Final license bundle, signed device evidence, provider approvals and publication remain release gates. | — |
+
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
