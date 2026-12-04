@@ -32,6 +32,17 @@ cmp expected.lock Cargo.lock
 for target in "${targets[@]}"; do
     report="psc-ffi_$target.cdx.json"
     test -s "crates/psc-ffi/$report"
-    cp "crates/psc-ffi/$report" "$output/"
+    python3 - "crates/psc-ffi/$report" "$output/$report" "$revision" <<'PY'
+from pathlib import Path
+import sys
+
+source, destination, revision = sys.argv[1:]
+build_path = "path+" + Path.cwd().as_uri() + "/"
+report = Path(source).read_text(encoding="utf-8")
+report = report.replace(build_path, "psc-source:" + revision + "/")
+if "path+file://" in report:
+    raise SystemExit("An absolute source path remains in the inventory.")
+Path(destination).write_text(report, encoding="utf-8")
+PY
 done
 printf '%s\n' "$revision" > "$output/psc-source-revision.txt"

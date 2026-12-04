@@ -35,8 +35,9 @@ release/rust-sbom.sh HEAD /path/to/new/psc-native-sboms
 
 The script archives the selected commit into a temporary directory. It checks
 that the committed Cargo lockfile stays unchanged and writes one CycloneDX 1.6
-JSON inventory per macOS and Android architecture. It also records the source
-revision. Cargo reports the resolved dependency graph, including package
+JSON inventory per macOS and Android architecture. It uses Python 3 to replace
+temporary checkout paths with stable source revision references throughout
+each inventory. Cargo reports the resolved dependency graph, including package
 relationships needed for source builds.
 
 Use the same Gradle toolchain and native output as the Android build, and replace
