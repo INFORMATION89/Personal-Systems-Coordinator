@@ -66,3 +66,4 @@ The remaining build steps are listed in the [implementation plan](IMPLEMENTATION
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
 | B23 | Two-device Commonplace-shaped acceptance | C (automated portion) | In review | Offline folder convergence test and [physical-device protocol](B23_ACCEPTANCE.md). Mac and Android phone acceptance through the dedicated GitHub repository remains open. | #54 |
+| B24 | Process restart, bounded scale and version 1 upgrades | C (automated portion) | In review | [Recovery coverage](B24_RECOVERY_TESTS.md) adds host kills, a 512-file workload and migration with pending deletions. Longer randomized runs and platform measurements remain open. | — |
