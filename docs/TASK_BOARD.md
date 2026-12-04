@@ -60,3 +60,9 @@
 | B20 | Android AAR, native host services and sample | S | Ready | B18 merged. Emulator tests are part of the implementation. Physical-device confirmation remains separate. | — |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
+
+### App integration
+
+| Step | Task | Tier | Status | Waiting for | PR |
+|---|---|---|---|---|---|
+| B22 | App integration guide and compatibility policy | C | In review | The guide follows the public binding. The proposed stable package policy needs owner review before publication. | #53 |

@@ -41,8 +41,8 @@ paths get `guard_unavailable` before any sync writes.
 `sync_now` returns a structured report with operation counts and any failure.
 The optional time budget is in milliseconds. Cancellation stops at a safe
 engine boundary. Retain a subscription to receive start and finish events and
-read the latest report from `status`. Native coordinators, secure stores and
-packages are B19/B20 work.
+read the latest report from `status`. The [app integration guide](../../docs/APP_INTEGRATION.md)
+covers native packages, coordinators, secure stores and user-facing sync behavior.
 
 ## Generate Swift and Kotlin
 
