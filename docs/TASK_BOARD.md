@@ -60,4 +60,10 @@
 | B20 | Android AAR, native host services and sample | S (Codex, owner-authorized) | In review | Android packaging, Keystore, Custom Tabs, and WorkManager sample are implemented. Three arm64 API 36 emulator tests passed locally. x86_64 emulator CI and the phone check are tracked separately. | #52 |
 | B23 | Two-device Commonplace-shaped acceptance | C (automated portion) | In review | Offline folder convergence test and [physical-device protocol](B23_ACCEPTANCE.md). Mac and Android phone acceptance through the dedicated GitHub repository remains open. | #54 |
 
+### Release preparation
+
+| Step | Task | Tier | Status | Waiting for | PR |
+|---|---|---|---|---|---|
+| B26 | Release notes, dependency inventories and notices | C (preparation portion) | In review | Candidate materials are staged for review. Final license bundle, signed device evidence, provider approvals and publication remain release gates. | #56 |
+
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
