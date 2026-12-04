@@ -65,7 +65,7 @@
 
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
-| B26 | Release notes, dependency inventories and notices | C (preparation portion) | In review | Candidate materials are staged for review. Final license bundle, signed device evidence, provider approvals and publication remain release gates. | #56 |
+| B26 | Release notes, dependency inventories and notices | C (preparation portion) | In review | Release notes and dependency inventory tooling merged in #52. CI review bundles add the tested SDKs, draft notes, source revision, SBOMs and checksums. Final dependency notices, signed device evidence and release approvals remain open. | #56 |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
 
@@ -73,4 +73,4 @@ The remaining build steps are listed in the [implementation plan](IMPLEMENTATION
 
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
-| B22 | App integration guide and compatibility policy | C | In review | The guide follows the public binding. The proposed stable package policy needs owner review before publication. | #53 |
+| B22 | App integration guide and compatibility policy | C | Done | The guide merged in #53. The proposed stable package policy needs owner approval before publication. | #53 |

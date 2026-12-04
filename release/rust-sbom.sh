@@ -2,10 +2,16 @@
 # Generate target-specific CycloneDX inventories from a committed PSC revision.
 set -euo pipefail
 
-if [[ $# != 2 ]]; then
-    echo "Usage: $0 <revision> <new-output-directory>" >&2
+if [[ $# -lt 2 || $# -gt 3 ]]; then
+    echo "Usage: $0 <revision> <new-output-directory> [macos|android]" >&2
     exit 2
 fi
+case "${3:-all}" in
+    macos) targets=(aarch64-apple-darwin x86_64-apple-darwin) ;;
+    android) targets=(aarch64-linux-android x86_64-linux-android) ;;
+    all) targets=(aarch64-apple-darwin x86_64-apple-darwin aarch64-linux-android x86_64-linux-android) ;;
+    *) echo "Choose macos or android as the SBOM platform." >&2; exit 2 ;;
+esac
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 revision="$(git -C "$repo" rev-parse --verify "$1^{commit}")"
 if [[ -e "$2" ]]; then
@@ -23,7 +29,6 @@ cp Cargo.lock expected.lock
 export CARGO_NET_OFFLINE=true
 export SOURCE_DATE_EPOCH="$(git -C "$repo" show -s --format=%ct "$revision")"
 
-targets=(aarch64-apple-darwin x86_64-apple-darwin aarch64-linux-android x86_64-linux-android)
 for target in "${targets[@]}"; do
     cargo cyclonedx --manifest-path crates/psc-ffi/Cargo.toml --format json \
         --spec-version 1.6 --no-build-deps --target "$target" --target-in-filename
