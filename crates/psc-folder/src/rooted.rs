@@ -187,11 +187,26 @@ impl Rooted {
         bytes: &[u8],
         replace: bool,
     ) -> Result<String, AdapterError> {
+        self.publish_from(self, path, scratch, bytes, replace)
+    }
+
+    pub(crate) fn same_device(&self, other: &Self) -> Result<bool, AdapterError> {
+        Ok(fstat(&self.root).map_err(errno)?.st_dev == fstat(&other.root).map_err(errno)?.st_dev)
+    }
+
+    pub(crate) fn publish_from(
+        &self,
+        staging: &Self,
+        path: &str,
+        scratch: &str,
+        bytes: &[u8],
+        replace: bool,
+    ) -> Result<String, AdapterError> {
         let (directory, name) = split_path(path)?;
         let dest = self
             .directory(directory, true)?
             .ok_or(AdapterError::Storage)?;
-        let scratch = self
+        let scratch = staging
             .directory(scratch, true)?
             .ok_or(AdapterError::Storage)?;
         let mut temporary = Scratch::create(&scratch)?;
@@ -225,12 +240,22 @@ impl Rooted {
         to: &str,
         expected: &str,
     ) -> Result<(), AdapterError> {
+        self.move_guarded_to(self, from, to, expected)
+    }
+
+    pub(crate) fn move_guarded_to(
+        &self,
+        staging: &Self,
+        from: &str,
+        to: &str,
+        expected: &str,
+    ) -> Result<(), AdapterError> {
         let (source_dir, source_name) = split_path(from)?;
         let (destination_dir, destination_name) = split_path(to)?;
         let source = self
             .directory(source_dir, false)?
             .ok_or(AdapterError::PreconditionFailed)?;
-        let destination = self
+        let destination = staging
             .directory(destination_dir, true)?
             .ok_or(AdapterError::Storage)?;
         let current = stat(&source, source_name)?.ok_or(AdapterError::PreconditionFailed)?;

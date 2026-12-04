@@ -8,7 +8,7 @@ use std::path::Path;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use psc_state::IndexEntry;
-use rustix::fd::BorrowedFd;
+use rustix::fd::{AsFd, BorrowedFd};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, open, openat, statat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
@@ -191,6 +191,32 @@ pub fn scan_local(
 struct Directory {
     path: String,
     entries: Dir,
+}
+
+/// Read the index entry of one eligible app-relative file without following symlinks.
+pub fn index_local_path(
+    root: &Path,
+    path: &str,
+    settings: &Settings,
+) -> Result<IndexEntry, ScanError> {
+    if !ScanPolicy::new(settings)?.accepts(path) {
+        return Err(ScanError::SourceChanged);
+    }
+    let mut parent = open(root, DIRECTORY_FLAGS | OFlags::NOFOLLOW, Mode::empty())?;
+    let mut components = path.split('/').peekable();
+    while let Some(name) = components.next() {
+        if components.peek().is_none() {
+            let stat = statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            return index_file(parent.as_fd(), name, stat, None);
+        }
+        parent = openat(
+            &parent,
+            name,
+            DIRECTORY_FLAGS | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )?;
+    }
+    Err(ScanError::SourceChanged)
 }
 
 pub(crate) struct ScanPolicy<'a> {

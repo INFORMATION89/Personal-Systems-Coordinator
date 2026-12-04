@@ -31,6 +31,46 @@ pub struct AppProfile<'a> {
     pub platform: &'a str,
 }
 
+/// Validated shared workspace records from one read-only observation.
+pub struct WorkspaceCatalog {
+    /// Workspace identity and format.
+    pub workspace: WorkspaceMetadata,
+    /// Registered apps, in app ID order.
+    pub apps: Vec<AppRegistryEntry>,
+    /// Recorded device status for the requested app.
+    pub devices: Vec<DeviceStatus>,
+}
+
+/// Read an existing workspace catalog, rejecting a replaced workspace.
+pub fn read_workspace_catalog(
+    metadata: &MetadataSnapshot,
+    settings: &Settings,
+    workspace_id: &str,
+    app_id: &str,
+) -> Result<WorkspaceCatalog, SyncError> {
+    let catalog = Catalog::load(metadata, settings)?;
+    let workspace = catalog
+        .workspace
+        .filter(|workspace| workspace.workspace_id == workspace_id)
+        .ok_or_else(|| corrupt(&workspace_path(settings)))?;
+    let devices = catalog
+        .devices
+        .into_iter()
+        .filter_map(|(path, device)| match classify_path(&path, settings) {
+            Some(RecordKind::Device {
+                app_id: recorded_app,
+                ..
+            }) if recorded_app == app_id => Some(device),
+            _ => None,
+        })
+        .collect();
+    Ok(WorkspaceCatalog {
+        workspace,
+        apps: catalog.apps.into_values().collect(),
+        devices,
+    })
+}
+
 /// Verify an initialized workspace and the app's intended folder without writing remotely.
 pub fn connect_workspace(
     metadata: &MetadataSnapshot,
@@ -325,7 +365,7 @@ impl Catalog {
                     }
                     catalog.apps.insert(app_id.into(), app);
                 }
-                RecordKind::Device(device_id) => {
+                RecordKind::Device { id: device_id, .. } => {
                     let device: DeviceStatus = decode(path, bytes)?;
                     if device.device_id != device_id
                         || device.label.is_empty()
@@ -358,7 +398,7 @@ impl Catalog {
 enum RecordKind<'a> {
     Workspace,
     App(&'a str),
-    Device(&'a str),
+    Device { id: &'a str, app_id: &'a str },
 }
 
 fn classify_path<'a>(path: &'a str, settings: &Settings) -> Option<RecordKind<'a>> {
@@ -378,8 +418,8 @@ fn classify_path<'a>(path: &'a str, settings: &Settings) -> Option<RecordKind<'a
             Some(RecordKind::App(app))
         }
         (Some(DEVICES_DIRECTORY), Some(device), Some(name), None) if valid_uuid(device) => {
-            name.strip_suffix(".json").filter(|app| valid_app_id(app))?;
-            Some(RecordKind::Device(device))
+            let app_id = name.strip_suffix(".json").filter(|app| valid_app_id(app))?;
+            Some(RecordKind::Device { id: device, app_id })
         }
         _ => None,
     }
