@@ -2,7 +2,7 @@ import Foundation
 import PSC
 import XCTest
 
-final class HostTests: XCTestCase {
+final class HostTests: XCTestCase, @unchecked Sendable {
     func testManagedCoordinatorRejectsUnregisteredDirectoriesAndReleasesItsLease() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
