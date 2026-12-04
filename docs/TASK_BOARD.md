@@ -63,6 +63,6 @@
 
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
-| B26 | Release notes, dependency inventories and notices | C (preparation portion) | In review | Candidate materials are staged for review. Final license bundle, signed device evidence, provider approvals and publication remain release gates. | — |
+| B26 | Release notes, dependency inventories and notices | C (preparation portion) | In review | Candidate materials are staged for review. Final license bundle, signed device evidence, provider approvals and publication remain release gates. | #56 |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
