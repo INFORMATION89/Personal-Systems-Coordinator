@@ -41,10 +41,10 @@ struct Fault {
     concurrent_content: Option<String>,
 }
 
-#[derive(Clone, Copy)]
 enum WireBoundary {
     Listing,
     Publication,
+    ConflictTree(String),
 }
 
 pub(super) struct WireFault {
@@ -58,10 +58,20 @@ impl WireFault {
         &mut self,
         method: &Method,
         path: &str,
+        body: &Value,
     ) -> Option<Result<(StatusCode, Value), RepositoryError>> {
-        let matches = match self.boundary {
+        let matches = match &self.boundary {
             WireBoundary::Listing => method == Method::GET && path.starts_with("/git/trees/"),
             WireBoundary::Publication => method == Method::PATCH && path.starts_with("/git/refs/"),
+            WireBoundary::ConflictTree(wanted) => {
+                method == Method::POST
+                    && path == "/git/trees"
+                    && body["tree"].as_array().is_some_and(|entries| {
+                        entries
+                            .iter()
+                            .any(|entry| entry["path"].as_str() == Some(wanted.as_str()))
+                    })
+            }
         };
         if !matches || self.remaining == 0 {
             return None;
@@ -146,11 +156,19 @@ impl FaultPlan {
                 None
             };
         };
-        if fault.path.is_some() {
-            return None;
-        }
         let count = fault.occurrence.unwrap_or(1);
         let mut plan = Self::default();
+        if let Some(path) = &fault.path {
+            if fault.on_action != "put" || fault.fault != "crash_process" {
+                return None;
+            }
+            plan.wire = Some(WireFault {
+                boundary: WireBoundary::ConflictTree(format!("{CONTENT}{path}")),
+                remaining: count,
+                error: RepositoryError::Transport(HttpError::Failed),
+            });
+            return Some(plan);
+        }
         let (boundary, error) = match (fault.on_action.as_str(), fault.fault.as_str()) {
             ("checkpoint", "crash_process") => {
                 plan.checkpoint = Some(count);
@@ -266,6 +284,10 @@ enum Operation {
     },
     LocalWrite {
         device: String,
+        path: String,
+        content: String,
+    },
+    RemoteWrite {
         path: String,
         content: String,
     },
@@ -501,6 +523,17 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
             | Operation::ConfirmPendingDeletions { device }
             | Operation::ConnectRoute { device, .. }
             | Operation::CancelSync { device } => device,
+            Operation::RemoteWrite { path, content } => {
+                if !valid_path(path) {
+                    return Err(io::Error::other("invalid remote fixture path").into());
+                }
+                network
+                    .0
+                    .lock()
+                    .map_err(|_| io::Error::other("recorded state lock"))?
+                    .outside_write(format!("{CONTENT}{path}"), content.as_bytes().to_vec());
+                continue;
+            }
             Operation::AdvanceClock { days, seconds } => {
                 let delta = match (days, seconds) {
                     (Some(days), None) => SignedDuration::seconds(
@@ -538,12 +571,17 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
                 };
                 let mut adapter = Batch::new(&repository, &network, replay_config())?;
                 let before = device.state.snapshot()?;
-                let prior_tip = network
-                    .0
-                    .lock()
-                    .map_err(|_| io::Error::other("recorded state lock"))?
-                    .tip
-                    .clone();
+                let (prior_tip, tree_fault_pending) = {
+                    let remote = network
+                        .0
+                        .lock()
+                        .map_err(|_| io::Error::other("recorded state lock"))?;
+                    let tree_fault_pending = remote.fault.as_ref().is_some_and(|fault| {
+                        matches!(&fault.boundary, WireBoundary::ConflictTree(_))
+                            && fault.remaining != 0
+                    });
+                    (remote.tip.clone(), tree_fault_pending)
+                };
                 let options = SyncOptions {
                     device: ConflictContext {
                         device_label: &initial.label,
@@ -590,8 +628,18 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
                         .map(|_| ())
                 };
                 device.cancel = CancellationToken::default();
-                let interrupted =
-                    matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted)));
+                let interrupted_at_tree = tree_fault_pending
+                    && result.as_ref().is_err_and(|error| {
+                        matches!(error, SyncError::Adapter(AdapterError::Storage))
+                            && network.0.lock().is_ok_and(|remote| {
+                                remote.fault.as_ref().is_some_and(|fault| {
+                                    matches!(&fault.boundary, WireBoundary::ConflictTree(_))
+                                        && fault.remaining == 0
+                                })
+                            })
+                    });
+                let interrupted = interrupted_at_tree
+                    || matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted)));
                 if interrupted {
                     device.state = StateStore::open(
                         &device.database,
@@ -675,8 +723,8 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
                 assert_eq!(&device.error, expect_error, "{}", fixture.id);
             }
             Operation::CancelSync { .. } => device.cancel.cancel(),
-            Operation::AdvanceClock { .. } => {
-                return Err(io::Error::other("clock step in device operations").into());
+            Operation::AdvanceClock { .. } | Operation::RemoteWrite { .. } => {
+                return Err(io::Error::other("global step in device operations").into());
             }
         }
     }
@@ -871,11 +919,11 @@ async fn replays_shared_scenarios_through_the_github_adapter()
             .map(serde_json::from_value)
             .transpose()?
             .unwrap_or_default();
+        let id = envelope["id"].as_str().unwrap_or("unknown fixture");
         let Some(plan) = FaultPlan::from_fixture(&faults) else {
             continue;
         };
         let fixture = serde_json::from_slice(&source)?;
-        let id = envelope["id"].as_str().unwrap_or("unknown fixture");
         replay(fixture, plan)
             .await
             .map_err(|error| io::Error::other(format!("{id}: {error}")))?;
@@ -885,7 +933,7 @@ async fn replays_shared_scenarios_through_the_github_adapter()
             injected += 1;
         }
     }
-    assert!(ordinary > 0 && injected > 0);
+    assert_eq!((ordinary, injected), (31, 18));
     eprintln!(
         "Replayed {ordinary} ordinary scenarios and {injected} fault-injection scenarios through the GitHub adapter."
     );

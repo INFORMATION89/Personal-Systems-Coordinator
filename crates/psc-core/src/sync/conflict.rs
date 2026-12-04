@@ -171,19 +171,23 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
         let mut retries = self.settings.max_retries;
         let copy_revision = loop {
             self.check()?;
-            if self
-                .local
-                .read(&entry.copy_path)?
-                .is_some_and(|existing| content_hash(&existing) != entry.content_hash)
+            let existing = self.local.read(&entry.copy_path)?;
+            if existing
+                .as_ref()
+                .is_some_and(|bytes| content_hash(bytes) != entry.content_hash)
             {
                 self.choose_another_name(entry)?;
                 continue;
             }
+            let has_staged_local_copy = self.batch.is_some() && existing.is_some();
             let revision = match self.remote.get(&entry.copy_path).await? {
                 Some(existing) if content_hash(&existing.bytes) == entry.content_hash => {
                     existing.revision
                 }
-                Some(_) => {
+                Some(remote) => {
+                    if has_staged_local_copy {
+                        self.restore_occupied_copy(entry, remote).await?;
+                    }
                     self.choose_another_name(entry)?;
                     continue;
                 }
@@ -205,7 +209,10 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                                 {
                                     existing.revision
                                 }
-                                Some(_) => {
+                                Some(remote) => {
+                                    if has_staged_local_copy {
+                                        self.restore_occupied_copy(entry, remote).await?;
+                                    }
                                     self.choose_another_name(entry)?;
                                     continue;
                                 }
@@ -255,6 +262,23 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                 .finish_conflict_copy(entry, Some(&copy_revision))?;
         }
         Ok(original)
+    }
+
+    async fn restore_occupied_copy(
+        &mut self,
+        entry: &ConflictCopy,
+        remote: psc_adapter::StoredFile,
+    ) -> Result<(), SyncError> {
+        // A rejected batch can leave this attempt's copy installed locally. The outgoing
+        // bytes are still in SQLite. Restore the winner under the byte guard before
+        // reserving another name, so a restart cannot mistake the old copy for a new edit.
+        self.download(
+            &entry.copy_path,
+            Some(&entry.content_hash),
+            ObservedRemote::from(remote),
+        )
+        .await?;
+        Ok(())
     }
 
     async fn install_copy(

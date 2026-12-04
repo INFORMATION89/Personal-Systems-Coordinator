@@ -40,6 +40,7 @@ struct Replies {
     blobs: BTreeMap<String, Vec<u8>>,
     tree: Vec<Value>,
     commits: u32,
+    outside_commits: u32,
     uploaded_blobs: u32,
     ref_updates: u32,
     cancel_on_publish: Option<CancellationToken>,
@@ -70,6 +71,7 @@ impl Replies {
             blobs,
             tree: Vec::new(),
             commits: 0,
+            outside_commits: 0,
             uploaded_blobs: 0,
             ref_updates: 0,
             cancel_on_publish: None,
@@ -79,17 +81,20 @@ impl Replies {
         }
     }
 
+    fn outside_write(&mut self, path: String, bytes: Vec<u8>) {
+        self.blobs.insert(blob_id(&bytes), bytes.clone());
+        self.files.insert(path, bytes);
+        self.outside_commits += 1;
+        self.tip = format!("{:040x}", u64::from(self.outside_commits) + 3000);
+        self.root = format!("{:040x}", u64::from(self.outside_commits) + 4000);
+    }
+
     fn reply(&mut self, request: Request) -> Result<(StatusCode, Value), RepositoryError> {
         let path = request
             .url()
             .path()
             .strip_prefix("/repos/sample-owner/sample-notes")
             .ok_or(RepositoryError::Configuration)?;
-        if let Some(fault) = &mut self.fault
-            && let Some(failure) = fault.on_request(request.method(), path)
-        {
-            return failure;
-        }
         let body: Value = request
             .body()
             .and_then(psc_transport::Body::as_bytes)
@@ -97,6 +102,11 @@ impl Replies {
             .transpose()
             .map_err(|_| RepositoryError::Incomplete)?
             .unwrap_or(Value::Null);
+        if let Some(fault) = &mut self.fault
+            && let Some(failure) = fault.on_request(request.method(), path, &body)
+        {
+            return failure;
+        }
         let mut status = StatusCode::OK;
         let result = match (request.method(), path) {
             (&Method::GET, "") => json!({"id":1700,"private":true,"permissions":{"push":true}}),
