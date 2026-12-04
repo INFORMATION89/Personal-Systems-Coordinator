@@ -35,7 +35,11 @@ jobs:
         run: |
           rustup target add aarch64-linux-android x86_64-linux-android
           cargo install --version 4.1.2 --locked cargo-ndk
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' "ndk;$NDK_VERSION" emulator "$EMULATOR_IMAGE"
+          android_tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$android_tools/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0' \
+            "ndk;$NDK_VERSION" emulator "$EMULATOR_IMAGE"
+          printf '%s\n' "$android_tools" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/gradle.zip" \
             "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
           printf '%s  %s\n' "$GRADLE_SHA256" "$RUNNER_TEMP/gradle.zip" | sha256sum --check
