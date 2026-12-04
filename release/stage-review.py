@@ -11,6 +11,8 @@ import tarfile
 from tempfile import TemporaryDirectory
 import tomllib
 
+from rust_notices import collect_rust_notices
+
 
 REPO = Path(__file__).resolve().parent.parent
 TARGETS = {
@@ -32,15 +34,20 @@ def check_inventory(path, name, version, *, revision=None, target=None):
             raise ValueError(f"{path.name} describes an unexpected Rust target")
         if not component["bom-ref"].startswith(f"psc-source:{revision}/"):
             raise ValueError(f"{path.name} describes an unexpected source revision")
+    return inventory
 
 
 def stage(args, revision, version, root):
     inventory_dir = root / "sbom"
     inventory_dir.mkdir()
+    native_inventories = {}
     for target in TARGETS[args.platform]:
         path = args.sboms / f"psc-ffi_{target}.cdx.json"
-        check_inventory(path, "psc-ffi", version, revision=revision, target=target)
+        native_inventories[target] = check_inventory(
+            path, "psc-ffi", version, revision=revision, target=target
+        )
         shutil.copyfile(path, inventory_dir / path.name)
+    collect_rust_notices(native_inventories, revision, REPO, root / "licenses/rust")
 
     if args.platform == "macos":
         package = root / "swift-package"
@@ -103,7 +110,7 @@ def main():
                 f"{checksum}  {path.name}\n", encoding="utf-8"
             )
             bundle.rename(args.output)
-    except (KeyError, OSError, ValueError) as error:
+    except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Could not stage the review package: {error}\n")
 
 
