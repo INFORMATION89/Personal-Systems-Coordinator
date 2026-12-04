@@ -28,7 +28,7 @@ B18 merged into main in [PR #48](https://github.com/INFORMATION89/Personal-Syste
 
 B19's reviewed native macOS host, Swift package, and sample reached main in [PR #51](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/51). Universal XCFramework packaging and XCTest passed. Signed Keychain and live GitHub testing remain open.
 
-B20 has an [Android AAR and host sample](bindings/android/README.md) with emulator coverage for Keystore and folder sync through WorkManager. The arm64 phone check and live GitHub test are separate.
+[B20 PR #52](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/52) adds the [Android AAR and host sample](bindings/android/README.md). Three tests passed on the arm64 API 36 emulator, covering Keystore, file coordination and folder sync through WorkManager. The arm64 phone check and live GitHub sign-in still need the dedicated test setup.
 
 B14 still needs live validation on the dedicated GitHub test repository. B11 still needs safe host coordination for folder initialization and guarded sync in ordinary shared folders.
 

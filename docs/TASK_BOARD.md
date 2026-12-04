@@ -57,6 +57,6 @@
 | B17 | CLI route binding, connect and disconnect | S (Codex, owner-authorized) | Done | Route guard and CLI commands merged. Offline checks cover route mismatch and pending recovery. Live GitHub validation remains under B14. | #42, #43, #46 |
 | B18 | Public Rust API and UniFFI bindings | S (Codex, owner-authorized) | Done | Connections, guarded workspace initialization and sync, cancellation, budgets, callbacks, and structured reports have offline tests. Native host coordination and packaging follow in B19/B20. Live GitHub validation remains under B14. | #48 |
 | B19 | macOS Swift package, native host services and sample | S (Codex, owner-authorized) | Done | Mac host integration reached main in #51. Universal packaging and XCTest passed. Signed Keychain and live GitHub checks remain open. | #50, #51 |
-| B20 | Android AAR, native host services and sample | S (Codex, owner-authorized) | In review | Android packaging, Keystore, Custom Tabs, and WorkManager sample are implemented. Emulator CI and physical-device confirmation track platform verification. | — |
+| B20 | Android AAR, native host services and sample | S (Codex, owner-authorized) | In review | Android packaging, Keystore, Custom Tabs, and WorkManager sample are implemented. Three arm64 API 36 emulator tests passed locally. x86_64 emulator CI and the phone check are tracked separately. | #52 |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
