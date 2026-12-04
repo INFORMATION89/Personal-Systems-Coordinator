@@ -65,4 +65,4 @@ The remaining build steps are listed in the [implementation plan](IMPLEMENTATION
 
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
-| B22 | App integration guide and compatibility policy | C | In review | The guide follows the public binding. The proposed stable package policy needs owner review before publication. | — |
+| B22 | App integration guide and compatibility policy | C | In review | The guide follows the public binding. The proposed stable package policy needs owner review before publication. | #53 |
