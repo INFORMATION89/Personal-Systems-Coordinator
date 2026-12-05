@@ -404,7 +404,10 @@
       "scope": "compile",
       "pom": "https://repo.maven.apache.org/maven2/com/google/guava/listenablefuture/1.0/listenablefuture-1.0.pom",
       "pom_sha256": "53873caf26bc1ed8a567ea6c939ab2aaa3f47a5e32d5cade95ddf5080d23238a",
-      "declared_license": null
+      "declared_license": [
+        "The Apache Software License, Version 2.0 (inherited from parent com.google.guava:guava-parent:26.0-android)"
+      ],
+      "note": "The POM itself declares none; its parent POM (sha256 f8698ab46ca996ce889c1afc8ca4f25eb8ac6b034dc898d4583742360016cc04) declares Apache-2.0. The jar holds one interface and no license file."
     },
     {
       "group": "net.java.dev.jna",

@@ -71,6 +71,7 @@ def stage(args, revision, version, root):
             path = args.build / module / "build/reports/cyclonedx-direct/bom.json"
             resolved.append(check_inventory(path, f"psc-android-{module}", version))
             shutil.copyfile(path, inventory_dir / f"psc-android-{module}.cdx.json")
+        shutil.copytree(REPO / "release/notices/android", root / "licenses/android")
         diff = android_notice_diff(resolved)
         (root / "android-notice-diff.json").write_text(
             json.dumps(diff, indent=2) + "\n", encoding="utf-8"
