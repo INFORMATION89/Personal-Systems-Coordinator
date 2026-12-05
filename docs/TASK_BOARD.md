@@ -60,7 +60,7 @@
 | B20 | Android AAR, native host services and sample | S (Codex, owner-authorized) | Done | The package and native sample merged in #52. The three tests passed on arm64 and x86_64 emulators. Physical phone acceptance remains open. | #52 |
 | B21 | Windows binding and package | S | Waiting | Version 1.1, after the first release | — |
 | B23 | Two-device Commonplace-shaped acceptance | C (automated portion); Owner (device check) | Waiting | Automated folder convergence and [physical-device protocol](B23_ACCEPTANCE.md) are on main. Mac and Android phone acceptance through the dedicated GitHub repository remains open; depends on live authorization and test resources. | #52, #54 |
-| B24 | Process restart, bounded scale and version 1 upgrades | C (automated portion); Owner/S (device and provider checks) | In progress | [Recovery coverage](B24_RECOVERY_TESTS.md) includes host kills, a 512-file workload, migration with pending deletions and timed interruption stress (72 local trials reported in #59). #59 is on main. Longer randomized runs, larger workloads, physical phone and live GitHub measurements remain open. | #55, #57, #58, #59 |
+| B24 | Process restart, bounded scale and version 1 upgrades | C (automated portion); Owner/S (device and provider checks) | In progress | [Recovery coverage](B24_RECOVERY_TESTS.md) includes host kills, a 512-file workload, migration with pending deletions and timed interruption stress (72 local trials reported in #59). #59 is on main. Longer randomized runs, larger workloads, physical phone and live GitHub measurements remain open. A folder timing report is in review in #68. | #55, #57, #58, #59, #68 |
 
 ### Release preparation
 
