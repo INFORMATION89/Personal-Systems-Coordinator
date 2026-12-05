@@ -55,6 +55,8 @@ These values are supplied by the host application at startup (`ARCHITECTURE.md` 
 | `mass_delete_count_threshold` | integer | `50` | files | Pauses sync with `confirmation_required` if a cycle would delete more than 50 files (§5.4). |
 | `max_file_size_bytes` | integer | `52428800` | bytes (50 MiB) | Default per-file ceiling where no lower route ceiling applies (§9.2). |
 | `github_max_file_size_bytes` | integer | `30000000` | bytes (30 MB) | GitHub-specific per-file ceiling. Apply the lower of this ceiling and `max_file_size_bytes`. This is the largest successful blob creation in A4 (§11). |
+| `github_max_tree_requests` | integer | `100` | requests | When GitHub truncates the recursive tree listing, the adapter reads each directory separately. This caps those requests per snapshot and reports an incomplete snapshot beyond it, so a very large repository cannot exhaust the hourly request allowance (B12–B14 review finding 7). Must be at least 1. |
+| `github_inline_content_max_bytes` | integer | `500000` | bytes | A GitHub publication sends small UTF-8 files inside its tree request instead of creating one blob per file, which cuts requests and stays clear of GitHub's content-creation limits (review finding 1). This is the total size per tree request; larger or non-UTF-8 files use separate blobs. The adapter reads the new tree back and refuses to publish if any inline file's blob ID differs from its local hash. `0` turns inlining off. |
 
 ---
 

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use super::adapter::{Batch, blob_id};
-use super::tests::selected;
+use super::tests::selected_with;
 use super::*;
 
 const ROOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -42,6 +42,8 @@ struct Replies {
     commits: u32,
     outside_commits: u32,
     uploaded_blobs: u32,
+    inline_blobs: u32,
+    built: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
     ref_updates: u32,
     cancel_on_publish: Option<CancellationToken>,
     content_gets: u32,
@@ -73,6 +75,8 @@ impl Replies {
             commits: 0,
             outside_commits: 0,
             uploaded_blobs: 0,
+            inline_blobs: 0,
+            built: BTreeMap::new(),
             ref_updates: 0,
             cancel_on_publish: None,
             content_gets: 0,
@@ -125,6 +129,18 @@ impl Replies {
                 }).collect();
                 json!({"sha":self.root,"truncated":false,"tree":entries})
             }
+            (&Method::GET, path)
+                if path
+                    .strip_prefix("/git/trees/")
+                    .is_some_and(|id| self.built.contains_key(id)) =>
+            {
+                let id = &path["/git/trees/".len()..];
+                assert_eq!(request.url().query(), Some("recursive=1"));
+                let entries: Vec<_> = self.built[id].iter().map(|(path, bytes)| {
+                    json!({"path":path, "type":"blob", "mode":"100644", "sha":blob_id(bytes)})
+                }).collect();
+                json!({"sha":id,"truncated":false,"tree":entries})
+            }
             (&Method::GET, path) if path.starts_with("/git/blobs/") => {
                 let sha = &path["/git/blobs/".len()..];
                 let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
@@ -156,8 +172,32 @@ impl Replies {
                     .as_array()
                     .cloned()
                     .ok_or(RepositoryError::Incomplete)?;
+                let mut built = self.files.clone();
+                for edit in &mut self.tree {
+                    let path = edit["path"]
+                        .as_str()
+                        .ok_or(RepositoryError::Incomplete)?
+                        .to_owned();
+                    if let Some(content) = edit["content"].as_str() {
+                        // Like GitHub, a content entry creates the blob and takes its ID.
+                        assert!(edit.get("sha").is_none());
+                        let bytes = content.as_bytes().to_vec();
+                        self.inline_blobs += 1;
+                        edit["sha"] = json!(blob_id(&bytes));
+                        edit.as_object_mut().map(|entry| entry.remove("content"));
+                        self.blobs.insert(blob_id(&bytes), bytes.clone());
+                        built.insert(path, bytes);
+                    } else if let Some(sha) = edit["sha"].as_str() {
+                        let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
+                        built.insert(path, bytes.clone());
+                    } else {
+                        built.remove(&path);
+                    }
+                }
+                let id = candidate_id(self.commits + 1, NEW_TREE, 1000);
+                self.built.insert(id.clone(), built);
                 status = StatusCode::CREATED;
-                json!({"sha":candidate_id(self.commits + 1, NEW_TREE, 1000)})
+                json!({"sha":id})
             }
             (&Method::POST, "/git/commits") => {
                 assert_eq!(body["tree"], candidate_id(self.commits + 1, NEW_TREE, 1000));
@@ -389,7 +429,7 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
             checkpoint: Some("prior-checkpoint".into()),
             last_sync_at: None,
         })?;
-        let repository = selected()?;
+        let repository = selected_with(10, 500_000)?;
         let cancel = CancellationToken::default();
         let mut replies = Replies::new(reject, cancel_on_publish);
         replies.cancel_on_publish = cancel_on_publish.then(|| cancel.clone());
@@ -493,7 +533,7 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
 #[tokio::test]
 async fn github_connection_reads_the_workspace_without_publishing()
 -> Result<(), Box<dyn std::error::Error>> {
-    let repository = selected()?;
+    let repository = selected_with(10, 500_000)?;
     let network = Recorded(Mutex::new(Replies::new(false, true)));
     let mut adapter = Batch::new(&repository, &network, config())?;
     let metadata = adapter.metadata().await.map_err(io_adapter)?;
@@ -518,7 +558,7 @@ async fn github_connection_reads_the_workspace_without_publishing()
 #[tokio::test]
 async fn the_adapter_publishes_a_deleted_file_and_its_tombstone_together()
 -> Result<(), Box<dyn std::error::Error>> {
-    let repository = selected()?;
+    let repository = selected_with(10, 500_000)?;
     let network = Recorded(Mutex::new(Replies::new(false, true)));
     let mut adapter = Batch::new(&repository, &network, config())?;
     let record = psc_adapter::DeletionRecord {
@@ -559,7 +599,7 @@ async fn the_adapter_publishes_a_deleted_file_and_its_tombstone_together()
 #[tokio::test]
 async fn a_move_reuses_the_existing_blob_and_publishes_the_deletion_record_in_the_same_commit()
 -> Result<(), Box<dyn std::error::Error>> {
-    let repository = selected()?;
+    let repository = selected_with(10, 500_000)?;
     let network = Recorded(Mutex::new(Replies::new(false, true)));
     let mut adapter = Batch::new(&repository, &network, config())?;
     let record = psc_adapter::DeletionRecord {
@@ -583,7 +623,8 @@ async fn a_move_reuses_the_existing_blob_and_publishes_the_deletion_record_in_th
         .map_err(|_| io::Error::other("recorded state lock"))?;
     assert!(!remote.files.contains_key(PROVIDER_NOTE));
     assert_eq!(remote.files["Sample/renamed.md"], b"original note");
-    assert_eq!(remote.uploaded_blobs, 1); // Only the tombstone is a new blob.
+    // The tombstone is small text, so it travels inside the tree request.
+    assert_eq!((remote.uploaded_blobs, remote.inline_blobs), (0, 1));
     assert_eq!(remote.commits, 1);
     Ok(())
 }

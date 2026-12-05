@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 use serde_json::json;
 
+use super::adapter::blob_id;
 use super::*;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -57,6 +58,17 @@ impl Transport for Recorded {
 }
 
 pub(super) fn selected() -> Result<Repository, RepositoryError> {
+    selected_with_tree_requests(10)
+}
+
+fn selected_with_tree_requests(max_tree_requests: u32) -> Result<Repository, RepositoryError> {
+    selected_with(max_tree_requests, 0)
+}
+
+pub(super) fn selected_with(
+    max_tree_requests: u32,
+    max_inline_bytes: u64,
+) -> Result<Repository, RepositoryError> {
     Repository::new(
         RepositoryConfig {
             owner: "sample-owner".into(),
@@ -65,6 +77,8 @@ pub(super) fn selected() -> Result<Repository, RepositoryError> {
             user_agent: "PSC synthetic tests".into(),
             max_response_bytes: 100_000,
             max_file_bytes: 64_000,
+            max_tree_requests,
+            max_inline_bytes,
         },
         "synthetic-credential",
     )
@@ -132,6 +146,36 @@ async fn a_truncated_tree_is_replaced_by_a_complete_walk_at_the_pinned_revision(
         BTreeSet::from(["notes/link.md".into()])
     );
     transport.complete()
+}
+
+#[tokio::test]
+async fn a_truncated_tree_walk_stops_at_the_configured_request_cap() -> Result<(), RepositoryError>
+{
+    // The recorded transport has no reply for the subtree, so a request beyond the cap
+    // would fail differently from `Incomplete`.
+    let transport = Recorded::new(start_snapshot().into_iter().chain([
+        response(
+            &format!("/git/trees/{ROOT}?recursive=1"),
+            include_str!("fixtures/truncated-root.json"),
+        ),
+        response(
+            &format!("/git/trees/{ROOT}"),
+            include_str!("fixtures/root.json"),
+        ),
+    ]));
+    assert_eq!(
+        selected_with_tree_requests(1)?.snapshot(&transport).await,
+        Err(RepositoryError::Incomplete)
+    );
+    transport.complete()
+}
+
+#[test]
+fn a_zero_tree_request_cap_is_a_configuration_error() {
+    assert!(matches!(
+        selected_with_tree_requests(0),
+        Err(RepositoryError::Configuration)
+    ));
 }
 
 #[tokio::test]
@@ -553,4 +597,152 @@ fn distinguishes_github_rate_limits_from_access_denied() {
         rate_limit(StatusCode::UNAUTHORIZED, &headers, &[], now),
         None
     );
+}
+
+fn inline_plan(listed_note_sha: &str) -> VecDeque<Exchange> {
+    let binary = blob_id(&[0xff, 0xfe]);
+    let note = blob_id(b"note");
+    [
+        repo_info(),
+        ref_read(HEAD),
+        Exchange {
+            method: Method::POST,
+            path: "/git/blobs".into(),
+            body: Some(json!({"content":"//4=","encoding":"base64"})),
+            status: StatusCode::CREATED,
+            response: json!({"sha":binary}),
+        },
+        Exchange {
+            method: Method::POST,
+            path: "/git/trees".into(),
+            body: Some(json!({"base_tree":ROOT,"tree":[
+                {"path":"bin.dat","mode":"100644","type":"blob","sha":binary},
+                {"path":"new.md","mode":"100644","type":"blob","content":"note"},
+                {"path":"old.md","mode":"100644","type":"blob","sha":null}
+            ]})),
+            status: StatusCode::CREATED,
+            response: json!({"sha":SUBTREE}),
+        },
+        Exchange {
+            method: Method::GET,
+            path: format!("/git/trees/{SUBTREE}?recursive=1"),
+            body: None,
+            status: StatusCode::OK,
+            response: json!({"sha":SUBTREE,"truncated":false,"tree":[
+                {"path":"bin.dat","mode":"100644","type":"blob","sha":binary},
+                {"path":"new.md","mode":"100644","type":"blob","sha":listed_note_sha}
+            ]}),
+        },
+    ]
+    .into_iter()
+    .chain((listed_note_sha == note).then(|| Exchange {
+        method: Method::POST,
+        path: "/git/commits".into(),
+        body: Some(json!({"tree":SUBTREE,"parents":[HEAD],"message":"Synthetic cycle"})),
+        status: StatusCode::CREATED,
+        response: json!({"sha":PREVIOUS}),
+    }))
+    .chain((listed_note_sha == note).then(|| ref_read(HEAD)))
+    .chain((listed_note_sha == note).then(|| Exchange {
+        method: Method::PATCH,
+        path: "/git/refs/heads/devices/sample".into(),
+        body: Some(json!({"sha":PREVIOUS,"force":false})),
+        status: StatusCode::OK,
+        response: ref_body(PREVIOUS),
+    }))
+    .collect()
+}
+
+fn inline_changes() -> [Change<'static>; 3] {
+    [
+        Change::Put {
+            path: "new.md",
+            expected: None,
+            bytes: b"note",
+        },
+        Change::Put {
+            path: "bin.dat",
+            expected: None,
+            bytes: &[0xff, 0xfe],
+        },
+        Change::Remove {
+            path: "old.md",
+            expected: BLOB,
+        },
+    ]
+}
+
+#[tokio::test]
+async fn small_text_travels_in_the_tree_request_and_other_bytes_keep_their_blob()
+-> Result<(), RepositoryError> {
+    let transport = Batch(Mutex::new(inline_plan(&blob_id(b"note"))));
+    let result = selected_with(10, 500_000)?
+        .publish(
+            &transport,
+            &observed(),
+            &inline_changes(),
+            "Synthetic cycle",
+        )
+        .await;
+    assert_eq!(result?, PREVIOUS);
+    assert!(
+        transport
+            .0
+            .lock()
+            .map_err(|_| RepositoryError::Incomplete)?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_tree_that_does_not_hold_the_inline_text_is_never_committed()
+-> Result<(), RepositoryError> {
+    let transport = Batch(Mutex::new(inline_plan(BLOB)));
+    let result = selected_with(10, 500_000)?
+        .publish(
+            &transport,
+            &observed(),
+            &inline_changes(),
+            "Synthetic cycle",
+        )
+        .await;
+    assert_eq!(result, Err(RepositoryError::Incomplete));
+    assert!(
+        transport
+            .0
+            .lock()
+            .map_err(|_| RepositoryError::Incomplete)?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn text_beyond_the_inline_budget_uses_a_blob_request() -> Result<(), RepositoryError> {
+    let mut plan: VecDeque<_> = candidate().into();
+    plan.push_back(Exchange {
+        method: Method::PATCH,
+        path: "/git/refs/heads/devices/sample".into(),
+        body: Some(json!({"sha":PREVIOUS,"force":false})),
+        status: StatusCode::OK,
+        response: ref_body(PREVIOUS),
+    });
+    let transport = Batch(Mutex::new(plan));
+    let changes = [
+        Change::Put {
+            path: "new.md",
+            expected: None,
+            bytes: b"note",
+        },
+        Change::Remove {
+            path: "old.md",
+            expected: BLOB,
+        },
+    ];
+    let result = selected_with(10, 3)?
+        .publish(&transport, &observed(), &changes, "Synthetic cycle")
+        .await;
+    assert_eq!(result?, PREVIOUS);
+    Ok(())
 }

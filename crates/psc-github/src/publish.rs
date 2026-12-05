@@ -54,7 +54,16 @@ struct TreeEdit<'a> {
     mode: &'a str,
     #[serde(rename = "type")]
     kind: &'static str,
-    sha: Option<String>,
+    #[serde(flatten)]
+    object: TreeObject<'a>,
+}
+
+/// Either an existing object (null removes the path) or file text GitHub stores as a new blob.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum TreeObject<'a> {
+    Sha { sha: Option<String> },
+    Content { content: &'a str },
 }
 
 #[derive(Deserialize)]
@@ -145,12 +154,35 @@ impl Repository {
             return Err(RepositoryError::StaleObservation);
         }
         let mut edits = Vec::new();
+        let mut inline = BTreeMap::new();
+        let mut inline_budget = self.max_inline_bytes;
         for (path, change) in changes {
             let mode = snapshot
                 .files
                 .get(path)
                 .map_or("100644", |entry| &entry.mode);
             let sha = match change {
+                Change::Put { bytes, .. }
+                    if bytes.len() as u64 <= inline_budget
+                        && std::str::from_utf8(bytes).is_ok() =>
+                {
+                    // One tree request creates the blob, which saves a request per file.
+                    // The new tree is read back below before any commit refers to it.
+                    let expected = super::adapter::blob_id(bytes);
+                    if snapshot.files.get(path).map(|entry| &entry.sha) != Some(&expected) {
+                        let content =
+                            std::str::from_utf8(bytes).map_err(|_| RepositoryError::Incomplete)?;
+                        inline_budget -= bytes.len() as u64;
+                        inline.insert(path, expected.clone());
+                        edits.push(TreeEdit {
+                            path,
+                            mode,
+                            kind: "blob",
+                            object: TreeObject::Content { content },
+                        });
+                    }
+                    continue;
+                }
                 Change::Put { bytes, .. } => {
                     let expected = super::adapter::blob_id(bytes);
                     let response: GitId = self
@@ -175,7 +207,7 @@ impl Repository {
                     path,
                     mode,
                     kind: "blob",
-                    sha,
+                    object: TreeObject::Sha { sha },
                 });
             }
         }
@@ -194,6 +226,22 @@ impl Repository {
         let tree = checked_sha(tree.sha)?;
         if tree == snapshot.tree {
             return Err(RepositoryError::Incomplete);
+        }
+        if !inline.is_empty() {
+            let mut created = Snapshot {
+                repository_id: snapshot.repository_id,
+                branch: snapshot.branch.clone(),
+                commit: snapshot.commit.clone(),
+                tree: tree.clone(),
+                files: BTreeMap::new(),
+                unavailable: BTreeSet::new(),
+            };
+            self.read_files(transport, &tree, &mut created).await?;
+            if inline.iter().any(|(path, expected)| {
+                created.files.get(*path).map(|entry| &entry.sha) != Some(expected)
+            }) {
+                return Err(RepositoryError::Incomplete);
+            }
         }
         let commit: GitId = self
             .write(

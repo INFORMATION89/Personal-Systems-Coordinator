@@ -31,5 +31,35 @@ On macOS arm64, seeds 24, 1 and 73 passed all 72 recovery rounds. Of the
 update appeared. The fixed lease-release test covers termination after
 a committed cycle.
 
+## Folder sync timing
+
+An opt-in test measures the engine on a local disk through the public API, with
+no network. It uses 512 small Markdown notes, then one edited note, then one
+20 MiB incompressible file, with a writer and a reader device.
+
+```sh
+cargo test --locked --release -p psc-ffi --test public_api \
+  folder_sync_timing_report -- --ignored --nocapture
+```
+
+The test asserts that the large file arrives byte for byte and that no sync
+reports an error. It sets no time limits, because timing varies by machine.
+
+Measured 2026-12-05 in a Linux cloud container (release build, one run):
+
+| Step | Time |
+| --- | --- |
+| 512 notes, first upload | 482 ms |
+| 512 notes, first download | 376 ms |
+| 512 notes, nothing changed | 11 ms |
+| One note edited, upload | 12 ms |
+| One note edited, download | 13 ms |
+| 20 MiB image, upload | 78 ms |
+| 20 MiB image, download | 99 ms |
+
+These numbers cover scanning, hashing, the state database and folder writes
+only. Network sync, a phone's storage and battery cost, and GitHub request
+volume need the separate measurements below.
+
 The file counts describe the tested workload. Large-image throughput,
 physical phone runs and live GitHub workloads need separate measurements.
