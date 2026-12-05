@@ -1,0 +1,54 @@
+{
+  "checked": "2026-12-05",
+  "crates": {
+    "uniffi 0.29.4": {
+      "file": "uniffi-0.29.4/LICENSE",
+      "source_url": "https://raw.githubusercontent.com/mozilla/uniffi-rs/00cd7e313cf73c78637161831ff17f8f53f7b824/LICENSE",
+      "upstream_revision": "00cd7e313cf73c78637161831ff17f8f53f7b824",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "declared_license": "MPL-2.0"
+    },
+    "uniffi_core 0.29.4": {
+      "file": "uniffi-0.29.4/LICENSE",
+      "source_url": "https://raw.githubusercontent.com/mozilla/uniffi-rs/00cd7e313cf73c78637161831ff17f8f53f7b824/LICENSE",
+      "upstream_revision": "00cd7e313cf73c78637161831ff17f8f53f7b824",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "declared_license": "MPL-2.0"
+    },
+    "uniffi_internal_macros 0.29.4": {
+      "file": "uniffi-0.29.4/LICENSE",
+      "source_url": "https://raw.githubusercontent.com/mozilla/uniffi-rs/00cd7e313cf73c78637161831ff17f8f53f7b824/LICENSE",
+      "upstream_revision": "00cd7e313cf73c78637161831ff17f8f53f7b824",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "declared_license": "MPL-2.0"
+    },
+    "uniffi_macros 0.29.4": {
+      "file": "uniffi-0.29.4/LICENSE",
+      "source_url": "https://raw.githubusercontent.com/mozilla/uniffi-rs/00cd7e313cf73c78637161831ff17f8f53f7b824/LICENSE",
+      "upstream_revision": "00cd7e313cf73c78637161831ff17f8f53f7b824",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "declared_license": "MPL-2.0"
+    },
+    "uniffi_meta 0.29.4": {
+      "file": "uniffi-0.29.4/LICENSE",
+      "source_url": "https://raw.githubusercontent.com/mozilla/uniffi-rs/00cd7e313cf73c78637161831ff17f8f53f7b824/LICENSE",
+      "upstream_revision": "00cd7e313cf73c78637161831ff17f8f53f7b824",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "declared_license": "MPL-2.0"
+    },
+    "uniffi_pipeline 0.29.4": {
+      "file": "uniffi-0.29.4/LICENSE",
+      "source_url": "https://raw.githubusercontent.com/mozilla/uniffi-rs/00cd7e313cf73c78637161831ff17f8f53f7b824/LICENSE",
+      "upstream_revision": "00cd7e313cf73c78637161831ff17f8f53f7b824",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "declared_license": "MPL-2.0"
+    },
+    "rusqlite_migration 2.9.0": {
+      "file": "rusqlite_migration-2.9.0/LICENSE.txt",
+      "source_url": "https://raw.githubusercontent.com/cljoly/rusqlite_migration/5064861787f6f0d8123561eb8af94a03edbaf6d8/LICENSE.txt",
+      "upstream_revision": "5064861787f6f0d8123561eb8af94a03edbaf6d8",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "declared_license": "Apache-2.0"
+    }
+  }
+}

@@ -32,6 +32,24 @@ def license_files(package):
     return crate, sorted(files)
 
 
+SUPPLEMENTS = Path(__file__).resolve().parent / "notices/rust"
+
+
+def supplement_for(package, provenance):
+    """Return a reviewed upstream notice for a crate that ships none, after verifying it."""
+    entries = json.loads((SUPPLEMENTS / "supplements.json").read_text(encoding="utf-8"))["crates"]
+    entry = entries.get(f"{package['name']} {package['version']}")
+    if entry is None:
+        return None
+    revision = provenance.get("git", {}).get("sha1")
+    if entry["upstream_revision"] != revision or entry["declared_license"] != package["license"]:
+        raise ValueError(f"{package['name']} supplement does not match the locked crate")
+    path = SUPPLEMENTS / entry["file"]
+    if hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha256"]:
+        raise ValueError(f"{package['name']} supplement does not match its recorded checksum")
+    return path, entry
+
+
 def collect_rust_notices(inventories, revision, repo, output):
     metadata = subprocess.check_output(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--offline"],
@@ -57,10 +75,11 @@ def collect_rust_notices(inventories, revision, repo, output):
         package = packages[reference]
         crate, files = license_files(package)
         destination = output / f"{package['name']}-{package['version']}"
-        if files:
-            destination.mkdir(parents=True)
         vcs_info = crate / ".cargo_vcs_info.json"
         provenance = json.loads(vcs_info.read_text(encoding="utf-8")) if vcs_info.is_file() else {}
+        supplement = None if files else supplement_for(package, provenance)
+        if files or supplement:
+            destination.mkdir(parents=True)
         records = []
         for relative_path in files:
             dest = destination / relative_path
@@ -69,6 +88,13 @@ def collect_rust_notices(inventories, revision, repo, output):
             with dest.open("rb") as stream:
                 checksum = hashlib.file_digest(stream, "sha256").hexdigest()
             records.append({"path": dest.relative_to(output).as_posix(), "sha256": checksum})
+        supplemented_from = None
+        if supplement:
+            path, entry = supplement
+            dest = destination / path.name
+            shutil.copyfile(path, dest)
+            records.append({"path": dest.relative_to(output).as_posix(), "sha256": entry["sha256"]})
+            supplemented_from = entry["source_url"]
         entries.append({
             "name": package["name"],
             "version": package["version"],
@@ -79,6 +105,7 @@ def collect_rust_notices(inventories, revision, repo, output):
             "upstream_crate_path": provenance.get("path_in_vcs"),
             "targets": sorted(targets),
             "files": records,
+            "supplemented_from": supplemented_from,
         })
 
     report = {

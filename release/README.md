@@ -94,11 +94,15 @@ checksum. Review `packages_without_notice_files` for dependencies whose crate
 archive lacks a recognized top-level notice or a manifest-declared license
 file. Obtain their exact upstream notices before publication. The index
 records all components in the native inventory, which may include dependencies
-used when building from source. With the current lockfile, seven crates
-lack packaged notice files on both platforms, including six UniFFI crates
-and `rusqlite_migration`. The UniFFI license is available at its recorded
-source revision. The index retains each crate's provenance for follow-up.
-[UniFFI license at the published crate revision](https://raw.githubusercontent.com/mozilla/uniffi-rs/00cd7e313cf73c78637161831ff17f8f53f7b824/LICENSE)
+used when building from source. With the current lockfile, six UniFFI crates
+and `rusqlite_migration` ship no notice file in their crate archives. Their
+license texts are kept in `release/notices/rust`, each copied verbatim from the
+upstream repository at the revision recorded in the crate's
+`.cargo_vcs_info.json`. `supplements.json` records the source URL, revision,
+declared license and SHA-256. The staging script uses a supplement only when
+the crate ships no notice file, and refuses it if the revision, license or
+checksum differs. Update the supplements whenever the lockfile changes those
+crates. Entries marked `supplemented_from` in the index came from there.
 
 The resolver reports describe Cargo and Maven components. Inspect the
 archive and upstream notice files for native code embedded inside a resolved
