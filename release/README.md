@@ -115,6 +115,14 @@ component. Record that extra inventory and license evidence before publication.
   in the generated report.
   [JNA 5.18.1 license](https://github.com/java-native-access/jna/blob/5.18.1/LICENSE) ·
   [Vendored libffi license](https://github.com/java-native-access/jna/blob/5.18.1/native/libffi/LICENSE)
+- **Android JVM inventory.** `notices/android/inventory.json` lists the 31
+  components Maven resolves for the three direct dependencies, with POM URL,
+  POM SHA-256 and declared license (checked 2026-12-05). All declare Apache-2.0
+  except JNA (dual, above) and `listenablefuture` 1.0, whose POM declares no
+  license. Unresolved: Gradle may resolve other versions, so the CI CycloneDX
+  report decides the final set and must be diffed against this file; the
+  `listenablefuture` license and the contents of `libjnidispatch.so` need
+  inspection of the real artifacts. No license text was copied for these.
 - **SQLite.** The current lockfile resolves `libsqlite3-sys` 0.40.0. Its
   bundled header identifies SQLite 3.54.1, source ID ending in
   `555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76`.

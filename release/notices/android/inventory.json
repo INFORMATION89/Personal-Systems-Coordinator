@@ -1,0 +1,345 @@
+{
+  "note": "Maven-resolved evidence for the Android library dependencies (jna 5.18.1, kotlinx-coroutines-android 1.11.0, androidx.browser 1.9.0), checked 2026-12-05 with Maven mediation. The release build uses Gradle, which can pick different versions; the CI CycloneDX report is authoritative for the final set. declared_license is copied from the POM; null means the POM declares none.",
+  "components": [
+    {
+      "group": "net.java.dev.jna",
+      "artifact": "jna",
+      "version": "5.18.1",
+      "scope": "compile",
+      "pom": "https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.18.1/jna-5.18.1.pom",
+      "pom_sha256": "98b62ae6ff280d747fb359fc42e48fed113d45bc3729a823dc30b8308a806645",
+      "declared_license": [
+        "LGPL-2.1-or-later",
+        "Apache-2.0"
+      ]
+    },
+    {
+      "group": "org.jetbrains.kotlinx",
+      "artifact": "kotlinx-coroutines-android",
+      "version": "1.11.0",
+      "scope": "compile",
+      "pom": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-android/1.11.0/kotlinx-coroutines-android-1.11.0.pom",
+      "pom_sha256": "224567420d3e0ed5fef40f789fded45dfd51b162319e28d77d3c9a8dec4821b8",
+      "declared_license": [
+        "Apache-2.0"
+      ]
+    },
+    {
+      "group": "org.jetbrains.kotlinx",
+      "artifact": "kotlinx-coroutines-core-jvm",
+      "version": "1.11.0",
+      "scope": "compile",
+      "pom": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.11.0/kotlinx-coroutines-core-jvm-1.11.0.pom",
+      "pom_sha256": "dd54b97aa3fab91fc24f5df2916c22be9429a339d2f45b7ff092332f6c19dc39",
+      "declared_license": [
+        "Apache-2.0"
+      ]
+    },
+    {
+      "group": "org.jetbrains",
+      "artifact": "annotations",
+      "version": "23.0.0",
+      "scope": "compile",
+      "pom": "https://repo.maven.apache.org/maven2/org/jetbrains/annotations/23.0.0/annotations-23.0.0.pom",
+      "pom_sha256": "c9490f655132328df2cfbcfdf743f53fc3916d6c1d10437175a6ca6e3a67771c",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "org.jetbrains.kotlin",
+      "artifact": "kotlin-stdlib",
+      "version": "2.2.20",
+      "scope": "compile",
+      "pom": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.2.20/kotlin-stdlib-2.2.20.pom",
+      "pom_sha256": "4a8b086e6431bcf623637f52b2ff192e1adb913838742e5c0eea70a8dee429c4",
+      "declared_license": [
+        "Apache-2.0"
+      ]
+    },
+    {
+      "group": "androidx.browser",
+      "artifact": "browser",
+      "version": "1.9.0",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/browser/browser/1.9.0/browser-1.9.0.pom",
+      "pom_sha256": "49a0f19913eb6b5a8bca0017ad6379aad87cf0a03da897233dfe6380e48485d7",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.interpolator",
+      "artifact": "interpolator",
+      "version": "1.0.0",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.pom",
+      "pom_sha256": "0ddc07cc39699f48ecd9ec894b5830c0f09e22e82959294edf37217224c88b7b",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.activity",
+      "artifact": "activity",
+      "version": "1.9.0",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/activity/activity/1.9.0/activity-1.9.0.pom",
+      "pom_sha256": "09f2c38bf03a476f69edd798e8c3e0f391cb6ce58b1fc9e28ab7552285365cf0",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.lifecycle",
+      "artifact": "lifecycle-runtime",
+      "version": "2.6.1",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-runtime/2.6.1/lifecycle-runtime-2.6.1.pom",
+      "pom_sha256": "41e71d003d437f169d4e8ada59cb1982f1b47b7d25c23010b8fc81d528a740d5",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.arch.core",
+      "artifact": "core-common",
+      "version": "2.2.0",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/arch/core/core-common/2.2.0/core-common-2.2.0.pom",
+      "pom_sha256": "1e17d4af8d6425be2a69f8af4d654a87e0456259a9eef1542869bcb023547e28",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.arch.core",
+      "artifact": "core-runtime",
+      "version": "2.2.0",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.pom",
+      "pom_sha256": "0f953706598140d9d8735cdd5aeb1fa35933f4e2f31c0bf3eb81a053a4c8c1a5",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.lifecycle",
+      "artifact": "lifecycle-common",
+      "version": "2.6.1",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-common/2.6.1/lifecycle-common-2.6.1.pom",
+      "pom_sha256": "3e66830d59fae52e1030b4be724b1e577ac814d27335fdf81a71283dc0829f1a",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.lifecycle",
+      "artifact": "lifecycle-viewmodel",
+      "version": "2.6.1",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-viewmodel/2.6.1/lifecycle-viewmodel-2.6.1.pom",
+      "pom_sha256": "dc2e8e65db53d21659a27ed93b966dee336c1c2e8e872861677389a99b8b9134",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.lifecycle",
+      "artifact": "lifecycle-viewmodel-savedstate",
+      "version": "2.6.1",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-viewmodel-savedstate/2.6.1/lifecycle-viewmodel-savedstate-2.6.1.pom",
+      "pom_sha256": "aa34cb8586384b8e314cfd65b1813197f32f7ba71d2529a11c071eaf02741e5b",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.core",
+      "artifact": "core-ktx",
+      "version": "1.2.0",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.2.0/core-ktx-1.2.0.pom",
+      "pom_sha256": "29eaddba4e6a35e68a128e594ebae3b72ef7e767f1b273ef93dc2ed019ff97f6",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.lifecycle",
+      "artifact": "lifecycle-livedata-core",
+      "version": "2.6.1",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-livedata-core/2.6.1/lifecycle-livedata-core-2.6.1.pom",
+      "pom_sha256": "e0f67e2b2e612f13bc0f3cea724daedefa5d4494051eb45f5bee6d88a6da8859",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.profileinstaller",
+      "artifact": "profileinstaller",
+      "version": "1.3.1",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.pom",
+      "pom_sha256": "08263eb70a814a7cb26d11d3a83825f84c29f3e4b59f9134724e0e02e2bbd768",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.startup",
+      "artifact": "startup-runtime",
+      "version": "1.1.1",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.pom",
+      "pom_sha256": "f4114b5c6859bb1bc3caf281cb6d6f25998fa7f7292c64ceaea74a93210e746b",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.savedstate",
+      "artifact": "savedstate",
+      "version": "1.2.1",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.pom",
+      "pom_sha256": "0d33bc285df1e12f22780f1624a6f0b38ea2a6181b0955ec6641caf620c50cbf",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.tracing",
+      "artifact": "tracing",
+      "version": "1.0.0",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.0.0/tracing-1.0.0.pom",
+      "pom_sha256": "cd0299a90d4720d78f1cfb5ff7505f4dbc1a70d05fe23fd9f4d4b77ea59ca05e",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.core",
+      "artifact": "core",
+      "version": "1.10.0",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/core/core/1.10.0/core-1.10.0.pom",
+      "pom_sha256": "ede824ee4dbee7a75d0880c2e7950a2bbfcabb98d2ffcbd14a7a5443f237ba83",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.lifecycle",
+      "artifact": "lifecycle-runtime",
+      "version": "2.3.1",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-runtime/2.3.1/lifecycle-runtime-2.3.1.pom",
+      "pom_sha256": "b4442a84fc397edb2e908a1fdf713c6ae7d3a87641a09ee13d10ec8ee10b331f",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.versionedparcelable",
+      "artifact": "versionedparcelable",
+      "version": "1.1.1",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.pom",
+      "pom_sha256": "5f51e65873ca612de3838fa90d2ee95b8d040efd31b9c390a19bf94d615cdb2f",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.annotation",
+      "artifact": "annotation",
+      "version": "1.8.1",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.8.1/annotation-1.8.1.pom",
+      "pom_sha256": "b71225974ec087eb96c25ef6819f55b1c22f530e85ca446ba735fb66ed04ff5c",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.annotation",
+      "artifact": "annotation-jvm",
+      "version": "1.8.1",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.pom",
+      "pom_sha256": "d49203733aa6fae046c3a3de4e796eed347595755486a64273989844759750b4",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.concurrent",
+      "artifact": "concurrent-futures",
+      "version": "1.0.0",
+      "scope": "runtime",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/concurrent/concurrent-futures/1.0.0/concurrent-futures-1.0.0.pom",
+      "pom_sha256": "4505b9a5e30a9418b59a9ad6702c3e4193aea6e691a3d03cf220c7640ad083e2",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "org.jspecify",
+      "artifact": "jspecify",
+      "version": "1.0.0",
+      "scope": "compile",
+      "pom": "https://repo.maven.apache.org/maven2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.pom",
+      "pom_sha256": "cdab929a3b95211f43d2090c5e2d0dfe8465960e378bc32b35841dab324433a6",
+      "declared_license": [
+        "The Apache License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.annotation",
+      "artifact": "annotation-experimental",
+      "version": "1.4.1",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-experimental/1.4.1/annotation-experimental-1.4.1.pom",
+      "pom_sha256": "fe57b228417f4d7c677903dc61fb4a7cf993d603499de26d8d8113e477cc4f1b",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "com.google.guava",
+      "artifact": "listenablefuture",
+      "version": "1.0",
+      "scope": "compile",
+      "pom": "https://repo.maven.apache.org/maven2/com/google/guava/listenablefuture/1.0/listenablefuture-1.0.pom",
+      "pom_sha256": "53873caf26bc1ed8a567ea6c939ab2aaa3f47a5e32d5cade95ddf5080d23238a",
+      "declared_license": null
+    },
+    {
+      "group": "androidx.collection",
+      "artifact": "collection",
+      "version": "1.4.2",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/collection/collection/1.4.2/collection-1.4.2.pom",
+      "pom_sha256": "4f2615a17aeacfe12b68298214a19f2a19c68c66d590075bdbbfb659ebce2b7f",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    },
+    {
+      "group": "androidx.collection",
+      "artifact": "collection-jvm",
+      "version": "1.4.2",
+      "scope": "compile",
+      "pom": "https://dl.google.com/dl/android/maven2/androidx/collection/collection-jvm/1.4.2/collection-jvm-1.4.2.pom",
+      "pom_sha256": "adbb379e2b160f08e63e341ad04bbcc7033f6d868ec51ac11e4334642a4e39ef",
+      "declared_license": [
+        "The Apache Software License, Version 2.0"
+      ]
+    }
+  ]
+}
