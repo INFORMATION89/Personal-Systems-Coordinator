@@ -65,7 +65,7 @@
 
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
-| B26 | Release notes, dependency inventories and notices | C (preparation portion) | In review | Release notes and dependency inventory tooling merged in #52. CI review bundles add the tested SDKs, draft notes, source revision, SBOMs and checksums. The seven missing Rust crate texts are supplied from upstream in #66. Android runtime and embedded notices, signed device evidence and release approvals remain open. | #56, #60, #61, #66 |
+| B26 | Release notes, dependency inventories and notices | C (preparation portion) | In review | Release notes and dependency inventory tooling merged in #52. CI review bundles add the tested SDKs, draft notes, source revision, SBOMs and checksums. The seven missing Rust crate texts are supplied from upstream in #66. A Maven-evidence inventory of the Android JVM dependencies is added; Gradle-resolved set, `listenablefuture` license and JNA native contents stay open. Android runtime and embedded notices, signed device evidence and release approvals remain open. | #56, #60, #61, #66 |
 
 The remaining build steps are listed in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a.
 
