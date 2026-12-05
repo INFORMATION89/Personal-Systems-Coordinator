@@ -657,32 +657,48 @@ const CRASH_WORKSPACE: &str = "PSC_TEST_CRASH_WORKSPACE";
 const CRASH_PHASE: &str = "PSC_TEST_CRASH_PHASE";
 
 struct PausingCoordinator {
-    stop_at_release: bool,
-    ready: PathBuf,
+    phase: String,
+    root: PathBuf,
 }
 
 impl PausingCoordinator {
     fn pause(&self) {
-        if let Err(error) = fs::write(&self.ready, b"ready") {
+        if self.mark_ready() {
+            loop {
+                std::thread::park();
+            }
+        }
+    }
+
+    fn mark_ready(&self) -> bool {
+        if let Err(error) = fs::write(self.root.join("ready"), b"ready") {
             eprintln!("Could not write the crash rendezvous marker: {error}");
-            return;
+            return false;
         }
-        loop {
-            std::thread::park();
-        }
+        true
     }
 }
 
 impl psc_ffi::FileCoordinator for PausingCoordinator {
     fn acquire(&self, _directories: Vec<String>) -> Option<String> {
-        if !self.stop_at_release {
-            self.pause();
+        match self.phase.as_str() {
+            "acquire" => self.pause(),
+            "timed" => {
+                if !self.mark_ready() {
+                    return None;
+                }
+                let resume = self.root.join("resume");
+                while !resume.is_file() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+            _ => {}
         }
         Some("subprocess-lease".into())
     }
 
     fn release(&self, _lease: String) {
-        if self.stop_at_release {
+        if matches!(self.phase.as_str(), "release" | "timed") {
             self.pause();
         }
     }
@@ -701,8 +717,8 @@ async fn folder_crash_child() -> Result<(), Box<dyn std::error::Error>> {
         Fixture::config_for(&path.join("content"), &path.join("state")),
         None,
         Some(Box::new(PausingCoordinator {
-            stop_at_release: std::env::var(CRASH_PHASE)?.as_str() == "release",
-            ready: path.join("ready"),
+            phase: std::env::var(CRASH_PHASE)?,
+            root: path.clone(),
         })),
     )?;
     psc.clone().begin_connect(Route::Folder).await?;
@@ -715,11 +731,55 @@ async fn folder_crash_child() -> Result<(), Box<dyn std::error::Error>> {
     Err(std::io::Error::other("crash child finished without pausing").into())
 }
 
-#[tokio::test]
-async fn killed_folder_host_reopens_and_converges() -> Result<(), Box<dyn std::error::Error>> {
+fn kill_folder_child(
+    fixture: &Fixture,
+    phase: &str,
+    delay: Option<std::time::Duration>,
+) -> Result<(), Box<dyn std::error::Error>> {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
+    let root = fixture._scratch.path();
+    let ready = root.join("ready");
+    let resume = root.join("resume");
+    for marker in [&ready, &resume] {
+        if marker.is_file() {
+            fs::remove_file(marker)?;
+        }
+    }
+    let mut child = Command::new(std::env::current_exe()?)
+        .args(["--exact", "folder_crash_child"])
+        .env(CRASH_WORKSPACE, root)
+        .env(CRASH_PHASE, phase)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let rendezvous = (|| -> std::io::Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !ready.is_file() {
+            if Instant::now() >= deadline || child.try_wait()?.is_some() {
+                return Err(std::io::Error::other(format!(
+                    "child never reached {phase}"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if let Some(delay) = delay {
+            fs::write(resume, b"resume")?;
+            std::thread::sleep(delay);
+        }
+        Ok(())
+    })();
+    let killed = child.kill();
+    let status = child.wait()?;
+    rendezvous?;
+    killed?;
+    assert!(!status.success(), "{phase}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn killed_folder_host_reopens_and_converges() -> Result<(), Box<dyn std::error::Error>> {
     let old = b"original text";
     let next = b"edit on the device before its process is killed";
     for phase in ["acquire", "release"] {
@@ -741,26 +801,7 @@ async fn killed_folder_host_reopens_and_converges() -> Result<(), Box<dyn std::e
         assert_eq!(fs::read(&published)?, old);
         fs::write(&content, next)?;
 
-        let mut child = Command::new(std::env::current_exe()?)
-            .args(["--exact", "folder_crash_child"])
-            .env(CRASH_WORKSPACE, fixture._scratch.path())
-            .env(CRASH_PHASE, phase)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()?;
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let ready = fixture._scratch.path().join("ready");
-        while !ready.is_file() && Instant::now() < deadline {
-            if child.try_wait()?.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let killed = child.kill();
-        let status = child.wait()?;
-        assert!(ready.is_file(), "child never reached {phase}");
-        killed?;
-        assert!(!status.success(), "{phase}");
+        kill_folder_child(&fixture, phase, None)?;
         assert_eq!(fs::read(&content)?, next, "{phase}");
         let before_retry = if phase == "release" {
             next.as_slice()
@@ -884,5 +925,107 @@ async fn folder_soak_reconciles_many_images_and_sparse_edits()
             (0, 0, 0)
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "opt-in timed process-kill stress test"]
+async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn std::error::Error>> {
+    use std::time::Duration;
+
+    const NOTES: usize = 32;
+    const ROUNDS: usize = 24;
+    let seed = match std::env::var("PSC_CRASH_SEED") {
+        Ok(value) => value.parse::<u64>()?,
+        Err(std::env::VarError::NotPresent) => 24,
+        Err(error) => return Err(error.into()),
+    };
+    let mut random = seed;
+    let source = Fixture::new()?;
+    let receiver = Fixture::new()?;
+    let coordinator = Arc::new(Mutex::new(LeaseState::default()));
+    let open = |fixture: &Fixture| {
+        Psc::new(
+            fixture.config(),
+            None,
+            Some(Box::new(TestCoordinator(coordinator.clone()))),
+        )
+    };
+    let reader = open(&receiver)?;
+    reader.clone().begin_connect(Route::Folder).await?;
+    reader.clone().complete_connect(source.response()).await?;
+    let published = source.root.join("Sample");
+    let title = |note: usize| format!("note-{note:02}.md");
+    let contents = |note: usize, round: usize| format!("# Note {note}\nEdit {round}\n");
+    let mut outcomes = [0; 3];
+
+    for round in 0..=ROUNDS {
+        for note in 0..NOTES {
+            fs::write(source.local.join(title(note)), contents(note, round))?;
+        }
+        if round > 0 {
+            // Use a seeded LCG for a repeatable delay schedule across subprocess runs.
+            random = random
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let delay_ms = (random >> 32) % 60;
+            let context = format!("seed {seed}, round {round}, delay {delay_ms} ms");
+            kill_folder_child(&source, "timed", Some(Duration::from_millis(delay_ms)))
+                .map_err(|error| std::io::Error::other(format!("{context}: {error}")))?;
+            let mut updated = 0;
+            for note in 0..NOTES {
+                let actual = fs::read(published.join(title(note)))?;
+                let next = contents(note, round);
+                let old = contents(note, round - 1);
+                assert!(
+                    actual == next.as_bytes() || actual == old.as_bytes(),
+                    "{context}, note {note} was torn or overwritten"
+                );
+                updated += usize::from(actual == next.as_bytes());
+            }
+            outcomes[match updated {
+                0 => 0,
+                NOTES => 2,
+                _ => 1,
+            }] += 1;
+            eprintln!("{context}: {updated}/{NOTES} updates published before recovery");
+        }
+
+        let recovered = open(&source)?;
+        recovered.clone().begin_connect(Route::Folder).await?;
+        recovered
+            .clone()
+            .complete_connect(source.response())
+            .await?;
+        for client in [&recovered, &reader] {
+            let report = client.clone().sync_now(None, None).await?;
+            assert_eq!(report.error, None, "seed {seed}, round {round}");
+            assert!(report.conflicts.is_empty(), "seed {seed}, round {round}");
+        }
+        for root in [&source.local, &receiver.local, &published] {
+            assert_eq!(
+                fs::read_dir(root)?.count(),
+                NOTES,
+                "seed {seed}, round {round}"
+            );
+            for note in 0..NOTES {
+                assert_eq!(
+                    fs::read(root.join(title(note)))?,
+                    contents(note, round).as_bytes(),
+                    "seed {seed}, round {round}, note {note}"
+                );
+            }
+        }
+        let settled = recovered.sync_now(None, None).await?;
+        assert_eq!(settled.error, None, "seed {seed}, round {round}");
+        assert_eq!(
+            (settled.uploaded, settled.downloaded, settled.deleted),
+            (0, 0, 0)
+        );
+    }
+    eprintln!(
+        "Seed {seed}: {} killed before publishing, {} after partial publishing, {} after all updates appeared",
+        outcomes[0], outcomes[1], outcomes[2]
+    );
     Ok(())
 }
