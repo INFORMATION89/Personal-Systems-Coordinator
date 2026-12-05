@@ -1,6 +1,6 @@
 # B11 decision: folder initialization and sync from the command line
 
-**Status:** waiting for the owner. Prepared 2026-12-05.
+**Status:** decided 2026-12-05. The owner chose option A: close B11 as it stands. Prepared 2026-12-05.
 
 ## The question
 
