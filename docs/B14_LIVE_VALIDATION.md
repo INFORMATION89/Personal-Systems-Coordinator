@@ -13,6 +13,14 @@ When a competing writer takes the first conflict name after a batch interruption
 the retry restores the competing version under a local byte guard and publishes
 the staged edit at another name. Both versions survive without an extra copy.
 
+The replay runs 49 of the 58 shared scenarios. The test lists the other nine and
+fails if that list changes. Four folder deletion-journal scenarios belong to the
+folder route. `lost_cursor_full_reconcile` does not apply because GitHub issues
+no listing cursor. `duplicate_listing` and `partial_listing_keeps_local` are
+covered by the snapshot tests, and `create_race_matching_bytes` and
+`stale_upload_conflict` by the adapter tests for a concurrent winner and for
+stale branch and file guards.
+
 The GitHub adapter has no provider-issued listing cursor. Folder deletion-journal
 scenarios stay with the folder route, where the deletion and its record cannot
 be published as one Git commit.

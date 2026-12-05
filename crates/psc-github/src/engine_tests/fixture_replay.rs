@@ -907,6 +907,7 @@ async fn replays_shared_scenarios_through_the_github_adapter()
     paths.sort();
     let mut ordinary = 0;
     let mut injected = 0;
+    let mut skipped: Vec<String> = Vec::new();
     for path in paths {
         if path.extension().is_none_or(|extension| extension != "json") {
             continue;
@@ -921,6 +922,7 @@ async fn replays_shared_scenarios_through_the_github_adapter()
             .unwrap_or_default();
         let id = envelope["id"].as_str().unwrap_or("unknown fixture");
         let Some(plan) = FaultPlan::from_fixture(&faults) else {
+            skipped.push(id.to_owned());
             continue;
         };
         let fixture = serde_json::from_slice(&source)?;
@@ -934,6 +936,44 @@ async fn replays_shared_scenarios_through_the_github_adapter()
         }
     }
     assert_eq!((ordinary, injected), (31, 18));
+    // Every shared scenario the GitHub replay cannot run, with the reason and
+    // where the behaviour is covered instead. A new fixture that is not listed
+    // here fails the test, so exclusions cannot grow unnoticed.
+    const EXCLUDED: [(&str, &str); 9] = [
+        ("folder_delete_recovery", "folder route: deletion journal"),
+        ("folder_delete_recreated", "folder route: deletion journal"),
+        (
+            "folder_delete_recreated_same_bytes",
+            "folder route: deletion journal",
+        ),
+        (
+            "folder_delete_staging_race",
+            "folder route: deletion journal",
+        ),
+        (
+            "lost_cursor_full_reconcile",
+            "GitHub issues no listing cursor",
+        ),
+        (
+            "duplicate_listing",
+            "snapshot test: duplicate tree entries are rejected",
+        ),
+        (
+            "partial_listing_keeps_local",
+            "snapshot test: incomplete subtrees are refused",
+        ),
+        (
+            "create_race_matching_bytes",
+            "adapter test: concurrent winner is preserved",
+        ),
+        (
+            "stale_upload_conflict",
+            "adapter test: stale branch and file guards",
+        ),
+    ];
+    let mut expected: Vec<&str> = EXCLUDED.iter().map(|(id, _)| *id).collect();
+    expected.sort_unstable();
+    assert_eq!(skipped, expected, "unlisted or newly runnable scenarios");
     eprintln!(
         "Replayed {ordinary} ordinary scenarios and {injected} fault-injection scenarios through the GitHub adapter."
     );
