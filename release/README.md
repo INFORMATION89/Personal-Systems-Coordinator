@@ -115,14 +115,16 @@ component. Record that extra inventory and license evidence before publication.
   in the generated report.
   [JNA 5.18.1 license](https://github.com/java-native-access/jna/blob/5.18.1/LICENSE) ·
   [Vendored libffi license](https://github.com/java-native-access/jna/blob/5.18.1/native/libffi/LICENSE)
-- **Android JVM inventory.** `notices/android/inventory.json` lists the 31
-  components Maven resolves for the three direct dependencies, with POM URL,
-  POM SHA-256 and declared license (checked 2026-12-05). All declare Apache-2.0
-  except JNA (dual, above) and `listenablefuture` 1.0, whose POM declares no
-  license. Unresolved: Gradle may resolve other versions, so the CI CycloneDX
-  report decides the final set and must be diffed against this file; the
-  `listenablefuture` license and the contents of `libjnidispatch.so` need
-  inspection of the real artifacts. No license text was copied for these.
+- **Android JVM inventory.** `notices/android/inventory.json` lists the 45
+  components in the Gradle CycloneDX report of the Android CI job, with POM URL,
+  POM SHA-256 and declared license (checked 2026-12-05). The report declares a
+  license for every component; the one POM that declares none is
+  `listenablefuture` 1.0, whose license text still needs inspection of the real
+  artifact. The staging step writes `android-notice-diff.json` into each review
+  bundle, listing components absent from or changed against this file; update
+  the file when it is not empty. Unresolved: the contents of `libjnidispatch.so`
+  need inspection of the real artifact. No license text was copied for these.
+  Test the comparison with `python3 -I release/test_android_notices.py`.
   The Android staging step now writes `android-notice-diff.json` into the review
   bundle, listing components absent from or changed against the inventory and any
   with no declared license. Review it with the bundle. Test the comparison with
