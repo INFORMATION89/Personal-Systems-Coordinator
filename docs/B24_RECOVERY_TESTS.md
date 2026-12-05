@@ -31,6 +31,22 @@ On macOS arm64, seeds 24, 1 and 73 passed all 72 recovery rounds. Of the
 update appeared. The fixed lease-release test covers termination after
 a committed cycle.
 
+`PSC_CRASH_NOTES` (default 32) and `PSC_CRASH_ROUNDS` (default 24) size the
+run, so longer and larger soaks need no code change:
+
+```sh
+PSC_CRASH_SEED=7 PSC_CRASH_NOTES=128 PSC_CRASH_ROUNDS=40 cargo test --locked \
+  --release -p psc-ffi --test public_api \
+  folder_soak_recovers_from_timed_process_kills -- --ignored --nocapture
+```
+
+On Linux x86-64 (container, release build, 2026-12-05) all rounds passed with
+no torn or lost file: seeds 7 and 11 at 128 notes and 40 rounds (80 kills, 76
+during partial publication, 4 before the first update), and seed 3 at 512 notes
+and 20 rounds (14 during partial publication, 6 before). Kills landing after all
+updates appeared were absent at these sizes; the 32-note default still reaches
+that case.
+
 ## Folder sync timing
 
 An opt-in test measures the engine on a local disk through the public API, with

@@ -933,13 +933,17 @@ async fn folder_soak_reconciles_many_images_and_sparse_edits()
 async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::Duration;
 
-    const NOTES: usize = 32;
-    const ROUNDS: usize = 24;
-    let seed = match std::env::var("PSC_CRASH_SEED") {
-        Ok(value) => value.parse::<u64>()?,
-        Err(std::env::VarError::NotPresent) => 24,
-        Err(error) => return Err(error.into()),
-    };
+    fn setting(name: &str, default: u64) -> Result<u64, Box<dyn std::error::Error>> {
+        match std::env::var(name) {
+            Ok(value) => Ok(value.parse::<u64>()?),
+            Err(std::env::VarError::NotPresent) => Ok(default),
+            Err(error) => Err(error.into()),
+        }
+    }
+    let seed = setting("PSC_CRASH_SEED", 24)?;
+    let notes = usize::try_from(setting("PSC_CRASH_NOTES", 32)?)?;
+    let rounds = usize::try_from(setting("PSC_CRASH_ROUNDS", 24)?)?;
+    assert!(notes > 0, "PSC_CRASH_NOTES must be positive");
     let mut random = seed;
     let source = Fixture::new()?;
     let receiver = Fixture::new()?;
@@ -959,8 +963,8 @@ async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn s
     let contents = |note: usize, round: usize| format!("# Note {note}\nEdit {round}\n");
     let mut outcomes = [0; 3];
 
-    for round in 0..=ROUNDS {
-        for note in 0..NOTES {
+    for round in 0..=rounds {
+        for note in 0..notes {
             fs::write(source.local.join(title(note)), contents(note, round))?;
         }
         if round > 0 {
@@ -973,7 +977,7 @@ async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn s
             kill_folder_child(&source, "timed", Some(Duration::from_millis(delay_ms)))
                 .map_err(|error| std::io::Error::other(format!("{context}: {error}")))?;
             let mut updated = 0;
-            for note in 0..NOTES {
+            for note in 0..notes {
                 let actual = fs::read(published.join(title(note)))?;
                 let next = contents(note, round);
                 let old = contents(note, round - 1);
@@ -985,10 +989,10 @@ async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn s
             }
             outcomes[match updated {
                 0 => 0,
-                NOTES => 2,
+                count if count == notes => 2,
                 _ => 1,
             }] += 1;
-            eprintln!("{context}: {updated}/{NOTES} updates published before recovery");
+            eprintln!("{context}: {updated}/{notes} updates published before recovery");
         }
 
         let recovered = open(&source)?;
@@ -1005,10 +1009,10 @@ async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn s
         for root in [&source.local, &receiver.local, &published] {
             assert_eq!(
                 fs::read_dir(root)?.count(),
-                NOTES,
+                notes,
                 "seed {seed}, round {round}"
             );
-            for note in 0..NOTES {
+            for note in 0..notes {
                 assert_eq!(
                     fs::read(root.join(title(note)))?,
                     contents(note, round).as_bytes(),
