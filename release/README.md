@@ -22,6 +22,32 @@ test evidence together.
    [third-party source notices](../THIRD_PARTY_NOTICES.md), along with the
    dependency license bundle, SBOMs, and finalized release notes.
 
+## Download a CI review bundle
+
+After the package tests pass, GitHub Actions attaches `psc-macos-review` and
+`psc-android-review` to the corresponding workflow runs. Each artifact contains
+a versioned tar archive and a `SHA256SUMS` file. Verify the archive after
+extracting the artifact from GitHub.
+
+```sh
+shasum -a 256 -c SHA256SUMS
+```
+
+The archive contains the tested SDK, draft release notes, source revision and
+platform inventories. The Android archive includes the debug sample APK used
+for acceptance. Use the source revision file to match both platform archives to
+the same checkout. These are review artifacts. Collect and review the complete
+dependency license bundle and release evidence before publication.
+
+To assemble a review archive locally, use Python 3.11 or newer and run the
+staging command from the checkout used for the build. Point it to the built
+package or Android Gradle project and its generated inventories.
+
+```sh
+python3 release/stage-review.py macos /path/to/psc-swift /path/to/native-sboms /path/to/new/review
+python3 release/stage-review.py android bindings/android /path/to/native-sboms /path/to/new/review
+```
+
 ## Generate the inventories
 
 Install the official Cargo SBOM tool in the release environment, then populate
@@ -37,7 +63,8 @@ The script archives the selected commit into a temporary directory. It checks
 that the committed Cargo lockfile stays unchanged and writes one CycloneDX 1.6
 JSON inventory per macOS and Android architecture. It uses Python 3 to replace
 temporary checkout paths with stable source revision references throughout
-each inventory. Cargo reports the resolved dependency graph, including package
+each inventory. Pass `macos` or `android` as the third argument to generate only
+that platform’s inventories. Cargo reports the resolved dependency graph, including package
 relationships needed for source builds.
 
 Use the same Gradle toolchain and native output as the Android build, and replace

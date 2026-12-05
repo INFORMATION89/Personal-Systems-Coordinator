@@ -6,6 +6,7 @@ on:
       - '.github/workflows/b19-macos-package.yml'
       - 'bindings/macos/**'
       - 'crates/psc-ffi/**'
+      - 'release/**'
       - 'Cargo.lock'
   workflow_dispatch:
 
@@ -29,3 +30,18 @@ jobs:
       - run: bindings/macos/build-package.sh "$RUNNER_TEMP/psc-swift"
       - run: swift test --package-path "$RUNNER_TEMP/psc-swift"
       - run: swift build --package-path "$RUNNER_TEMP/psc-swift" --product PSCSample
+      - name: Stage the macOS review bundle
+        shell: bash
+        run: |
+          cargo install --locked --version 0.5.10 cargo-cyclonedx
+          cargo fetch --locked
+          release/rust-sbom.sh HEAD "$RUNNER_TEMP/psc-sboms" macos
+          python3 release/stage-review.py macos "$RUNNER_TEMP/psc-swift" \
+            "$RUNNER_TEMP/psc-sboms" "$RUNNER_TEMP/psc-review"
+      - name: Attach the macOS review bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: psc-macos-review
+          path: ${{ runner.temp }}/psc-review/
+          compression-level: 0
+          if-no-files-found: error

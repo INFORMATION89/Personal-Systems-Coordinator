@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/b20-android-package.yml'
       - 'bindings/android/**'
+      - 'release/**'
       - 'crates/**'
       - 'Cargo.lock'
   workflow_dispatch:
@@ -94,4 +95,23 @@ jobs:
         with:
           name: psc-android-aar
           path: bindings/android/library/build/outputs/aar/library-release.aar
+          if-no-files-found: error
+      - name: Stage the Android review bundle
+        shell: bash
+        run: |
+          cargo install --locked --version 0.5.10 cargo-cyclonedx
+          cargo fetch --locked
+          release/rust-sbom.sh HEAD "$RUNNER_TEMP/psc-sboms" android
+          version="$(python3 -c 'import tomllib; print(tomllib.loads(open("Cargo.toml").read())["workspace"]["package"]["version"])')"
+          gradle -p bindings/android --no-daemon -PpscNativeDir="$RUNNER_TEMP/psc-native" \
+            -PpscReleaseVersion="$version" --init-script "$PWD/release/android-sbom.init.gradle" \
+            :library:cyclonedxDirectBom :sample:cyclonedxDirectBom
+          python3 release/stage-review.py android bindings/android \
+            "$RUNNER_TEMP/psc-sboms" "$RUNNER_TEMP/psc-review"
+      - name: Attach the Android review bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: psc-android-review
+          path: ${{ runner.temp }}/psc-review/
+          compression-level: 0
           if-no-files-found: error
