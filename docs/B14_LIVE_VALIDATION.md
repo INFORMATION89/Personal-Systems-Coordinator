@@ -37,7 +37,8 @@ repository and the test report.
 3. Edit the same note on both devices. Sync in sequence and verify that both
    versions survive. Compare the recorded base and remote branch tip after
    publishing and after a retry.
-4. Revoke the test App authorization and verify that the host prompts for sign-in
+4. Publish a first sync of at least 150 small synthetic notes and one non-text file. Verify that GitHub stores each note byte-for-byte, including CRLF line endings and a leading byte-order mark, and that the sync needed few write requests. A refused sync with `incomplete` means a stored blob differed from the local hash. Report the case and set `github_inline_content_max_bytes` to 0 while it is investigated.
+5. Revoke the test App authorization and verify that the host prompts for sign-in
    again. Record or compare only redacted error codes. Keep secondary-throttling
    behavior in the synthetic tests unless GitHub returns it during ordinary test
    use. Do not generate traffic to force a throttle.

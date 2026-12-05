@@ -112,6 +112,9 @@ pub struct Settings {
     pub github_max_file_size_bytes: u64,
     /// Maximum subtree requests used to read one GitHub snapshot after a truncated listing.
     pub github_max_tree_requests: u32,
+    /// Total bytes of small UTF-8 files a GitHub publication sends inside its tree request.
+    /// Zero sends every file as a separate blob.
+    pub github_inline_content_max_bytes: u64,
     /// Default sync budget in milliseconds, if the host has set one.
     pub default_sync_budget_ms: Option<u64>,
     /// Timeout in milliseconds for a request.
@@ -157,6 +160,7 @@ impl Default for Settings {
             max_file_size_bytes: 50 * 1024 * 1024,
             github_max_file_size_bytes: 30_000_000,
             github_max_tree_requests: 100,
+            github_inline_content_max_bytes: 500_000,
             default_sync_budget_ms: None,
             request_timeout_ms: 30_000,
             max_retries: 3,

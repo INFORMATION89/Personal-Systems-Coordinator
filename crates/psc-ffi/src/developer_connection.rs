@@ -132,6 +132,7 @@ pub fn connect_github(
                 max_response_bytes: settings.max_file_size_bytes,
                 max_file_bytes: settings.github_file_size_limit_bytes(),
                 max_tree_requests: settings.github_max_tree_requests,
+                max_inline_bytes: settings.github_inline_content_max_bytes,
             },
             token,
             client,
