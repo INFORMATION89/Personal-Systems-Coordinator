@@ -66,11 +66,8 @@
 
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
-| B26 | Release notes, dependency inventories and notices | C (preparation portion); Owner/S (final clearance) | In progress | Release notes, inventories and checksummed CI review bundles are on main (#60). #61 merged into the bundle branch, not main; carry its notice changes forward. Final Rust notice gaps, Android JVM/embedded notices, signed device evidence, provider approvals and publication remain open. | #56, #60, #61 (branch only) |
-| B26-N | Carry reviewed Rust notice tooling from #61 to main | C | **Ready** | Reconcile the stacked merge without duplicating #60. Verify the diff and required CI; seven missing Rust license texts and remaining Android notices are still unresolved. | #61 (branch only) |
-| R2 | Formal security and privacy review | O | Waiting | Complete acceptance and recovery evidence (B23/B24); include B14 live evidence, native credentials, file safety and dependencies. | — |
-| B25 | Correct R2 findings | S | Waiting | R2 | — |
-| Release | Owner approves PSC 1.0 | Owner | Waiting | First-release acceptance, B25, B26 and approval of public contracts/packages. | — |
+| B26 | Release notes, dependency inventories and notices | C (preparation portion); Owner/S (final clearance) | In review | Release notes, inventories and checksummed CI review bundles are on main (#60). #61's notice tooling is carried to main in #63. Final Rust notice gaps, Android JVM/embedded notices, signed device evidence, provider approvals and publication remain open. | #56, #60, #61, #63 |
+| B26-N | Carry reviewed Rust notice tooling from #61 to main | C | In review | Carries #61's notice tooling onto current main without duplicating #60. seven missing Rust license texts and remaining Android notices are still unresolved. | #61, #63 |
 
 **Reconciled 2026-12-05:** #59 and #60 are merged into `main` (`8b8d67b`). #61 is merged into `codex/b26-review-bundles`, but its changes are not on `main`; the branch comparison shows notice tooling changes remain outstanding. All three PRs passed their pre-merge CI; the latest main run [47488890682](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47488890682) was in progress at reconciliation. Merged implementation is not final acceptance.
 
