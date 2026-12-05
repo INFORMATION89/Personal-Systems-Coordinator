@@ -110,6 +110,8 @@ pub struct Settings {
     pub max_file_size_bytes: u64,
     /// Additional maximum file size in bytes on GitHub.
     pub github_max_file_size_bytes: u64,
+    /// Maximum subtree requests used to read one GitHub snapshot after a truncated listing.
+    pub github_max_tree_requests: u32,
     /// Default sync budget in milliseconds, if the host has set one.
     pub default_sync_budget_ms: Option<u64>,
     /// Timeout in milliseconds for a request.
@@ -154,6 +156,7 @@ impl Default for Settings {
             mass_delete_count_threshold: 50,
             max_file_size_bytes: 50 * 1024 * 1024,
             github_max_file_size_bytes: 30_000_000,
+            github_max_tree_requests: 100,
             default_sync_budget_ms: None,
             request_timeout_ms: 30_000,
             max_retries: 3,

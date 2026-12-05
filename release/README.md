@@ -33,11 +33,12 @@ extracting the artifact from GitHub.
 shasum -a 256 -c SHA256SUMS
 ```
 
-The archive contains the tested SDK, draft release notes, source revision and
-platform inventories. The Android archive includes the debug sample APK used
-for acceptance. Use the source revision file to match both platform archives to
-the same checkout. These are review artifacts. Collect and review the complete
-dependency license bundle and release evidence before publication.
+The archive contains the tested SDK, draft release notes, source revision,
+platform inventories and the available Rust license and notice files. The
+Android archive includes the debug sample APK used for acceptance. Use the
+source revision file to match both platform archives to the same checkout.
+Collect the remaining third-party notices and review the release evidence
+before publication.
 
 To assemble a review archive locally, use Python 3.11 or newer and run the
 staging command from the checkout used for the build. Point it to the built
@@ -85,6 +86,19 @@ belongs to the sample runtime. Keep the sample's inventory when distributing
 its APK.
 
 ## Check the dependency notices
+
+The `licenses/rust/index.json` file maps the reviewed Cargo components to
+their declared licenses, target inventories, available upstream revisions and
+the notice files included in the archive. Each copied file has a SHA-256
+checksum. Review `packages_without_notice_files` for dependencies whose crate
+archive lacks a recognized top-level notice or a manifest-declared license
+file. Obtain their exact upstream notices before publication. The index
+records all components in the native inventory, which may include dependencies
+used when building from source. With the current lockfile, seven crates
+lack packaged notice files on both platforms, including six UniFFI crates
+and `rusqlite_migration`. The UniFFI license is available at its recorded
+source revision. The index retains each crate's provenance for follow-up.
+[UniFFI license at the published crate revision](https://raw.githubusercontent.com/mozilla/uniffi-rs/00cd7e313cf73c78637161831ff17f8f53f7b824/LICENSE)
 
 The resolver reports describe Cargo and Maven components. Inspect the
 archive and upstream notice files for native code embedded inside a resolved
