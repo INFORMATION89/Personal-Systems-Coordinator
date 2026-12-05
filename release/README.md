@@ -123,6 +123,10 @@ component. Record that extra inventory and license evidence before publication.
   report decides the final set and must be diffed against this file; the
   `listenablefuture` license and the contents of `libjnidispatch.so` need
   inspection of the real artifacts. No license text was copied for these.
+  The Android staging step now writes `android-notice-diff.json` into the review
+  bundle, listing components absent from or changed against the inventory and any
+  with no declared license. Review it with the bundle. Test the comparison with
+  `python3 -I release/test_android_notices.py`.
 - **SQLite.** The current lockfile resolves `libsqlite3-sys` 0.40.0. Its
   bundled header identifies SQLite 3.54.1, source ID ending in
   `555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76`.
