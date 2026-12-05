@@ -504,7 +504,7 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
     let mut now = OffsetDateTime::parse(&fixture.initial_state.clock, &Rfc3339)?;
     let root = tempfile::tempdir()?;
     let mut devices = connect_all(&fixture, root.path(), &settings)?;
-    let repository = selected()?;
+    let repository = selected_with(10, 500_000)?;
     let network = initial_network(&fixture.initial_state)?;
     network
         .0

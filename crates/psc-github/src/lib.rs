@@ -41,6 +41,8 @@ pub struct RepositoryConfig {
     pub max_file_bytes: u64,
     /// Maximum subtree requests per snapshot when the recursive listing is truncated.
     pub max_tree_requests: u32,
+    /// Total bytes of small UTF-8 files sent inline in one tree request. Zero disables inlining.
+    pub max_inline_bytes: u64,
 }
 
 /// GitHub route failures safe for a host to report.
@@ -187,6 +189,7 @@ struct Repository {
     max_response_bytes: u64,
     max_file_bytes: u64,
     max_tree_requests: u32,
+    max_inline_bytes: u64,
 }
 
 impl Repository {
@@ -233,6 +236,7 @@ impl Repository {
             max_response_bytes: config.max_response_bytes,
             max_file_bytes: config.max_file_bytes,
             max_tree_requests: config.max_tree_requests,
+            max_inline_bytes: config.max_inline_bytes,
         })
     }
 
@@ -284,10 +288,21 @@ impl Repository {
             files: BTreeMap::new(),
             unavailable: BTreeSet::new(),
         };
-        let tree = self.tree(transport, &tree_id, true).await?;
+        self.read_files(transport, &tree_id, &mut snapshot).await?;
+        Ok(snapshot)
+    }
+
+    /// Read every file of a tree into `snapshot`, walking subtrees if the listing is truncated.
+    async fn read_files(
+        &self,
+        transport: &impl Transport,
+        tree_id: &str,
+        snapshot: &mut Snapshot,
+    ) -> Result<(), RepositoryError> {
+        let tree = self.tree(transport, tree_id, true).await?;
         let mut observed = BTreeSet::new();
         if tree.truncated {
-            let mut pending = vec![(String::new(), tree_id)];
+            let mut pending = vec![(String::new(), tree_id.to_owned())];
             let mut requests = 0;
             while let Some((prefix, id)) = pending.pop() {
                 requests += 1;
@@ -329,7 +344,7 @@ impl Repository {
                 }
             }
         }
-        Ok(snapshot)
+        Ok(())
     }
 
     async fn tree(
