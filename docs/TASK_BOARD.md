@@ -47,7 +47,7 @@
 | B8 | Workspace format, initialization, registry and device metadata | S (Codex, owner-authorized) | Done | — | #33 |
 | B9 | Sync reports, cancellation, time budgets and full offline verification | S (Codex, owner-authorized) | Done | — | #34 |
 | B10 | Real-folder adapter and scenario replay | S (Codex, owner-authorized) | Done | Offline adapter and replay merged. Native coordination is required for ordinary shared folders. | #35, #36 |
-| B11 | Standalone folder CLI and scripted two-folder demo | C | In progress | Demo and state inspection merged. Folder initialization and guarded sync need safe host coordination. Read-only folder connection is in B17. | #37 |
+| B11 | Standalone folder CLI and scripted two-folder demo | C | Waiting | Owner decision on folder initialization and sync from the CLI: see [the brief](B11_FOLDER_COORDINATION_DECISION.md) (recommendation: close B11 as it stands). Demo and state inspection merged. Read-only folder connection is in B17. | #37 |
 | B12 | HTTP client, retry limits, timeouts and redacted diagnostics | S (Codex, owner-authorized) | Done | Offline transport and license checks passed | #38 |
 | B13 | Browser PKCE, GitHub device sign-in and credential store interface | S (Codex, owner-authorized) | Done | Sign-in flows merged. Platform sign-in and credential storage remain host work. | #39, #41 |
 | B14 | GitHub adapter with guarded commits | S (Codex, owner-authorized) | In review | Engine integration merged. GitHub replay passes 49 of 58 shared scenarios, including conflict-name retries. The [live checks](B14_LIVE_VALIDATION.md) remain open. The [interim review](REVIEW_B12-B14_2026-12-02.md) identified fixes to land before live validation. Opus review pending. | #40, #41, #43, #44, #49 |
