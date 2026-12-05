@@ -1029,3 +1029,117 @@ async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn s
     );
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "opt-in folder sync timing report"]
+async fn folder_sync_timing_report() -> Result<(), Box<dyn std::error::Error>> {
+    use std::time::Instant;
+
+    const NOTES: usize = 512;
+    const LARGE_MIB: usize = 20;
+    let source = Fixture::new()?;
+    let receiver = Fixture::new()?;
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let open = |fixture: &Fixture| {
+        Psc::new(
+            fixture.config(),
+            None,
+            Some(Box::new(TestCoordinator(lease.clone()))),
+        )
+    };
+    let writer = open(&source)?;
+    let reader = open(&receiver)?;
+    for client in [&writer, &reader] {
+        client.clone().begin_connect(Route::Folder).await?;
+        client.clone().complete_connect(source.response()).await?;
+    }
+    // Pseudo-random bytes so hashing and copying see incompressible data.
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let large: Vec<u8> = (0..LARGE_MIB * 1024 * 1024)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 32) as u8
+        })
+        .collect();
+    fs::create_dir(source.local.join("notes"))?;
+    for i in 0..NOTES {
+        fs::write(
+            source.local.join(format!("notes/{i:04}.md")),
+            format!("# Note {i}\n{}\n", "text ".repeat(100)),
+        )?;
+    }
+    let mut rows = Vec::new();
+    let mut measure = |label: &'static str, started: Instant, uploaded: u64, downloaded: u64| {
+        rows.push(format!(
+            "{label}: {:.0} ms ({uploaded} up, {downloaded} down)",
+            started.elapsed().as_secs_f64() * 1000.0
+        ));
+    };
+
+    let started = Instant::now();
+    let up = writer.clone().sync_now(None, None).await?;
+    measure(
+        "512 notes, first upload",
+        started,
+        up.uploaded,
+        up.downloaded,
+    );
+    let started = Instant::now();
+    let down = reader.clone().sync_now(None, None).await?;
+    measure(
+        "512 notes, first download",
+        started,
+        down.uploaded,
+        down.downloaded,
+    );
+    let started = Instant::now();
+    let idle = writer.clone().sync_now(None, None).await?;
+    measure(
+        "512 notes, nothing changed",
+        started,
+        idle.uploaded,
+        idle.downloaded,
+    );
+
+    fs::write(source.local.join("notes/0000.md"), "# Note 0\nedited\n")?;
+    let started = Instant::now();
+    let up = writer.clone().sync_now(None, None).await?;
+    measure(
+        "one note edited, upload",
+        started,
+        up.uploaded,
+        up.downloaded,
+    );
+    let started = Instant::now();
+    let down = reader.clone().sync_now(None, None).await?;
+    measure(
+        "one note edited, download",
+        started,
+        down.uploaded,
+        down.downloaded,
+    );
+
+    fs::write(source.local.join("large.png"), &large)?;
+    let started = Instant::now();
+    let up = writer.clone().sync_now(None, None).await?;
+    measure("20 MiB image, upload", started, up.uploaded, up.downloaded);
+    let started = Instant::now();
+    let down = reader.clone().sync_now(None, None).await?;
+    measure(
+        "20 MiB image, download",
+        started,
+        down.uploaded,
+        down.downloaded,
+    );
+
+    assert_eq!(fs::read(receiver.local.join("large.png"))?, large);
+    for report in [&up, &down] {
+        assert_eq!(report.error, None);
+    }
+    for row in rows {
+        println!("{row}");
+    }
+    Ok(())
+}

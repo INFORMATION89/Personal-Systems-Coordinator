@@ -59,7 +59,7 @@
 | B19 | macOS Swift package, native host services and sample | S (Codex, owner-authorized) | Done | Mac host integration reached main in #51. Universal packaging and XCTest passed. Signed Keychain and live GitHub checks remain open. | #50, #51 |
 | B20 | Android AAR, native host services and sample | S (Codex, owner-authorized) | Done | The package and native sample merged in #52. The three tests passed on arm64 and x86_64 emulators. Physical phone acceptance remains open. | #52 |
 | B23 | Two-device Commonplace-shaped acceptance | C (automated portion) | In review | Offline folder convergence and the [physical-device protocol](B23_ACCEPTANCE.md) merged through #52. Mac and Android phone acceptance through the dedicated GitHub repository remains open. | #52, #54 |
-| B24 | Process restart, bounded scale and version 1 upgrades | C (automated portion) | In review | [Recovery coverage](B24_RECOVERY_TESTS.md) includes host kills, a 512-file workload, migration with pending deletions and timed interruption stress. Physical phone and live GitHub measurements remain open. | #55, #57, #58 |
+| B24 | Process restart, bounded scale and version 1 upgrades | C (automated portion) | In review | [Recovery coverage](B24_RECOVERY_TESTS.md) includes host kills, a 512-file workload, migration with pending deletions and timed interruption stress. A folder timing report is in review in #68. Physical phone and live GitHub measurements remain open. | #55, #57, #58, #68 |
 
 ### Release preparation
 
