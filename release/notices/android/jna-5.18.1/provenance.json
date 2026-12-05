@@ -1,0 +1,39 @@
+{
+  "component": "net.java.dev.jna:jna:5.18.1",
+  "checked": "2026-12-05",
+  "artifact": {
+    "url": "https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.18.1/jna-5.18.1.aar",
+    "sha1": "8e93d068c4eab70ada4c79e010198a112aa3c581",
+    "sha1_matches_repository_checksum": true
+  },
+  "chosen_license": "Apache-2.0 (the dual license offers Apache-2.0 or LGPL-2.1-or-later)",
+  "files": [
+    {
+      "file": "LICENSE",
+      "source": "META-INF/LICENSE inside classes.jar of the AAR",
+      "sha256": "07c938b23950ab7d47a24ef35f9f5da3a05ae164278dc959ad6994135ed59ff1"
+    },
+    {
+      "file": "AL2.0",
+      "source": "META-INF/AL2.0 inside classes.jar of the AAR",
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+      "file": "libffi-LICENSE",
+      "source": "https://raw.githubusercontent.com/java-native-access/jna/5.18.1/native/libffi/LICENSE (tag 5.18.1)",
+      "sha256": "2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388"
+    }
+  ],
+  "native_libraries": [
+    {
+      "path": "jni/arm64-v8a/libjnidispatch.so",
+      "sha256": "abc26e994517bcaa3309acdb0a27373864086c7569c89d3087b8626fada9ef06"
+    },
+    {
+      "path": "jni/x86_64/libjnidispatch.so",
+      "sha256": "3809247e9b804a05ed8377b87d545cf5b5e97f960f75e725bc8497b40260e417"
+    }
+  ],
+  "native_evidence": "libjnidispatch.so contains the libffi symbol LIBFFI_TMPDIR, so libffi is linked in; its upstream license text is kept as libffi-LICENSE. The AAR also carries libraries for other ABIs that PSC does not ship.",
+  "unresolved": "The libffi revision linked into the prebuilt libraries is not stated in the AAR; the text is taken from the JNA 5.18.1 source tag. The LGPL-2.1 text (META-INF/LGPL2.1 in the AAR) is not kept because the Apache-2.0 option is chosen."
+}

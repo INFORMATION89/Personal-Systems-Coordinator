@@ -110,25 +110,13 @@ component. Record that extra inventory and license evidence before publication.
 
 - **JNA 5.18.1.** The Android runtime resolves JNA with an Apache-2.0 or
   LGPL-2.1-or-later option. Use the Apache-2.0 option for the candidate.
-  The resolved AAR includes `libjnidispatch.so` for both PSC targets. Retain
-  its embedded libffi notice and preserve the original JNA license metadata
-  in the generated report.
+  `notices/android/jna-5.18.1` keeps the license notice and Apache-2.0 text
+  from the AAR's own `META-INF` and the libffi license from the 5.18.1 source
+  tag, with checksums and the AAR's checksum in `provenance.json`. The AAR
+  ships `libjnidispatch.so`, which links libffi; the libffi revision is not
+  stated in the AAR, so the tag's text is used and the gap is recorded there.
   [JNA 5.18.1 license](https://github.com/java-native-access/jna/blob/5.18.1/LICENSE) ·
   [Vendored libffi license](https://github.com/java-native-access/jna/blob/5.18.1/native/libffi/LICENSE)
-- **Android JVM inventory.** `notices/android/inventory.json` lists the 45
-  components in the Gradle CycloneDX report of the Android CI job, with POM URL,
-  POM SHA-256 and declared license (checked 2026-12-05). The report declares a
-  license for every component; the one POM that declares none is
-  `listenablefuture` 1.0, whose license text still needs inspection of the real
-  artifact. The staging step writes `android-notice-diff.json` into each review
-  bundle, listing components absent from or changed against this file; update
-  the file when it is not empty. Unresolved: the contents of `libjnidispatch.so`
-  need inspection of the real artifact. No license text was copied for these.
-  Test the comparison with `python3 -I release/test_android_notices.py`.
-  The Android staging step now writes `android-notice-diff.json` into the review
-  bundle, listing components absent from or changed against the inventory and any
-  with no declared license. Review it with the bundle. Test the comparison with
-  `python3 -I release/test_android_notices.py`.
 - **SQLite.** The current lockfile resolves `libsqlite3-sys` 0.40.0. Its
   bundled header identifies SQLite 3.54.1, source ID ending in
   `555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76`.
