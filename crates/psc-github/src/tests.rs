@@ -57,6 +57,10 @@ impl Transport for Recorded {
 }
 
 pub(super) fn selected() -> Result<Repository, RepositoryError> {
+    selected_with_tree_requests(10)
+}
+
+fn selected_with_tree_requests(max_tree_requests: u32) -> Result<Repository, RepositoryError> {
     Repository::new(
         RepositoryConfig {
             owner: "sample-owner".into(),
@@ -65,6 +69,7 @@ pub(super) fn selected() -> Result<Repository, RepositoryError> {
             user_agent: "PSC synthetic tests".into(),
             max_response_bytes: 100_000,
             max_file_bytes: 64_000,
+            max_tree_requests,
         },
         "synthetic-credential",
     )
@@ -132,6 +137,36 @@ async fn a_truncated_tree_is_replaced_by_a_complete_walk_at_the_pinned_revision(
         BTreeSet::from(["notes/link.md".into()])
     );
     transport.complete()
+}
+
+#[tokio::test]
+async fn a_truncated_tree_walk_stops_at_the_configured_request_cap() -> Result<(), RepositoryError>
+{
+    // The recorded transport has no reply for the subtree, so a request beyond the cap
+    // would fail differently from `Incomplete`.
+    let transport = Recorded::new(start_snapshot().into_iter().chain([
+        response(
+            &format!("/git/trees/{ROOT}?recursive=1"),
+            include_str!("fixtures/truncated-root.json"),
+        ),
+        response(
+            &format!("/git/trees/{ROOT}"),
+            include_str!("fixtures/root.json"),
+        ),
+    ]));
+    assert_eq!(
+        selected_with_tree_requests(1)?.snapshot(&transport).await,
+        Err(RepositoryError::Incomplete)
+    );
+    transport.complete()
+}
+
+#[test]
+fn a_zero_tree_request_cap_is_a_configuration_error() {
+    assert!(matches!(
+        selected_with_tree_requests(0),
+        Err(RepositoryError::Configuration)
+    ));
 }
 
 #[tokio::test]

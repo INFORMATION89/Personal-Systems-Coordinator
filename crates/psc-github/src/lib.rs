@@ -39,6 +39,8 @@ pub struct RepositoryConfig {
     pub max_response_bytes: u64,
     /// Byte limit for one application file.
     pub max_file_bytes: u64,
+    /// Maximum subtree requests per snapshot when the recursive listing is truncated.
+    pub max_tree_requests: u32,
 }
 
 /// GitHub route failures safe for a host to report.
@@ -184,6 +186,7 @@ struct Repository {
     headers: HeaderMap,
     max_response_bytes: u64,
     max_file_bytes: u64,
+    max_tree_requests: u32,
 }
 
 impl Repository {
@@ -194,6 +197,7 @@ impl Repository {
             || !valid_path(&config.branch)
             || config.max_response_bytes == 0
             || config.max_file_bytes == 0
+            || config.max_tree_requests == 0
             || config.user_agent.trim().is_empty()
         {
             return Err(RepositoryError::Configuration);
@@ -228,6 +232,7 @@ impl Repository {
             headers,
             max_response_bytes: config.max_response_bytes,
             max_file_bytes: config.max_file_bytes,
+            max_tree_requests: config.max_tree_requests,
         })
     }
 
@@ -283,7 +288,12 @@ impl Repository {
         let mut observed = BTreeSet::new();
         if tree.truncated {
             let mut pending = vec![(String::new(), tree_id)];
+            let mut requests = 0;
             while let Some((prefix, id)) = pending.pop() {
+                requests += 1;
+                if requests > self.max_tree_requests {
+                    return Err(RepositoryError::Incomplete);
+                }
                 let tree = self.tree(transport, &id, false).await?;
                 if tree.truncated {
                     return Err(RepositoryError::Incomplete);

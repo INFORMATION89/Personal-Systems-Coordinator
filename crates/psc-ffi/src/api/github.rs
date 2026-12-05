@@ -131,6 +131,7 @@ impl GitHubTarget {
                 user_agent: concat!("psc/", env!("CARGO_PKG_VERSION")).into(),
                 max_response_bytes: settings.max_file_size_bytes,
                 max_file_bytes: settings.github_file_size_limit_bytes(),
+                max_tree_requests: settings.github_max_tree_requests,
             },
             &credential.access_token,
             http(settings)?,
