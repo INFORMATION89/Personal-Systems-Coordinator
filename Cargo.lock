@@ -1232,10 +1232,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "psc-gdrive"
-version = "0.1.0"
-
-[[package]]
 name = "psc-github"
 version = "0.1.0"
 dependencies = [
@@ -1291,10 +1287,6 @@ dependencies = [
  "tracing-subscriber",
  "wiremock",
 ]
-
-[[package]]
-name = "psc-webdav"
-version = "0.1.0"
 
 [[package]]
 name = "quinn"
