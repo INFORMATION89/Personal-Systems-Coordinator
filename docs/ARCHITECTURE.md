@@ -266,8 +266,8 @@ A Cargo workspace:
 | `psc-state` | Device-local state in SQLite: index, bases, checkpoints, pending file operations, lock, route, device ID | `rusqlite` |
 | `psc-adapter` | The `StorageAdapter` trait and capability flags; a fault-injecting in-memory adapter for tests | — |
 | `psc-folder` | Local folder adapter | `psc-adapter` |
-| `psc-webdav` | WebDAV adapter (thin client: PROPFIND, GET, PUT, DELETE, MKCOL, MOVE) | `psc-transport` |
-| `psc-gdrive` | Google Drive adapter (thin REST client for the endpoints used) | `psc-transport` |
+| `psc-webdav` | WebDAV adapter (thin client: PROPFIND, GET, PUT, DELETE, MKCOL, MOVE). Version 1.1; crate created when B15/B16 start | `psc-transport` |
+| `psc-gdrive` | Google Drive adapter (thin REST client for the endpoints used). Version 1.1; crate created when B15/B16 start | `psc-transport` |
 | `psc-github` | GitHub adapter (Git data API for batched commits; contents and trees for reading) | `psc-transport` |
 | `psc-transport` | HTTP client, retries and backoff, OAuth flows, credential handling | `reqwest`, `oauth2` |
 | `psc-ffi` | The public API exported through UniFFI (§8) | all of the above |

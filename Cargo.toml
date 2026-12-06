@@ -6,12 +6,10 @@ members = [
     "crates/psc-core",
     "crates/psc-ffi",
     "crates/psc-folder",
-    "crates/psc-gdrive",
     "crates/psc-github",
     "crates/psc-state",
     "crates/psc-testkit",
     "crates/psc-transport",
-    "crates/psc-webdav",
 ]
 
 [workspace.package]
