@@ -9,8 +9,6 @@ use psc_adapter::{
     Removal, StorageAdapter, StoredFile, WriteGuard, Writes,
 };
 use rustix::fs::FileType;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::rooted::{Rooted, component, is_dataless, regular_and_local, revision};
@@ -254,7 +252,10 @@ impl<P: FolderPlatform> FolderAdapter<P> {
         Ok(format!("{}/{device}.jsonl", self.tombstones))
     }
 
-    fn read_records(&self, path: &str) -> Result<(Vec<Tombstone>, Option<String>), AdapterError> {
+    fn read_records(
+        &self,
+        path: &str,
+    ) -> Result<(Vec<DeletionRecord>, Option<String>), AdapterError> {
         let Some(file) = self.read_path(path)? else {
             return Ok((Vec::new(), None));
         };
@@ -270,7 +271,7 @@ impl<P: FolderPlatform> FolderAdapter<P> {
     fn write_records(
         &self,
         path: &str,
-        records: &[Tombstone],
+        records: &[DeletionRecord],
         existing: bool,
     ) -> Result<(), AdapterError> {
         let mut bytes = Vec::new();
@@ -431,7 +432,7 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
                 return Ok(false);
             };
             let (entries, _) = self.read_records(&entry.path)?;
-            tombstones.extend(entries.into_iter().map(|entry| entry.record(name)));
+            tombstones.extend(entries.into_iter().map(|entry| entry.from_device(name)));
             Ok(false)
         })?;
         Ok(tombstones)
@@ -486,15 +487,10 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
                 return Err(AdapterError::PreconditionFailed);
             }
             let (mut entries, revision) = self.read_records(&path)?;
-            if entries.iter().any(|entry| entry.matches(&record)) {
+            if entries.iter().any(|entry| entry.same_version(&record)) {
                 return Ok(());
             }
-            entries.push(Tombstone {
-                path: record.path,
-                content_hash: record.content_hash,
-                deleted_at: record.deleted_at,
-                extra: BTreeMap::new(),
-            });
+            entries.push(record);
             self.write_records(&path, &entries, revision.is_some())
         })
     }
@@ -504,7 +500,7 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
         self.guarded(|| {
             let (mut entries, revision) = self.read_records(&path)?;
             let before = entries.len();
-            entries.retain(|entry| !entry.matches(record));
+            entries.retain(|entry| !entry.same_version(record));
             if entries.len() == before {
                 return Ok(());
             }
@@ -540,32 +536,6 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
             }
             self.root.move_guarded(&from, &to, expected)
         })
-    }
-}
-
-#[derive(Deserialize, Serialize)]
-struct Tombstone {
-    path: String,
-    content_hash: String,
-    deleted_at: String,
-    #[serde(flatten)]
-    extra: BTreeMap<String, Value>,
-}
-
-impl Tombstone {
-    fn matches(&self, record: &DeletionRecord) -> bool {
-        self.path == record.path
-            && self.content_hash == record.content_hash
-            && self.deleted_at == record.deleted_at
-    }
-
-    fn record(self, device: &str) -> DeletionRecord {
-        DeletionRecord {
-            path: self.path,
-            content_hash: self.content_hash,
-            deleted_at: self.deleted_at,
-            device_id: device.into(),
-        }
     }
 }
 

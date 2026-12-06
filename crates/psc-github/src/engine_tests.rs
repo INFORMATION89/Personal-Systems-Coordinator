@@ -566,6 +566,7 @@ async fn the_adapter_publishes_a_deleted_file_and_its_tombstone_together()
         device_id: DEVICE.into(),
         content_hash: psc_core::sync::content_hash(b"original note"),
         deleted_at: "2026-01-01T12:00:00Z".into(),
+        ..Default::default()
     };
     let revision = blob_id(b"original note");
     adapter
@@ -607,6 +608,7 @@ async fn a_move_reuses_the_existing_blob_and_publishes_the_deletion_record_in_th
         device_id: DEVICE.into(),
         content_hash: psc_core::sync::content_hash(b"original note"),
         deleted_at: "2026-01-01T12:00:00Z".into(),
+        ..Default::default()
     };
     let revision = blob_id(b"original note");
     assert_eq!(

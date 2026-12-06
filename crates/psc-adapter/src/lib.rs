@@ -7,6 +7,9 @@ pub mod memory;
 use std::collections::BTreeMap;
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
 /// How a route accepts writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Writes {
@@ -98,16 +101,42 @@ pub struct Listing {
 }
 
 /// Provider-neutral evidence that a particular file version was removed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// This is also the wire record in a tombstone JSON Lines file. The device comes from the
+/// file name, so it is not part of the wire form.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeletionRecord {
     /// App-relative file path.
     pub path: String,
-    /// Hash of the removed bytes.
+    /// Hash of the removed bytes in sha256 wire format.
     pub content_hash: String,
     /// UTC deletion time in RFC 3339 format.
     pub deleted_at: String,
     /// Device that published the record.
+    #[serde(skip)]
     pub device_id: String,
+    /// Future schema fields. Known field names belong in the typed fields above.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl DeletionRecord {
+    /// This record attributed to the device whose file it was read from.
+    #[must_use]
+    pub fn from_device(self, device: &str) -> Self {
+        Self {
+            device_id: device.into(),
+            ..self
+        }
+    }
+
+    /// Whether both records name the same removed file version.
+    #[must_use]
+    pub fn same_version(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.content_hash == other.content_hash
+            && self.deleted_at == other.deleted_at
+    }
 }
 
 /// A complete view of workspace metadata under one adapter guard.

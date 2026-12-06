@@ -2,10 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+use psc_adapter::DeletionRecord;
 use psc_core::error::PscError;
-use psc_core::metadata::{
-    AppRegistryEntry, DeviceStatus, ReaderRequirement, Tombstone, WorkspaceMetadata,
-};
+use psc_core::metadata::{AppRegistryEntry, DeviceStatus, ReaderRequirement, WorkspaceMetadata};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -22,7 +21,7 @@ fn schema_samples_round_trip() -> Result<(), serde_json::Error> {
     round_trip::<WorkspaceMetadata>(include_str!("data/workspace.json"))?;
     round_trip::<AppRegistryEntry>(include_str!("data/app-registry.json"))?;
     round_trip::<DeviceStatus>(include_str!("data/device-status.json"))?;
-    round_trip::<Tombstone>(include_str!("data/tombstone.json"))
+    round_trip::<DeletionRecord>(include_str!("data/tombstone.json"))
 }
 
 #[test]
@@ -59,5 +58,5 @@ fn required_fields_do_not_silently_default() {
     assert!(serde_json::from_str::<WorkspaceMetadata>("{}").is_err());
     assert!(serde_json::from_str::<AppRegistryEntry>("{}").is_err());
     assert!(serde_json::from_str::<DeviceStatus>("{}").is_err());
-    assert!(serde_json::from_str::<Tombstone>("{}").is_err());
+    assert!(serde_json::from_str::<DeletionRecord>("{}").is_err());
 }

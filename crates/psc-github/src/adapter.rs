@@ -4,7 +4,6 @@ use psc_adapter::{
     AdapterError, Capabilities, Commit, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
     StorageAdapter, StoredFile, WriteGuard, Writes,
 };
-use serde::Serialize;
 use sha1::{Digest, Sha1};
 
 use super::*;
@@ -256,7 +255,7 @@ impl<'a, T: Transport> Batch<'a, T> {
         Ok(format!("{}{device}.jsonl", self.tombstones))
     }
 
-    async fn read_records(&self, path: &str) -> Result<Vec<Tombstone>, AdapterError> {
+    async fn read_records(&self, path: &str) -> Result<Vec<DeletionRecord>, AdapterError> {
         let Some(file) = self.read(path).await? else {
             return Ok(Vec::new());
         };
@@ -267,7 +266,11 @@ impl<'a, T: Transport> Batch<'a, T> {
             .collect()
     }
 
-    fn stage_records(&mut self, path: String, records: &[Tombstone]) -> Result<(), AdapterError> {
+    fn stage_records(
+        &mut self,
+        path: String,
+        records: &[DeletionRecord],
+    ) -> Result<(), AdapterError> {
         if records.is_empty() {
             self.changes.insert(path, None);
         } else {
@@ -468,7 +471,7 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
                     self.read_records(&path)
                         .await?
                         .into_iter()
-                        .map(|entry| entry.into_record(device)),
+                        .map(|entry| entry.from_device(device)),
                 );
             }
         }
@@ -485,17 +488,12 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
         self.guard(&content_path, WriteGuard::Match(expected))?;
         let log = self.log_path(&record.device_id)?;
         let mut records = self.read_records(&log).await?;
-        if !records.iter().any(|entry| entry.matches(&record)) {
+        if !records.iter().any(|entry| entry.same_version(&record)) {
             let current = self
                 .revision(&log)?
                 .map_or(WriteGuard::Missing, WriteGuard::Match);
             self.guard(&log, current)?;
-            records.push(Tombstone {
-                path: record.path,
-                content_hash: record.content_hash,
-                deleted_at: record.deleted_at,
-                extra: BTreeMap::new(),
-            });
+            records.push(record);
             self.stage_records(log, &records)?;
         }
         self.changes.insert(content_path, None);
@@ -507,7 +505,7 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
         let path = self.log_path(&record.device_id)?;
         let mut records = self.read_records(&path).await?;
         let previous = records.len();
-        records.retain(|entry| !entry.matches(record));
+        records.retain(|entry| !entry.same_version(record));
         if previous != records.len() {
             self.stage_records(path, &records)?;
         }
@@ -599,31 +597,5 @@ fn adapter_error(error: RepositoryError) -> AdapterError {
             AdapterError::ProviderError { http_status: None }
         }
         _ => AdapterError::Storage,
-    }
-}
-
-#[derive(Deserialize, Serialize)]
-struct Tombstone {
-    path: String,
-    content_hash: String,
-    deleted_at: String,
-    #[serde(flatten)]
-    extra: BTreeMap<String, serde_json::Value>,
-}
-
-impl Tombstone {
-    fn matches(&self, record: &DeletionRecord) -> bool {
-        self.path == record.path
-            && self.content_hash == record.content_hash
-            && self.deleted_at == record.deleted_at
-    }
-
-    fn into_record(self, device: &str) -> DeletionRecord {
-        DeletionRecord {
-            path: self.path,
-            content_hash: self.content_hash,
-            deleted_at: self.deleted_at,
-            device_id: device.into(),
-        }
     }
 }

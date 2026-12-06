@@ -79,6 +79,7 @@ impl From<FixtureDeletion> for DeletionRecord {
             content_hash: record.content_hash,
             deleted_at: record.deleted_at,
             device_id: record.device_id,
+            ..Self::default()
         }
     }
 }

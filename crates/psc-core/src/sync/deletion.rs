@@ -165,6 +165,7 @@ pub(super) async fn apply_removals(
                     device_id: device_id.into(),
                     deleted_at: now.into(),
                     content_hash: current.content_hash,
+                    ..Default::default()
                 };
                 let result = if cycle.remote.capabilities().removes_atomically() {
                     cycle
@@ -423,6 +424,7 @@ async fn finish_journaled(
         content_hash: expected_hash.clone(),
         deleted_at: deleted_at.clone(),
         device_id: device_id.into(),
+        ..Default::default()
     };
     cycle.check()?;
     match cycle

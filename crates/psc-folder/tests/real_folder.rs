@@ -249,6 +249,7 @@ fn staged_removal_survives_reopen_and_a_recreated_original() -> io::Result<()> {
         content_hash: BASE_HASH.into(),
         deleted_at: "2026-01-01T12:00:00Z".into(),
         device_id: DEVICE.into(),
+        ..Default::default()
     };
     {
         let mut folder = checked(FolderAdapter::open(
@@ -347,6 +348,7 @@ fn expiring_one_tombstone_preserves_unknown_fields_in_the_next() -> io::Result<(
         content_hash: BASE_HASH.into(),
         deleted_at: "2026-01-01T12:00:00Z".into(),
         device_id: DEVICE.into(),
+        ..Default::default()
     };
     let first = serde_json::json!({
         "path": expired.path,

@@ -406,6 +406,7 @@ async fn reconcile(
                     content_hash: base.content_hash.clone(),
                     deleted_at: now.clone(),
                     device_id: previous.device_id.clone(),
+                    ..Default::default()
                 },
             )
             .await?;
