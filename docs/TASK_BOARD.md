@@ -70,6 +70,7 @@
 | B26-N | Carry reviewed Rust notice tooling from #61 to main | C | Done | Carries #61's notice tooling onto current main without duplicating #60. | #61, #63 |
 | S0 | Lint config with AI-code guards and a warning ratchet in CI ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | **Ready** | — | — |
 | S1 | Replace capability flags with `Writes` and `Commit` enums ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | **Ready** | — | — |
+| S-D | Delete empty `psc-gdrive` and `psc-webdav` crates; mark them version 1.1 in the architecture ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | In progress | Owner approved 2026-12-06 | — |
 | S2 | One error enum; export core records through UniFFI and delete ffi copies ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S1 | — |
 | S3 | One deletion record, one settings record, typed path/hash/revision ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S2 | — |
 | S4 | One replay test harness for all adapters ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S3 | — |

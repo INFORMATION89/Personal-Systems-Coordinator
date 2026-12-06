@@ -151,6 +151,8 @@ Expected total: about 5,500 lines of direct cuts. Splitting long functions (S6) 
 
 ## Decisions needed (owner)
 
+Owner decisions 2026-12-06: **1 approved (2x)**, **2 approved (delete empty crates, task S-D)**. Decision 3 is still open.
+
 1. **Target: 2x, not 4x.** Recommendation: accept 2x. 4x requires deleting tests that protect against data loss, or deleting shipped features (developer demo, the GitHub publish path).
 2. **Delete the empty `psc-gdrive` and `psc-webdav` crates now?** For: less build and CI surface, and no stubs implying support. Against: `docs/ARCHITECTURE.md` §6 lists them, so the document changes. Recommendation: delete them and keep the §6 rows marked "1.1".
 3. **Change the storage interface (S5)?** It changes an internal contract described in `docs/ARCHITECTURE.md` §6 and touches crash-safe deletion. Recommendation: approve it, with an Opus review before merge.
