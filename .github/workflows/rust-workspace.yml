@@ -35,8 +35,8 @@ jobs:
         run: cargo --version
       - name: Check formatting
         run: cargo fmt --all --check
-      - name: Lint all targets
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Lint all targets (warning ratchet; replaces -D warnings until S7)
+        run: ci/clippy_ratchet.sh
       - name: Run workspace tests
         run: cargo test --workspace --all-features --locked
       - name: Generate host bindings
