@@ -6,7 +6,7 @@ mod report;
 
 pub use conflict::ConflictContext;
 pub use report::{
-    CancellationToken, ConflictPaths, SyncEvent, SyncOptions, SyncReport, SyncRun, SyncStatus,
+    CancellationToken, SyncConflict, SyncEvent, SyncOptions, SyncReport, SyncRun, SyncStatus,
 };
 
 use conflict::Cycle;
@@ -17,7 +17,7 @@ use deletion::{
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-use psc_adapter::{AdapterError, DeletionRecord, StorageAdapter, StoredFile, WriteGuard};
+use psc_adapter::{AdapterError, DeletionRecord, StorageAdapter, StoredFile, WriteGuard, Writes};
 use psc_state::{
     BaseEntry, ConflictCopy, IndexEntry, PathChange, Progress, StateError, SyncSession,
 };
@@ -568,7 +568,10 @@ async fn upload(
         mut revision,
         base,
     } = pending;
-    let guards_replacement = cycle.remote.capabilities().guards_replacement();
+    let guards_replacement = match cycle.remote.capabilities().writes {
+        Writes::Guarded => true,
+        Writes::CreateOnly => false,
+    };
     let mut retries = cycle.settings.max_retries;
     loop {
         cycle.check()?;

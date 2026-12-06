@@ -11,6 +11,7 @@ use std::task::{Context, Poll, Waker};
 use psc_adapter::memory::{Action, FaultKind, MemoryAdapter};
 use psc_adapter::{AdapterError, DeletionRecord, StorageAdapter, StoredFile};
 use psc_core::config::Settings;
+use psc_core::error::PscError;
 use psc_core::scanner::{ScanResult, rename_candidates};
 use psc_core::sync::{
     CancellationToken, ConflictContext, LocalFiles, SyncError, SyncEvent, SyncOptions, SyncStatus,
@@ -463,7 +464,8 @@ fn replay(
                 device.last_error = match result {
                     Ok(()) => Value::Null,
                     Err(error) => {
-                        serde_json::to_value(SyncError::from(error).public_error())?["code"].clone()
+                        serde_json::to_value(PscError::from(&SyncError::from(error)))?["code"]
+                            .clone()
                     }
                 };
                 if let Some(expected) = operation.get("expect_error") {
@@ -564,7 +566,7 @@ fn replay(
                     Ok(()) => Value::Null,
                     Err(SyncError::Adapter(AdapterError::Interrupted)) => json!("interrupted"),
                     Err(error) if operation.get("expect_error").is_some() => {
-                        serde_json::to_value(error.public_error())?["code"].clone()
+                        serde_json::to_value(PscError::from(&error))?["code"].clone()
                     }
                     Err(error) => return Err(invalid(format!("sync failed: {error:?}"))),
                 };

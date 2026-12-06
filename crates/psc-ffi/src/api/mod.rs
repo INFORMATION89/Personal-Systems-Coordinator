@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
-use psc_adapter::{AdapterError, StorageAdapter};
+use psc_adapter::StorageAdapter;
 use psc_core::{
     config::HostConfig,
     sync::{self, ConflictContext, SyncError, SyncOptions, SyncRun, SyncStatus},
@@ -25,11 +25,14 @@ use psc_github::GitHubRepository;
 use psc_state::{Scope, StateInspection, StateStore};
 
 pub use config::{Config, ConfigOverrides};
-pub use error::PscError;
 pub use files::FileCoordinator;
 use files::{Lease, Local};
 pub use github::{CredentialLookup, GitHubCredential, PlatformServices};
-pub use synchronization::{SyncCancellation, SyncConflict, SyncReport};
+pub use psc_core::{
+    error::PscError,
+    sync::{SyncConflict, SyncReport},
+};
+pub use synchronization::SyncCancellation;
 
 use github::{GitHubSignIn, GitHubTarget};
 pub use records::{AppInfo, ConflictInfo, DeviceInfo, Status, WorkspaceInfo};
@@ -415,7 +418,7 @@ impl Psc {
         let metadata = self
             .folder(&root)?
             .inspect_metadata()
-            .map_err(folder_error)?;
+            .map_err(PscError::from)?;
         let workspace = self.bind(state, Location::Folder(root), &metadata, None)?;
         drop(transition);
         self.notify(|| StatusEvent::Connected);
@@ -510,7 +513,7 @@ impl Psc {
             &self.config.app_folder_name,
             &candidate,
         )
-        .map_err(|error| PscError::from(error.public_error()))?;
+        .map_err(|error| PscError::from(&error))?;
         let mut store = StateStore::open(
             &state_path,
             Scope {
@@ -577,7 +580,7 @@ impl Psc {
         // Existing device state may only reconnect to its original workspace. In particular
         // it cannot initialize a newly selected, empty destination.
         if state.try_exists().map_err(|_| PscError::StorageError)? {
-            return remote.metadata().await.map_err(folder_error);
+            return remote.metadata().await.map_err(PscError::from);
         }
         open_workspace(
             remote,
@@ -587,8 +590,8 @@ impl Psc {
             time::OffsetDateTime::now_utc(),
         )
         .await
-        .map_err(sync_error)?;
-        remote.metadata().await.map_err(folder_error)
+        .map_err(|error| PscError::from(&error))?;
+        remote.metadata().await.map_err(PscError::from)
     }
 
     async fn initialize_github(
@@ -643,7 +646,7 @@ impl Psc {
             Err(CycleError::Engine(error)) => (Err(error), None),
             Err(CycleError::Public(error)) => (Ok(()), Some(error)),
         };
-        let mut report = SyncReport::from(status.finish(run, &core_outcome, |_| {}).clone());
+        let mut report = status.finish(run, &core_outcome, |_| {}).clone();
         if let Some(error) = public_error {
             report.error = Some(error);
         }
@@ -683,7 +686,7 @@ impl Psc {
                 self.config.settings.max_file_size_bytes,
                 lease.platform(),
             )
-            .map_err(folder_error)?,
+            .map_err(PscError::from)?,
             root: local,
             settings: self.config.settings.clone(),
         };
@@ -845,7 +848,7 @@ impl Psc {
             },
             platform,
         )
-        .map_err(folder_error)
+        .map_err(PscError::from)
     }
 
     async fn catalog(&self) -> Result<WorkspaceCatalog, PscError> {
@@ -858,7 +861,7 @@ impl Psc {
             Location::Folder(root) => self
                 .folder(root)?
                 .inspect_metadata()
-                .map_err(folder_error)?,
+                .map_err(PscError::from)?,
             Location::GitHub(repo) => {
                 self.online_services()?;
                 github::metadata(repo, &self.config).await?
@@ -870,7 +873,7 @@ impl Psc {
             &active.workspace_id,
             &self.config.app_id,
         )
-        .map_err(|error| PscError::from(error.public_error()))
+        .map_err(|error| PscError::from(&error))
     }
 
     fn notify(&self, event: impl Fn() -> StatusEvent) {
@@ -910,22 +913,11 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-fn sync_error(error: SyncError) -> PscError {
-    error.public_error().into()
-}
-
 fn canonical_dir(path: &Path, field: &str) -> Result<PathBuf, PscError> {
     path.canonicalize()
         .ok()
         .filter(|path| path.is_dir())
         .ok_or_else(|| PscError::invalid(field))
-}
-
-fn folder_error(error: AdapterError) -> PscError {
-    if error == AdapterError::GuardUnavailable {
-        return PscError::GuardUnavailable;
-    }
-    sync_error(error.into())
 }
 
 fn verify_route(route: Option<&str>, requested: &str) -> Result<(), PscError> {

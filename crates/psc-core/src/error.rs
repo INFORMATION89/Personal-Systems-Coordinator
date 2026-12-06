@@ -1,5 +1,7 @@
 //! Machine-readable error codes defined in spec/ERRORS.md.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 /// Structured failure data. The consuming app supplies localized text.
@@ -81,4 +83,59 @@ pub enum PscError {
     },
     /// A local storage operation failed.
     StorageError,
+    /// This handle has no active connection.
+    NotConnected,
+    /// The host secure store could not complete the credential operation.
+    CredentialStorage,
+    /// The host cannot guarantee coordinated writes for the requested files.
+    GuardUnavailable,
+    /// The connection was removed, but the host could not finish local cleanup.
+    LocalCleanupFailed,
+    /// This database belongs to a different workspace or app.
+    WrongScope,
+    /// Interrupted operations still need recovery through the connected route.
+    PendingRecovery,
 }
+
+impl PscError {
+    /// An invalid host-supplied configuration field.
+    #[must_use]
+    pub fn invalid(field: &str) -> Self {
+        Self::InvalidConfig {
+            field: field.into(),
+        }
+    }
+}
+
+impl fmt::Display for PscError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Rich variants cross UniFFI as structured data. Display emits only a stable code.
+        output.write_str(match self {
+            Self::Offline => "offline",
+            Self::AuthExpired => "auth_expired",
+            Self::RateLimited { .. } => "rate_limited",
+            Self::QuotaExceeded => "quota_exceeded",
+            Self::PermissionDenied => "permission_denied",
+            Self::ProviderError { .. } => "provider_error",
+            Self::ConfirmationRequired { .. } => "confirmation_required",
+            Self::UpdateRequired { .. } => "update_required",
+            Self::RouteMismatch { .. } => "route_mismatch",
+            Self::FolderNameConflict { .. } => "folder_name_conflict",
+            Self::PublicRepoRejected => "public_repo_rejected",
+            Self::FileTooLarge { .. } => "file_too_large",
+            Self::Cancelled => "cancelled",
+            Self::SyncInProgress => "sync_in_progress",
+            Self::InvalidConfig { .. } => "invalid_config",
+            Self::CorruptMetadata { .. } => "corrupt_metadata",
+            Self::StorageError => "storage_error",
+            Self::NotConnected => "not_connected",
+            Self::CredentialStorage => "credential_storage",
+            Self::GuardUnavailable => "guard_unavailable",
+            Self::LocalCleanupFailed => "local_cleanup_failed",
+            Self::WrongScope => "wrong_scope",
+            Self::PendingRecovery => "pending_recovery",
+        })
+    }
+}
+
+impl std::error::Error for PscError {}

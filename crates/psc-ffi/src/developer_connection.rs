@@ -278,7 +278,7 @@ fn state_error(error: StateError) -> String {
 fn sync_error(error: SyncError) -> String {
     match error {
         SyncError::State(error) => state_error(error),
-        error => serde_json::to_value(error.public_error())
+        error => serde_json::to_value(psc_core::error::PscError::from(&error))
             .ok()
             .and_then(|error| {
                 error

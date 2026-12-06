@@ -222,7 +222,7 @@ fn checked_error(error: impl std::fmt::Debug) -> io::Error {
 }
 
 fn sync_error(error: SyncError) -> io::Error {
-    checked_error(error.public_error())
+    checked_error(psc_core::error::PscError::from(&error))
 }
 
 /// Sync a sample Markdown note in both directions and verify conflict preservation.

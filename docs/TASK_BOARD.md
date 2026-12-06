@@ -71,8 +71,8 @@
 | S0 | Lint config with AI-code guards and a warning ratchet in CI ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | Done | Owner approved replacing the `-D warnings` CI step with the ratchet until S7 (2026-12-06). | — |
 | S1 | Replace capability flags with `Writes` and `Commit` enums ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Net +42 lines: `guards_replacement()`/`is_batched()` bool helpers remain; S2 removes them. | — |
 | S-D | Delete empty `psc-gdrive` and `psc-webdav` crates; mark them version 1.1 in the architecture ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Owner approved 2026-12-06 | — |
-| S2 | One error enum; export core records through UniFFI and delete ffi copies; remove S1's bool helpers ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | In progress | — | — |
-| S3 | One deletion record, one settings record, typed path/hash/revision ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S2 | — |
+| S2 | One error enum; export core records through UniFFI and delete ffi copies; remove S1's bool helpers ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Net -143 lines in 4 crates. Bindings unchanged except generated doc comments on the report and error types. | — |
+| S3 | One deletion record, one settings record, typed path/hash/revision ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Ready | S2 is done | — |
 | S4 | One replay test harness for all adapters ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S3 | — |
 | S5 | Storage interface `apply(Change)` ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S, then Opus review | Waiting | Owner approved 2026-12-06; waits for S4 | — |
 | S6 | Move developer modules from ffi to the CLI; split long functions ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | Waiting | After S5 | — |

@@ -47,24 +47,6 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    /// Whether replacements are guarded by an observed revision.
-    #[must_use]
-    pub const fn guards_replacement(self) -> bool {
-        match self.writes {
-            Writes::Guarded => true,
-            Writes::CreateOnly => false,
-        }
-    }
-
-    /// Whether the route commits staged changes together.
-    #[must_use]
-    pub const fn is_batched(self) -> bool {
-        match self.commit {
-            Commit::Batched => true,
-            Commit::Immediate(Removal::Atomic | Removal::Journaled) => false,
-        }
-    }
-
     /// Whether one observed revision is removed together with its tombstone.
     #[must_use]
     pub const fn removes_atomically(self) -> bool {
@@ -77,7 +59,10 @@ impl Capabilities {
     /// Whether a rename can be applied as one atomic move.
     #[must_use]
     pub const fn moves_atomically(self) -> bool {
-        self.guards_replacement() && self.removes_atomically()
+        match self.writes {
+            Writes::Guarded => self.removes_atomically(),
+            Writes::CreateOnly => false,
+        }
     }
 }
 

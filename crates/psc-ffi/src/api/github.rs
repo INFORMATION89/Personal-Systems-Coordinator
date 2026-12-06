@@ -8,7 +8,7 @@ use psc_transport::{
     auth::{AuthClient, AuthError, Credentials, DeviceSignIn},
 };
 
-use super::{ConnectStep, PscError, folder_error};
+use super::{ConnectStep, PscError};
 
 pub(super) const ROUTE: &str = "github";
 const DEVICE_URL: &str = "https://github.com/login/device/code";
@@ -219,7 +219,7 @@ pub(super) async fn metadata(
     adapter(repo, config)?
         .metadata()
         .await
-        .map_err(folder_error)
+        .map_err(PscError::from)
 }
 
 pub(super) async fn bootstrap_if_empty(
@@ -238,7 +238,7 @@ pub(super) async fn bootstrap_if_empty(
         &config.app_id,
         time::OffsetDateTime::now_utc(),
     )
-    .map_err(super::sync_error)?;
+    .map_err(|error| PscError::from(&error))?;
     match repo
         .bootstrap(&path, &marker, "Initialize PSC workspace")
         .await
