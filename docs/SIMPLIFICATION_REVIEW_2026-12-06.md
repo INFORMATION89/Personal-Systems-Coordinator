@@ -1,0 +1,156 @@
+# Simplification review — 2026-12-06
+
+Reviewer: Claude Code (Opus), review only. Code changes go to Sonnet or ChatGPT/Codex sessions through the tasks below (board rows S0–S7).
+Baseline: `main` at 7ebd897.
+
+## Owner summary
+
+The code works and is well tested, but it is larger than it needs to be. Two kinds of excess stand out:
+
+- **Overlapping building blocks.** The same idea is written down two or three times: two error lists, three "deleted file" records, two "snapshot" records, seven settings records, and several fake servers for tests.
+- **Too many ways to do one thing.** The storage interface has 17 operations, 6 of which delete or move a file. It also has 8 on/off switches, but the real adapters use them in only three combinations.
+
+Merging the duplicates and replacing the switches with named choices is a realistic way to make the code about **2x smaller** (roughly 19,700 → 9,000–10,000 lines) without dropping any feature or safety check.
+
+**4x is not reachable without dropping features.** About 6,300 of the lines are tests, and those protect sync safety. Cutting below about 2x would mean deleting tests or shipped features, and that is your call (see Decisions needed).
+
+## Measurements (inference, measured 2026-12-06 on 7ebd897)
+
+| Crate | Lines | Branch tokens (`if`, `match`, `else`, `=>`, `?`) |
+|---|---:|---:|
+| psc-github | 4,067 | 590 |
+| psc-ffi | 3,778 | 722 |
+| psc-core | 3,694 | 580 |
+| psc-testkit | 2,374 | 444 |
+| psc-folder | 1,589 | 335 |
+| psc-transport | 1,379 | 190 |
+| psc-state | 1,301 | 337 |
+| psc-adapter | 954 | 81 |
+| psc-cli | 560 | 118 |
+| psc-gdrive, psc-webdav | 6 | 0 |
+| **Total** | **19,702** | **3,397** |
+
+## Abstractions questioned
+
+Each row is one big-picture building block. **Keep** means it earns its place.
+
+| # | Abstraction | Finding | Verdict |
+|---|---|---|---|
+| A1 | `Capabilities`: 8 on/off flags | `change_feed` and `content_hash` are never set to true. The other six appear only in three combinations: GitHub (guarded writes, batched commit, atomic removal), coordinated folder (guarded writes and moves), and uncoordinated folder (create-only writes). Core code tests flag pairs such as `server_side_move && atomic_removal` and `!conditional_write && !create_if_absent`. Those checks allow 256 states where only three are real. | Replace with two enums: `Writes { Guarded, CreateOnly }` and `Commit { Immediate, Batched }`. Delete the unused flags. |
+| A2 | `StorageAdapter`: 17 methods, 6 of them delete or move | The six are `delete`, `delete_with_tombstone`, `stage_removal`/`staged_removal`/`publish_staged_removal`, `move_file`, `move_with_tombstone` and `forget_tombstone`. Default methods hide whether an adapter supports a batch. | Replace with `apply(Change)`, where `enum Change { Put{..}, Remove{tombstone}, Move{tombstone}, ForgetTombstone }`, plus `list`, `get`, `metadata` and `tombstones`. The adapter picks a staged or atomic removal internally. **Needs care:** crash-safe staging for folders must keep its replay tests. |
+| A3 | Two `PscError` enums (core and ffi) plus `AdapterError`, `SyncError`, `StateError`, `RepositoryError` | The ffi enum copies core's variants by hand, and every layer has its own conversion code. | One `psc_core::Error` enum that UniFFI exports directly. Adapters keep one small internal enum each. |
+| A4 | Three tombstone records (`core::metadata::Tombstone`, `adapter::DeletionRecord`, folder and GitHub copies) | They hold the same four fields: path, hash, time and device. | One `DeletionRecord` in `psc-adapter`. |
+| A5 | Two `Snapshot`s (`psc-state`, `psc-github`) plus `MetadataSnapshot` | They have different meanings under the same name. | Rename to say what each is, or merge where the meaning matches. This is a naming fix, not a size cut. |
+| A6 | Seven settings records (`HostConfig`, `Settings`, ffi `Config`/`ConfigOverrides`, `SyncOptions`, `AdapterConfig`, `RepositoryConfig`, `FolderConfig`) | `ConfigOverrides` duplicates `Config` with every field optional. | One `Settings` with defaults, built by the host. Adapter configs stay but take `&Settings`. |
+| A7 | `psc-ffi` developer modules (`developer_demo`, `developer_connection`, `developer_state`: 630 lines) | These are developer tools shipped inside the product binding. | Move to `psc-cli` behind the existing commands, or delete where the CLI already covers them. |
+| A8 | ffi records (`SyncEvent`, `SyncStatus`, `SyncReport` in both `records.rs` and `synchronization.rs`) | They are hand-copied from core types. | Export core types with `#[derive(uniffi::Record/Enum)]` behind an `ffi` feature, and delete the copies. |
+| A9 | Fake servers in tests: `Recorded` (twice in psc-github), `Batch` test transport, `FolderReplay` in testkit, `fixture_replay.rs` (981 lines) | There are four replay harnesses for one fixture format. | One `psc-testkit::Replay<T: StorageAdapter>` used by every adapter's scenario tests. |
+| A10 | `psc-gdrive` and `psc-webdav` (empty crates) | They are scheduled for version 1.1 and contain no code. | Delete them now and recreate them when B15/B16 start. Structural: see Decisions needed. |
+| A11 | `LocalFiles`, `FileCoordinator`, `FolderPlatform`, `PlatformServices`, `CredentialStore`, `StatusListener` traits | These are host boundaries; each is needed by a native host. | **Keep.** Check that each has at least two real implementations or a host use. |
+| A12 | `psc-transport` as its own crate | Only `psc-github` uses it today. WebDAV and Drive will need it in 1.1. | **Keep** (cutting it would be reverted at B15). |
+| A13 | `psc-state` (SQLite) | It owns device-local crash recovery, which is core to safety. | **Keep.** Trim only through A3 and A4. |
+
+## Strict typing rules for the cut tasks
+
+- No `bool` fields that change behavior. Each one becomes a two-variant enum named for the choice.
+- No `Option<Option<_>>`, and no groups of `Option` fields that are only valid together. Use one enum variant per valid combination instead.
+- `match` must list every variant: `wildcard_enum_match_arm` is denied (18 hits today).
+- Never write `String` for a path, hash, revision or device ID once A4 lands. Use the newtypes `RelPath`, `ContentHash`, `Revision` and `DeviceId`, which parse once at the boundary.
+- `#[allow]` is banned. Use `#[expect(lint, reason = "…")]` so a stale exemption fails the build.
+
+## AI-code lint rules
+
+**Sources** (checked 2026-12-06):
+
+- Official documentation: the Clippy lint groups and lint configuration pages at [doc.rust-lang.org/clippy](https://doc.rust-lang.org/clippy) and [lint_configuration](https://doc.rust-lang.org/clippy/lint_configuration.html). These confirm the `pedantic` group is allow-by-default and that `excessive_nesting` does nothing until a threshold is set.
+- Community sources: practitioner posts recommend denying `unwrap_used`, `expect_used`, `panic` and `todo` (already in this workspace) and adding `allow_attributes` so agents cannot silence lints. See the [DEV posts by olivia_craft](https://dev.to/olivia_craft/14-claudemd-rules-that-make-ai-write-truly-safe-rust-code-184m) and the [Hacker News thread](https://news.ycombinator.com/item?id=50477372), which cautions that full `pedantic` creates noise.
+- Lint names: all lints below were checked with `cargo clippy --explain` on clippy 0.1.100.
+
+Measured hits on 7ebd897 with the proposed set as warnings (inference, measured 2026-12-06). There were 329 distinct hits in total. The largest were:
+
+| Lint | Hits |
+|---|---:|
+| `missing_errors_doc` | 86 |
+| `excessive_nesting` (threshold 4) | 59 |
+| `unused_async_trait_impl` | 34 |
+| `too_many_lines` (threshold 60) | 33 |
+| `must_use_candidate` | 26 |
+| `needless_pass_by_value` | 18 |
+| `wildcard_enum_match_arm` | 18 |
+| `cognitive_complexity` (threshold 15) | 10 |
+| `too_many_arguments` (threshold 5) | 8 |
+| `struct_excessive_bools` | 2 |
+| `fn_params_excessive_bools` | 1 |
+
+Proposed workspace config (task S0):
+
+```toml
+# Cargo.toml
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"          # psc-ffi overrides with a reasoned expect
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"    # 86 hits of doc noise; errors are typed enums
+must_use_candidate = "allow"    # noise for this codebase
+# AI-code guards
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+wildcard_enum_match_arm = "deny"
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+excessive_nesting = "deny"
+too_many_arguments = "deny"
+struct_excessive_bools = "deny"
+fn_params_excessive_bools = "deny"
+# already present
+dbg_macro = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unwrap_used = "deny"
+```
+
+```toml
+# clippy.toml
+too-many-lines-threshold = 60
+cognitive-complexity-threshold = 15
+excessive-nesting-threshold = 4
+too-many-arguments-threshold = 5
+max-struct-bools = 1
+max-fn-params-bools = 0
+```
+
+**Rollout.** S0 adds the config with the new deny lints set to `warn`. It also adds a CI step that fails if the warning count goes up, a "ratchet". Each later cut task fixes the hits in the code it touches. S7 flips the lints to `deny`. This avoids one huge lint-only PR.
+
+## Tasks for Sonnet or ChatGPT/Codex
+
+Order matters: each task makes the next one smaller. Every task must:
+
+- Pass `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
+- Keep every scenario and replay test green, and never delete a safety test to save lines.
+- Report the line count and branch count before and after.
+
+| ID | Task | Tier | Expected cut |
+|---|---|---|---|
+| S0 | Lint config and ratchet CI step (above); no code changes beyond `allow` → `expect` | C | ~0 |
+| S1 | A1: replace `Capabilities` flags with `Writes` and `Commit` enums | S | ~150 lines and many branches in core |
+| S2 | A3 + A8: one error enum and core records exported through UniFFI; delete ffi copies | S | ~800 |
+| S3 | A4 + A6: one `DeletionRecord`, one `Settings`, path/hash/revision newtypes | S | ~600 |
+| S4 | A9: one replay harness in testkit; port GitHub, folder and memory scenario tests | S | ~1,800 |
+| S5 | A2: `StorageAdapter::apply(Change)`; folder staging moves inside the folder adapter | S, then **Opus review** (sync safety) | ~1,500 |
+| S6 | A7: move developer modules from ffi into the CLI; split remaining functions over 60 lines | C | ~600 |
+| S7 | Flip the lint ratchet to `deny`; final count | C | — |
+
+Expected total: about 5,500 lines of direct cuts. Splitting long functions (S6) and adding typed newtypes (S3) remove a further 2,000–4,000 duplicated checks and branches. That brings the result to the **~2x** range.
+
+**Session prompt** (paste into a Sonnet or Codex session):
+
+> Read AGENTS.md, then `docs/SIMPLIFICATION_REVIEW_2026-12-06.md`. Take the first `Ready` S-task on `docs/TASK_BOARD.md`. Make only that task's change. Keep all scenario and replay tests passing, and never delete a safety test. Run `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`. Report the lines and branch tokens per crate before and after, using the counting method in the review. Update the board row.
+
+## Decisions needed (owner)
+
+1. **Target: 2x, not 4x.** Recommendation: accept 2x. 4x requires deleting tests that protect against data loss, or deleting shipped features (developer demo, the GitHub publish path).
+2. **Delete the empty `psc-gdrive` and `psc-webdav` crates now?** For: less build and CI surface, and no stubs implying support. Against: `docs/ARCHITECTURE.md` §6 lists them, so the document changes. Recommendation: delete them and keep the §6 rows marked "1.1".
+3. **Change the storage interface (S5)?** It changes an internal contract described in `docs/ARCHITECTURE.md` §6 and touches crash-safe deletion. Recommendation: approve it, with an Opus review before merge.
