@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use crate::{
-    AdapterError, Capabilities, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
-    StorageAdapter, StoredFile, WriteGuard,
+    AdapterError, Capabilities, Commit, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
+    Removal, StorageAdapter, StoredFile, WriteGuard, Writes,
 };
 
 /// Adapter and runner boundaries that can be faulted.
@@ -312,13 +312,16 @@ impl StorageAdapter for MemoryAdapter {
     }
 
     fn capabilities(&self) -> Capabilities {
+        let commit = if self.batch.is_some() {
+            Commit::Batched
+        } else if self.journaled_removals {
+            Commit::Immediate(Removal::Journaled)
+        } else {
+            Commit::Immediate(Removal::Atomic)
+        };
         Capabilities {
-            conditional_write: true,
-            complete_listing: true,
-            server_side_move: true,
-            atomic_removal: !self.journaled_removals,
-            batch_commit: self.batch.is_some(),
-            ..Capabilities::default()
+            writes: Writes::Guarded,
+            commit,
         }
     }
 

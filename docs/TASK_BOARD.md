@@ -69,8 +69,8 @@
 | B26 | Release notes, dependency inventories and notices | C (preparation portion); Owner/S (final clearance) | In review | Release notes, inventories and checksummed CI review bundles are on main (#60). #61's notice tooling is on main (#63). The seven missing Rust crate texts are on main (#66). A Maven-evidence inventory of the Android JVM dependencies is on main (#69); the inventory now matches the Gradle report (45 components) and each bundle reports differences (#74); the `listenablefuture` license (inherited) and JNA's embedded libffi notice are recorded with checksums in the bundle (#76), leaving only the unstated libffi revision. Signed device evidence, provider approvals and publication remain open. | #56, #60, #61, #63, #66, #69, #74, #75, #76 |
 | B26-N | Carry reviewed Rust notice tooling from #61 to main | C | Done | Carries #61's notice tooling onto current main without duplicating #60. | #61, #63 |
 | S0 | Lint config with AI-code guards and a warning ratchet in CI ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | **Ready** | — | — |
-| S1 | Replace capability flags with `Writes` and `Commit` enums ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | **Ready** | — | — |
-| S2 | One error enum; export core records through UniFFI and delete ffi copies ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S1 | — |
+| S1 | Replace capability flags with `Writes` and `Commit` enums ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | **Done** (branch `claude/simplify-s1-capabilities`, no PR) | — | — |
+| S2 | One error enum; export core records through UniFFI and delete ffi copies ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | **Ready** | — | — |
 | S3 | One deletion record, one settings record, typed path/hash/revision ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S2 | — |
 | S4 | One replay test harness for all adapters ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S3 | — |
 | S5 | Storage interface `apply(Change)` ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S, then Opus review | Waiting | Owner approval (decision 3) and S4 | — |
