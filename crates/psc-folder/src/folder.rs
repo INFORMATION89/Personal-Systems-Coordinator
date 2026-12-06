@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use psc_adapter::{
-    AdapterError, Capabilities, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
-    StorageAdapter, StoredFile, WriteGuard,
+    AdapterError, Capabilities, Commit, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
+    Removal, StorageAdapter, StoredFile, WriteGuard, Writes,
 };
 use rustix::fs::FileType;
 use serde::{Deserialize, Serialize};
@@ -291,11 +291,12 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            conditional_write: self.platform.coordinates_all_writers(),
-            create_if_absent: true,
-            complete_listing: true,
-            server_side_move: self.platform.coordinates_all_writers(),
-            ..Capabilities::default()
+            writes: if self.platform.coordinates_all_writers() {
+                Writes::Guarded
+            } else {
+                Writes::CreateOnly
+            },
+            commit: Commit::Immediate(Removal::Journaled),
         }
     }
 

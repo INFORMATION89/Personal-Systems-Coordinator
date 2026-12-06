@@ -154,9 +154,6 @@ async fn reconcile(
         }
         .into());
     }
-    if batch.is_some() && !remote.capabilities().atomic_removal {
-        return Err(AdapterError::GuardUnavailable.into());
-    }
     run.report.unexpected_metadata = workspace::register_app(
         remote,
         settings,
@@ -251,7 +248,7 @@ async fn reconcile(
     let capabilities = cycle.remote.capabilities();
     let mut moved_paths = BTreeSet::new();
     let mut moves = Vec::new();
-    if capabilities.server_side_move && capabilities.atomic_removal && !history.stale {
+    if capabilities.moves_atomically() && !history.stale {
         for rename in &observed.renames {
             let (from, to) = (rename.from.as_str(), rename.to.as_str());
             if paths.contains(from)
@@ -571,14 +568,11 @@ async fn upload(
         mut revision,
         base,
     } = pending;
-    let capabilities = cycle.remote.capabilities();
-    if !capabilities.conditional_write && !capabilities.create_if_absent {
-        return Err(AdapterError::GuardUnavailable.into());
-    }
+    let guards_replacement = cycle.remote.capabilities().guards_replacement();
     let mut retries = cycle.settings.max_retries;
     loop {
         cycle.check()?;
-        if revision.is_some() && !capabilities.conditional_write {
+        if revision.is_some() && !guards_replacement {
             if let Some((local, remote)) = cycle.outgoing(path, entry).await? {
                 record(progress, path, &local, remote);
             }

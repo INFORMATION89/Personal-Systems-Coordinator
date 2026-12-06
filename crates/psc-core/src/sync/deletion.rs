@@ -166,7 +166,7 @@ pub(super) async fn apply_removals(
                     deleted_at: now.into(),
                     content_hash: current.content_hash,
                 };
-                let result = if cycle.remote.capabilities().atomic_removal {
+                let result = if cycle.remote.capabilities().removes_atomically() {
                     cycle
                         .remote
                         .delete_with_tombstone(&current.revision, record)

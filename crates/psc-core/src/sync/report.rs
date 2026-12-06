@@ -209,7 +209,7 @@ impl SyncRun<'_> {
     ) -> Result<psc_state::Progress, SyncError> {
         let mut batch = remote
             .capabilities()
-            .batch_commit
+            .is_batched()
             .then(BatchProgress::default);
         if batch.is_some() {
             remote.start_batch();

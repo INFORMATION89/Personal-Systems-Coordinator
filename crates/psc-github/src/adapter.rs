@@ -1,8 +1,8 @@
 //! A transaction-scoped storage view backed by the Git data API.
 
 use psc_adapter::{
-    AdapterError, Capabilities, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
-    StorageAdapter, StoredFile, WriteGuard,
+    AdapterError, Capabilities, Commit, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
+    StorageAdapter, StoredFile, WriteGuard, Writes,
 };
 use serde::Serialize;
 use sha1::{Digest, Sha1};
@@ -290,13 +290,8 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities {
-            conditional_write: true,
-            create_if_absent: true,
-            complete_listing: true,
-            batch_commit: true,
-            atomic_removal: true,
-            server_side_move: true,
-            ..Capabilities::default()
+            writes: Writes::Guarded,
+            commit: Commit::Batched,
         }
     }
 

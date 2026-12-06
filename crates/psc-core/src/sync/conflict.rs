@@ -164,10 +164,6 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             bytes.len() as u64,
             self.settings.max_file_size_bytes,
         )?;
-        let capabilities = self.remote.capabilities();
-        if !capabilities.conditional_write && !capabilities.create_if_absent {
-            return Ok(None);
-        }
         let mut retries = self.settings.max_retries;
         let copy_revision = loop {
             self.check()?;

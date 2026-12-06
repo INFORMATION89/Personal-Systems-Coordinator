@@ -7,25 +7,78 @@ pub mod memory;
 use std::collections::BTreeMap;
 use std::future::Future;
 
+/// How a route accepts writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writes {
+    /// Replacement or creation is guarded by an observed revision or absence, and files can be
+    /// moved inside the store.
+    Guarded,
+    /// Files can only be created when absent. Replacement and moves are unavailable.
+    CreateOnly,
+}
+
+/// How a route removes one observed revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// Atomically removes the revision and publishes its tombstone.
+    Atomic,
+    /// Journals a staged removal, then publishes it in separate steps.
+    Journaled,
+}
+
+/// When a route makes its changes durable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Commit {
+    /// Each change takes effect at once, removed as described.
+    Immediate(Removal),
+    /// Changes are staged and published together. Removal is always atomic.
+    Batched,
+}
+
 /// Storage capabilities used to select an engine strategy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// Every route walks a complete listing when the walk succeeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capabilities {
-    /// Supports a guarded write against an observed revision or absence.
-    pub conditional_write: bool,
-    /// Supports an atomic create when there is no guarded replacement.
-    pub create_if_absent: bool,
-    /// Supports reading changes since a prior cursor.
-    pub change_feed: bool,
-    /// Can return a complete listing when the walk succeeds.
-    pub complete_listing: bool,
-    /// Supports an atomic move inside the store.
-    pub server_side_move: bool,
-    /// Provides a usable content hash with file metadata.
-    pub content_hash: bool,
-    /// Supports committing a batch of changes together.
-    pub batch_commit: bool,
-    /// Atomically removes one observed revision and publishes its tombstone.
-    pub atomic_removal: bool,
+    /// How writes are accepted.
+    pub writes: Writes,
+    /// When changes become durable.
+    pub commit: Commit,
+}
+
+impl Capabilities {
+    /// Whether replacements are guarded by an observed revision.
+    #[must_use]
+    pub const fn guards_replacement(self) -> bool {
+        match self.writes {
+            Writes::Guarded => true,
+            Writes::CreateOnly => false,
+        }
+    }
+
+    /// Whether the route commits staged changes together.
+    #[must_use]
+    pub const fn is_batched(self) -> bool {
+        match self.commit {
+            Commit::Batched => true,
+            Commit::Immediate(Removal::Atomic | Removal::Journaled) => false,
+        }
+    }
+
+    /// Whether one observed revision is removed together with its tombstone.
+    #[must_use]
+    pub const fn removes_atomically(self) -> bool {
+        match self.commit {
+            Commit::Batched | Commit::Immediate(Removal::Atomic) => true,
+            Commit::Immediate(Removal::Journaled) => false,
+        }
+    }
+
+    /// Whether a rename can be applied as one atomic move.
+    #[must_use]
+    pub const fn moves_atomically(self) -> bool {
+        self.guards_replacement() && self.removes_atomically()
+    }
 }
 
 /// One revision of a file.
