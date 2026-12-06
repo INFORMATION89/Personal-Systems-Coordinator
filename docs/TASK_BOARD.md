@@ -74,7 +74,7 @@
 | S2 | One error enum; export core records through UniFFI and delete ffi copies ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S1 | — |
 | S3 | One deletion record, one settings record, typed path/hash/revision ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S2 | — |
 | S4 | One replay test harness for all adapters ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Waiting | After S3 | — |
-| S5 | Storage interface `apply(Change)` ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S, then Opus review | Waiting | Owner approval (decision 3) and S4 | — |
+| S5 | Storage interface `apply(Change)` ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S, then Opus review | Waiting | Owner approved 2026-12-06; waits for S4 | — |
 | S6 | Move developer modules from ffi to the CLI; split long functions ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | Waiting | After S5 | — |
 | S7 | Turn lint warnings into errors; final size report ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | Waiting | After S6 | — |
 

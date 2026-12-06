@@ -49,6 +49,7 @@ This register separates the direction already agreed in product discussions from
 | Current phase | Phase B: Build, beginning with the Rust project setup and automated checks | Owner approved (2026-11-30) |
 | Code simplification target | Reduce Rust code and branching about 2x (not 4x) without removing safety tests or shipped features ([review](SIMPLIFICATION_REVIEW_2026-12-06.md)) | Owner approved (2026-12-06) |
 | Placeholder adapter crates | Delete the empty `psc-gdrive` and `psc-webdav` crates now; recreate them when B15/B16 start in version 1.1 | Owner approved (2026-12-06) |
+| Storage interface simplification | Replace the six delete/move adapter operations with one `apply(Change)` operation (task S5); crash-safe folder staging keeps its replay tests; Opus review before merge | Owner approved (2026-12-06) |
 
 ## Current research preference (not an approved technical decision)
 
