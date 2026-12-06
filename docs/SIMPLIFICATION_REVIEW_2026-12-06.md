@@ -126,6 +126,8 @@ max-fn-params-bools = 0
 
 ## Tasks for Sonnet or ChatGPT/Codex
 
+**Integration (owner, 2026-12-06):** each task starts from and is merged into `claude/great-clarke-f4u1sh`; the whole series is merged to `main` once, after S7.
+
 Order matters: each task makes the next one smaller. Every task must:
 
 - Pass `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
