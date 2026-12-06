@@ -19,6 +19,7 @@ tokio = { version = "1", features = ["macros", "rt"] }
 [target.'cfg(unix)'.dev-dependencies]
 psc-core = { version = "0.1.0", path = "../psc-core" }
 psc-state = { version = "0.1.0", path = "../psc-state" }
+psc-testkit = { version = "0.1.0", path = "../psc-testkit" }
 tempfile = "3.24"
 time = "0.3.55"
 

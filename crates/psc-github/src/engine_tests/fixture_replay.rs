@@ -4,6 +4,7 @@ use serde::Deserialize;
 use time::{SignedDuration, format_description::well_known::Rfc3339};
 
 use psc_state::{BaseEntry, PathChange};
+use psc_testkit::model::{FixtureBase, InitialDevice, Operation, SettingsOverrides};
 
 use super::*;
 
@@ -211,34 +212,6 @@ impl FaultPlan {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SettingsOverrides {
-    mass_delete_percent_threshold: Option<u8>,
-    mass_delete_count_threshold: Option<u64>,
-    max_file_size_bytes: Option<u64>,
-    max_retries: Option<u32>,
-    default_sync_budget_ms: Option<u64>,
-}
-
-impl SettingsOverrides {
-    fn apply(&self) -> Settings {
-        let mut settings = Settings::default();
-        settings.mass_delete_percent_threshold = self
-            .mass_delete_percent_threshold
-            .unwrap_or(settings.mass_delete_percent_threshold);
-        settings.mass_delete_count_threshold = self
-            .mass_delete_count_threshold
-            .unwrap_or(settings.mass_delete_count_threshold);
-        settings.max_file_size_bytes = self
-            .max_file_size_bytes
-            .unwrap_or(settings.max_file_size_bytes);
-        settings.max_retries = self.max_retries.unwrap_or(settings.max_retries);
-        settings.default_sync_budget_ms = self.default_sync_budget_ms;
-        settings
-    }
-}
-
 #[derive(Deserialize)]
 struct Initial {
     clock: String,
@@ -254,67 +227,6 @@ struct Initial {
 struct RemoteFile {
     content: String,
     revision: String,
-}
-
-#[derive(Deserialize)]
-struct CommonBase {
-    content_hash: String,
-    revision: String,
-}
-
-#[derive(Deserialize)]
-struct InitialDevice {
-    device_id: String,
-    label: String,
-    platform: String,
-    local_files: BTreeMap<String, String>,
-    #[serde(default)]
-    base_state: BTreeMap<String, CommonBase>,
-    checkpoint: Option<String>,
-    last_sync_at: Option<String>,
-    bound_route: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-enum Operation {
-    Sync {
-        device: String,
-        expect_error: Option<String>,
-    },
-    LocalWrite {
-        device: String,
-        path: String,
-        content: String,
-    },
-    RemoteWrite {
-        path: String,
-        content: String,
-    },
-    LocalDelete {
-        device: String,
-        path: String,
-    },
-    LocalRename {
-        device: String,
-        from_path: String,
-        to_path: String,
-    },
-    ConfirmPendingDeletions {
-        device: String,
-    },
-    ConnectRoute {
-        device: String,
-        route: String,
-        expect_error: Option<String>,
-    },
-    CancelSync {
-        device: String,
-    },
-    AdvanceClock {
-        days: Option<i64>,
-        seconds: Option<i64>,
-    },
 }
 
 #[derive(Deserialize)]
@@ -342,7 +254,7 @@ struct ExpectedDevice {
     local_files: BTreeMap<String, String>,
     last_error: Option<String>,
     conflicts: Option<Vec<String>>,
-    base_state: Option<BTreeMap<String, CommonBase>>,
+    base_state: Option<BTreeMap<String, FixtureBase>>,
     checkpoint: Option<String>,
     last_report: Option<BTreeMap<String, Value>>,
 }

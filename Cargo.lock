@@ -1243,6 +1243,7 @@ dependencies = [
  "psc-adapter",
  "psc-core",
  "psc-state",
+ "psc-testkit",
  "psc-transport",
  "serde",
  "serde_json",

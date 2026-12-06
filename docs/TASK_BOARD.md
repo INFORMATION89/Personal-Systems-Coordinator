@@ -73,8 +73,7 @@
 | S-D | Delete empty `psc-gdrive` and `psc-webdav` crates; mark them version 1.1 in the architecture ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Owner approved 2026-12-06 | — |
 | S2 | One error enum; export core records through UniFFI and delete ffi copies; remove S1's bool helpers ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Net -143 lines in 4 crates. Bindings unchanged except generated doc comments on the report and error types. | — |
 | S3 | One deletion record, one settings record, typed path/hash/revision ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Deletion records merged into one (net -28 lines, 8 crates). Settings and typed path/hash/revision not done: they change the host bindings or touch every crate; need owner decision. | — |
-| S4 | One replay test harness for all adapters ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Ready | S3 is done | — |
-| S5 | Storage interface `apply(Change)` ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S, then Opus review | Waiting | Owner approved 2026-12-06; waits for S4 | — |
+| S4 | One replay test harness for all adapters ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) X | Storage interface `apply(Change)` ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S, then Opus review | Ready | S4 is done | — |
 | S6 | Move developer modules from ffi to the CLI; split long functions ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | Waiting | After S5 | — |
 | S7 | Turn lint warnings into errors; final size report ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | Waiting | After S6 | — |
 

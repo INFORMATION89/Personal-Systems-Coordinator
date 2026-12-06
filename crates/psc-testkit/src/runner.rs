@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, SignedDuration, UtcOffset, format_description::well_known::Rfc3339};
 
+use crate::model::{InitialDevice, Operation, SettingsOverrides};
 use crate::{FakeClock, Scenario, ScenarioEnvironment};
 
 #[cfg(all(
@@ -38,31 +39,6 @@ const WORKSPACE_ID: &str = "04e1d088-aa61-4f06-aa69-ff36909f2925";
 const APP_ID: &str = "commonplace";
 const APP_NAME: &str = "Commonplace";
 const HOST_APP_VERSION: &str = "1.0.0";
-
-#[derive(Deserialize)]
-struct InitialDevice {
-    device_id: String,
-    label: String,
-    #[serde(default = "default_platform")]
-    platform: String,
-    #[serde(default)]
-    local_files: BTreeMap<String, String>,
-    #[serde(default)]
-    base_state: BTreeMap<String, FixtureBase>,
-    checkpoint: Option<String>,
-    last_sync_at: Option<String>,
-    bound_route: Option<String>,
-}
-
-fn default_platform() -> String {
-    "macos".into()
-}
-
-#[derive(Deserialize)]
-struct FixtureBase {
-    content_hash: String,
-    revision: String,
-}
 
 #[derive(Deserialize)]
 struct FixtureDeletion {
@@ -82,46 +58,6 @@ impl From<FixtureDeletion> for DeletionRecord {
             ..Self::default()
         }
     }
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-enum Operation {
-    LocalWrite {
-        device: String,
-        path: String,
-        content: String,
-    },
-    LocalDelete {
-        device: String,
-        path: String,
-    },
-    LocalRename {
-        device: String,
-        from_path: String,
-        to_path: String,
-    },
-    CancelSync {
-        device: String,
-    },
-    ConnectRoute {
-        device: String,
-        route: String,
-    },
-    ConfirmPendingDeletions {
-        device: String,
-    },
-    Sync {
-        device: String,
-    },
-    RemoteWrite {
-        path: String,
-        content: String,
-    },
-    AdvanceClock {
-        seconds: Option<i64>,
-        days: Option<i64>,
-    },
 }
 
 struct Device {
@@ -454,7 +390,7 @@ fn replay(
                     .ok_or_else(|| invalid("unknown device"))?;
                 device.cancel.cancel();
             }
-            Operation::ConnectRoute { device, route } => {
+            Operation::ConnectRoute { device, route, .. } => {
                 let device = devices
                     .get_mut(device.as_str())
                     .ok_or_else(|| invalid("unknown device"))?;
@@ -499,7 +435,7 @@ fn replay(
                     .advance(duration)
                     .ok_or_else(|| invalid("fake clock overflowed"))?;
             }
-            Operation::Sync { device } => {
+            Operation::Sync { device, .. } => {
                 let device = devices
                     .get_mut(device.as_str())
                     .ok_or_else(|| invalid("unknown device"))?;
@@ -593,50 +529,9 @@ fn scope(workspace_id: &str) -> Scope<'_> {
 }
 
 fn fixture_settings(scenario: &Scenario) -> io::Result<Settings> {
-    let mut settings = Settings::default();
-    for (name, value) in &scenario.config_overrides {
-        match name.as_str() {
-            "mass_delete_count_threshold" => {
-                settings.mass_delete_count_threshold = value
-                    .as_u64()
-                    .ok_or_else(|| invalid("invalid deletion count limit"))?;
-            }
-            "mass_delete_percent_threshold" => {
-                settings.mass_delete_percent_threshold = value
-                    .as_u64()
-                    .and_then(|value| u8::try_from(value).ok())
-                    .ok_or_else(|| invalid("invalid deletion percentage limit"))?;
-            }
-            "max_retries" => {
-                settings.max_retries = value
-                    .as_u64()
-                    .and_then(|value| u32::try_from(value).ok())
-                    .ok_or_else(|| invalid("invalid retry count"))?;
-            }
-            "default_sync_budget_ms" => {
-                settings.default_sync_budget_ms = if value.is_null() {
-                    None
-                } else {
-                    Some(
-                        value
-                            .as_u64()
-                            .ok_or_else(|| invalid("invalid sync budget"))?,
-                    )
-                };
-            }
-            "max_file_size_bytes" => {
-                settings.max_file_size_bytes = value
-                    .as_u64()
-                    .ok_or_else(|| invalid("invalid file size limit"))?;
-            }
-            _ => {
-                return Err(invalid(
-                    "sync scenario has an unsupported settings override",
-                ));
-            }
-        }
-    }
-    Ok(settings)
+    let overrides: SettingsOverrides =
+        serde_json::from_value(Value::Object(scenario.config_overrides.clone()))?;
+    Ok(overrides.apply())
 }
 
 async fn sync_once(

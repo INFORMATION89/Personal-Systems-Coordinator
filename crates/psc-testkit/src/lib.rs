@@ -4,6 +4,9 @@
 
 mod fixtures;
 #[cfg(unix)]
+#[doc(hidden)]
+pub mod model;
+#[cfg(unix)]
 mod runner;
 
 pub use fixtures::{InitialState, Scenario, load_scenarios};
