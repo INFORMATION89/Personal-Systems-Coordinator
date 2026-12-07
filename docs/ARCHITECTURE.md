@@ -271,7 +271,7 @@ A Cargo workspace:
 | `psc-github` | GitHub adapter (Git data API for batched commits; contents and trees for reading) | `psc-transport` |
 | `psc-transport` | HTTP client, retries and backoff, OAuth flows, credential handling | `reqwest`, `oauth2` |
 | `psc-ffi` | The public API exported through UniFFI (§8) | all of the above |
-| `psc-cli` | Developer and sample command-line tool; also the standalone sample consumer | `psc-ffi` API |
+| `psc-cli` | Developer and sample command-line tool; also the standalone sample consumer. Owns the developer-only demo, connection and state-inspection commands | `psc-ffi` (shared settings mappings), `psc-core`, `psc-state`, adapters, `psc-transport` |
 | `psc-testkit` | Fixture runner, fake clock, fake adapter, test helpers | — |
 
 **Adapter capabilities** (each adapter declares which it has; the engine chooses a strategy from them):

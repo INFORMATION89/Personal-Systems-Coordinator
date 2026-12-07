@@ -1183,10 +1183,17 @@ dependencies = [
 name = "psc-cli"
 version = "0.1.0"
 dependencies = [
+ "psc-adapter",
+ "psc-core",
  "psc-ffi",
+ "psc-folder",
+ "psc-github",
  "psc-state",
+ "psc-transport",
  "serde_json",
  "tempfile",
+ "time",
+ "tokio",
 ]
 
 [[package]]

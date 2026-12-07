@@ -85,7 +85,8 @@ impl ConfigOverrides {
     }
 }
 
-pub(crate) fn http_settings(settings: &Settings) -> HttpSettings {
+/// Transport limits derived from engine settings.
+pub fn http_settings(settings: &Settings) -> HttpSettings {
     HttpSettings {
         timeout: Duration::from_millis(settings.request_timeout_ms),
         max_retries: settings.max_retries,
@@ -94,7 +95,8 @@ pub(crate) fn http_settings(settings: &Settings) -> HttpSettings {
     }
 }
 
-pub(crate) fn repository_config(
+/// Repository identity and the limits derived from engine settings.
+pub fn repository_config(
     owner: String,
     name: String,
     branch: String,

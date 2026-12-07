@@ -1,6 +1,6 @@
 //! Typed UniFFI boundary for consuming applications.
 
-mod config;
+pub(crate) mod config;
 mod error;
 mod files;
 mod github;

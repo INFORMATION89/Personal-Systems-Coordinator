@@ -83,3 +83,4 @@ This register separates the direction already agreed in product discussions from
 - Update this register when a decision is explicitly approved.
 
 - **2026-12-07 — Simplification continuation:** owner approved completing the existing S0–S7 simplification track before final release acceptance. The ~2x reduction is aspirational; preserve functionality, safety tests and guards. S5 retains the previously required independent Opus review before merge. No new public API or persisted-format breaking change, provider scope, or release is approved by this decision. See [simplification review](SIMPLIFICATION_REVIEW_2026-12-06.md).
+- **2026-12-07 — Developer commands live in `psc-cli` (S6):** the owner approved moving the demo, connection and state-inspection code out of `psc-ffi`, so `psc-cli` now depends on the internal crates those commands use. Command behavior and the exported SDK are unchanged. See ARCHITECTURE.md §6.

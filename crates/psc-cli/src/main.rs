@@ -2,6 +2,13 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod connection;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod demo;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod state;
+
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::ExitCode;
@@ -58,7 +65,7 @@ fn main() -> ExitCode {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn demo() -> ExitCode {
-    match psc_ffi::developer_demo::run() {
+    match demo::run() {
         Ok(result) => {
             println!("First device uploaded {} file(s).", result.initial_uploads);
             println!(
@@ -88,8 +95,8 @@ fn demo() -> ExitCode {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn inspect(command: Inspection, path: &Path) -> ExitCode {
     let result = match command {
-        Inspection::Status => psc_ffi::developer_state::status(path),
-        Inspection::Conflicts => psc_ffi::developer_state::conflicts(path),
+        Inspection::Status => state::status(path),
+        Inspection::Conflicts => state::conflicts(path),
     };
     match result {
         Ok(value) => {
@@ -111,14 +118,16 @@ fn inspect(_command: Inspection, _path: &Path) -> ExitCode {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn connect(args: &[std::ffi::OsString]) -> ExitCode {
-    use psc_ffi::developer_connection::{
-        Connection, GitHubAuthorization, connect_folder, connect_github,
-    };
-
-    let usage_error = || {
+    let Some(result) = run_connect(args) else {
         eprintln!("{USAGE}");
-        ExitCode::from(2)
+        return ExitCode::from(2);
     };
+    connection_result(result, "Connected.")
+}
+
+// `None` means the arguments did not match the usage text.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn run_connect(args: &[std::ffi::OsString]) -> Option<Result<(), String>> {
     let [
         state,
         app_id,
@@ -129,74 +138,66 @@ fn connect(args: &[std::ffi::OsString]) -> ExitCode {
         options @ ..,
     ] = args
     else {
-        return usage_error();
+        return None;
     };
-    let (Some(app_id), Some(app_folder), Some(device_id)) =
-        (app_id.to_str(), app_folder.to_str(), device_id.to_str())
-    else {
-        return usage_error();
-    };
-    let connection = Connection {
+    let connection = connection::Connection {
         state: Path::new(state),
-        app_id,
-        app_folder,
-        device_id,
+        app_id: app_id.to_str()?,
+        app_folder: app_folder.to_str()?,
+        device_id: device_id.to_str()?,
     };
-    let result = match (route.to_str(), options) {
-        (Some("folder"), []) => connect_folder(&connection, Path::new(target)),
+    match (route.to_str(), options) {
+        (Some("folder"), []) => Some(connection::connect_folder(&connection, Path::new(target))),
         (Some("github"), _) => {
-            let Some((owner, repo)) = target.to_str().and_then(|name| name.split_once('/')) else {
-                return usage_error();
+            let (owner, repository) = target.to_str()?.split_once('/')?;
+            let (branch, bootstrap) = github_options(options)?;
+            let target = connection::GitHubTarget {
+                owner,
+                repository,
+                branch,
+                bootstrap,
             };
-            let (branch, bootstrap) = match options {
-                [] => (None, None),
-                [branch] if branch != "--bootstrap" => match branch.to_str() {
-                    Some(branch) => (Some(branch), None),
-                    None => return usage_error(),
-                },
-                [flag, id] if flag == "--bootstrap" => match id.to_str() {
-                    Some(id) => (None, Some(id)),
-                    None => return usage_error(),
-                },
-                [branch, flag, id] if flag == "--bootstrap" => match (branch.to_str(), id.to_str())
-                {
-                    (Some(branch), Some(id)) => (Some(branch), Some(id)),
-                    _ => return usage_error(),
-                },
-                _ => return usage_error(),
-            };
-            match std::env::var("PSC_GITHUB_CLIENT_ID") {
-                Ok(client_id) if !client_id.is_empty() => connect_github(
-                    &connection,
-                    owner,
-                    repo,
-                    branch,
-                    bootstrap,
-                    GitHubAuthorization::Device {
-                        client_id: &client_id,
-                        show_code: &|url, code| {
-                            eprintln!("Open {url} in your browser and enter {code}.")
-                        },
-                    },
-                ),
-                Ok(_) | Err(std::env::VarError::NotUnicode(_)) => {
-                    Err("invalid_github_client_id".into())
-                }
-                Err(std::env::VarError::NotPresent) => github_token().and_then(|token| {
-                    connect_github(
-                        &connection,
-                        owner,
-                        repo,
-                        branch,
-                        bootstrap,
-                        GitHubAuthorization::AccessToken(&token),
-                    )
-                }),
-            }
+            Some(authorize_github(&connection, &target))
         }
-        _ => return usage_error(),
-    };
-    connection_result(result, "Connected.")
+        _ => None,
+    }
+}
+
+// Optional branch, then optional `--bootstrap <workspace-uuid>`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn github_options(options: &[std::ffi::OsString]) -> Option<(Option<&str>, Option<&str>)> {
+    match options {
+        [] => Some((None, None)),
+        [branch] if branch != "--bootstrap" => Some((Some(branch.to_str()?), None)),
+        [flag, id] if flag == "--bootstrap" => Some((None, Some(id.to_str()?))),
+        [branch, flag, id] if flag == "--bootstrap" => {
+            Some((Some(branch.to_str()?), Some(id.to_str()?)))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn authorize_github(
+    connection: &connection::Connection<'_>,
+    target: &connection::GitHubTarget<'_>,
+) -> Result<(), String> {
+    use connection::{GitHubAuthorization, connect_github};
+
+    match std::env::var("PSC_GITHUB_CLIENT_ID") {
+        Ok(client_id) if !client_id.is_empty() => connect_github(
+            connection,
+            target,
+            GitHubAuthorization::Device {
+                client_id: &client_id,
+                show_code: &|url, code| eprintln!("Open {url} in your browser and enter {code}."),
+            },
+        ),
+        Ok(_) | Err(std::env::VarError::NotUnicode(_)) => Err("invalid_github_client_id".into()),
+        Err(std::env::VarError::NotPresent) => github_token().and_then(|token| {
+            connect_github(connection, target, GitHubAuthorization::AccessToken(&token))
+        }),
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -228,10 +229,7 @@ fn github_token() -> Result<String, String> {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn disconnect(path: &Path) -> ExitCode {
-    connection_result(
-        psc_ffi::developer_connection::disconnect(path),
-        "Disconnected. Files kept.",
-    )
+    connection_result(connection::disconnect(path), "Disconnected. Files kept.")
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
