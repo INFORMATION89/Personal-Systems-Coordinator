@@ -73,7 +73,7 @@
 | B26-N | Carry reviewed Rust notice tooling from #61 to main | C | Done | Carries #61's notice tooling onto current main without duplicating #60. | #61, #63 |
 
 | R2 | Independent security and privacy review | O (Opus) | In progress (preliminary) | [Preliminary review](R2_PRELIMINARY_2026-12-07.md) recorded 11 findings (one high: R2-P-1). Final R2 runs on the selected candidate after live/device evidence. | — |
-| B25 | Fix R2 findings and re-check | S | In review | R2-P-1..P-4 fixed in the PR (R2-P-2 SDK change owner-approved 2026-12-07); independent Opus re-check follows. Unresolved risk acceptance belongs to the owner. | PR pending |
+| B25 | Fix R2 findings and re-check | S | In review | R2-P-1..P-4 fixed in the PR (R2-P-2 SDK change owner-approved 2026-12-07); independent Opus re-check follows. Unresolved risk acceptance belongs to the owner. | #89 |
 | Release | Owner approves PSC 1.0 | Owner | Waiting | Applicable acceptance evidence, R2/B25, B26 and package/publication approval. | — |
 
 **Reconciled 2026-12-07:** main at `7ebd897` contains #77 and all independent implementation work through #76. [Rust workspace run 47577830402](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed on Ubuntu and macOS. Subsequent inspection found #78–#84 open and issues #85–#87 created. B11 was closed as is by the owner; #61 notice tooling was carried to main in #63. Merged implementation and prior experiments are not final acceptance.
