@@ -68,9 +68,10 @@ jobs:
             git archive "$baseline" | tar -x -C "$bindings/original-source"
             (
               cd "$bindings/original-source"
-              cargo build --locked -p psc-ffi --features bindgen --target-dir "$GITHUB_WORKSPACE/target"
+              cargo build --locked -p psc-ffi --features bindgen --target-dir "$bindings/original-target"
             )
-            target/debug/psc-bindgen generate --library target/debug/libpsc_ffi.so \
+            "$bindings/original-target/debug/psc-bindgen" generate \
+              --library "$bindings/original-target/debug/libpsc_ffi.so" \
               --language swift --language kotlin --no-format --out-dir "$bindings/original"
             for path in psc_ffi.swift uniffi/psc_ffi/psc_ffi.kt psc_ffiFFI.h psc_ffiFFI.modulemap; do
               # UniFFI remote declarations can change generated documentation.

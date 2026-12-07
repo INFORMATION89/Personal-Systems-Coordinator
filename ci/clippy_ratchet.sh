@@ -22,7 +22,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Reuse compiled dependencies while keeping each source tree intact.
+# Keep each tree's Rust artifacts separate so diagnostic locations cannot be cached across trees.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 mkdir "$scratch/reference"
 git archive "$reference" | tar -x -C "$scratch/reference"
@@ -39,6 +39,6 @@ for line in sys.stdin:
     exit 1
   fi
 )
-check "$scratch/reference" "$scratch/reference.json"
+CARGO_TARGET_DIR="$scratch/reference-target" check "$scratch/reference" "$scratch/reference.json"
 check "$PWD" "$scratch/current.json"
 python3 ci/clippy_ratchet.py "$scratch/reference" "$scratch/reference.json" "$scratch/current.json"
