@@ -17,7 +17,7 @@
 | A0 | Owner decisions D1–D7 | Owner | Done | — | — |
 | A0a | Guide for creating test resources | Historical | Done | — | #4 |
 | A0a-R | Review PR #4 | C | Done | — | #4 |
-| A0b | Create test Google project, two OAuth clients, test accounts, test GitHub App and test repository | Owner | **Ready** | — | — |
+| A0b | Create test Google project, two OAuth clients, test accounts, test GitHub App and test repository | Owner | In progress (resources reported created) | Owner reports existing test repository, GitHub App, Google account and dedicated GitHub account. A1/A4/A5 experiment evidence is on main; confirm any outstanding checklist items and local availability before live acceptance. Do not recreate resources or record identifiers. | #12–#15 |
 | A7 | Spec files: JSON Schemas, CONFIG, ERRORS, FIXTURES | C | Done | — | #5 |
 | A3 | WebDAV probe, run in CI against Nextcloud | C | Done | — | #8 |
 | A2 | Rust host-binding feasibility experiment (Swift, Kotlin, C#) | C | Done | — | #10 |
@@ -69,9 +69,13 @@
 | B26 | Release notes, dependency inventories and notices | C (preparation portion); Owner/S (final clearance) | In review | Release notes, inventories and checksummed CI review bundles are on main (#60). #61's notice tooling is on main (#63). The seven missing Rust crate texts are on main (#66). A Maven-evidence inventory of the Android JVM dependencies is on main (#69); the inventory now matches the Gradle report (45 components) and each bundle reports differences (#74); the `listenablefuture` license (inherited) and JNA's embedded libffi notice are recorded with checksums in the bundle (#76), leaving only the unstated libffi revision. Signed device evidence, provider approvals and publication remain open. | #56, #60, #61, #63, #66, #69, #74, #75, #76 |
 | B26-N | Carry reviewed Rust notice tooling from #61 to main | C | Done | Carries #61's notice tooling onto current main without duplicating #60. | #61, #63 |
 
-**Reconciled 2026-12-05:** #59 and #60 are merged into `main` (`8b8d67b`). #61 is merged into `codex/b26-review-bundles`, but its changes are not on `main`; the branch comparison shows notice tooling changes remain outstanding. All three PRs passed their pre-merge CI; the latest main run [47488890682](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47488890682) was in progress at reconciliation. Merged implementation is not final acceptance.
+| R2 | Independent security and privacy review | O (Opus) | Waiting | Review the selected candidate after live/device evidence is recorded, or start a preliminary review in parallel without closing R2. | — |
+| B25 | Fix R2 findings and re-check | S | Waiting | R2 findings; unresolved risk acceptance belongs to the owner. | — |
+| Release | Owner approves PSC 1.0 | Owner | Waiting | Applicable acceptance evidence, R2/B25, B26 and package/publication approval. | — |
 
-**Next work:** finish B11 and carry #61 forward as separate scoped tasks; then close applicable B14 coverage and efficiency gaps and run the live and physical-device protocols. Preserve the tier assignments and owner approval gates in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a. The plan's Google verification requirement in B26 needs owner clarification because Drive is deferred to 1.1; this board does not waive it.
+**Reconciled 2026-12-07:** main at `7ebd897` contains #77 and all independent implementation work through #76. [Rust workspace run 47577830402](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed on Ubuntu and macOS. No open PRs or issues at inspection. B11 was closed as is by the owner; #61 notice tooling was carried to main in #63. Merged implementation and prior experiments are not final acceptance.
+
+**Next work:** reuse the dedicated test resources and follow the [release acceptance handoff](RELEASE_ACCEPTANCE_HANDOFF.md) for B14, B19, B23 and B24. Preserve tier assignments and owner approval gates in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a. The B26 Google verification requirement conflicts with the approved Drive deferral to 1.1; owner clarification is still required, and this board does not waive it. No additional standalone implementation is authorized by this reconciliation.
 
 ### App integration
 

@@ -1,6 +1,6 @@
 # Continue PSC
 
-Updated 2026-12-04. The owner approved [Design Freeze](docs/DECISIONS.md) on 2026-11-30, and PSC is in Phase B. Use the [task board](docs/TASK_BOARD.md) for assignments and the [implementation plan](docs/IMPLEMENTATION_PLAN.md#b2-sync-engine) for prerequisites.
+Updated 2026-12-07. The owner approved [Design Freeze](docs/DECISIONS.md) on 2026-11-30, and PSC is in Phase B. Use the [task board](docs/TASK_BOARD.md) for assignments and the [implementation plan](docs/IMPLEMENTATION_PLAN.md#b2-sync-engine) for prerequisites.
 
 ## Where work stands
 
@@ -32,7 +32,9 @@ B19's reviewed native macOS host, Swift package, and sample reached main in [PR 
 
 [B24 PR #57](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/57) carries the reviewed recovery tests to main. The [B24 recovery evidence](docs/B24_RECOVERY_TESTS.md) also describes how to reproduce process kills at seeded delays. Native GitHub convergence still needs the dedicated signed Mac and physical Android setup.
 
-B14 still needs live validation on the dedicated GitHub test repository. B11 still needs safe host coordination for folder initialization and guarded sync in ordinary shared folders.
+B11 was closed as is by owner decision (#65); the CLI does not initialize or sync ordinary shared folders. B14's truncated-tree cap (#64) and inline small-text publishing (#67) are on main. B24's timing report (#68) and larger recovery soaks (#70) are on main. B26 notice tooling (#63), Rust notices (#66), Android inventory and notice evidence (#69, #74–#76) are on main. #77 reconciled the board; the [final main Rust workspace run](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed on Ubuntu and macOS.
+
+**Resume with the [release acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md).** Reuse the owner's existing test resources; do not recreate them. Prior Phase A experiments are evidence of feasibility, not SDK acceptance. B14 live checks, B19 signed Keychain, B23 physical two-device convergence, B24 phone/provider measurements, R2/B25, and B26 release clearance remain open. The Google verification timing requires an explicit owner decision. Do not publish or start production Commonplace integration before the release gate.
 
 ## Phase A evidence
 
