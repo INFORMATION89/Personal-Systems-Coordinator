@@ -7,19 +7,19 @@ use super::adapter::blob_id;
 use super::*;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const ROOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+pub(super) const ROOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SUBTREE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const PREVIOUS: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const BLOB: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 
-struct Recorded(Mutex<VecDeque<(String, StatusCode, String)>>);
+pub(super) struct Recorded(Mutex<VecDeque<(String, StatusCode, String)>>);
 
 impl Recorded {
-    fn new(responses: impl IntoIterator<Item = (String, StatusCode, String)>) -> Self {
+    pub(super) fn new(responses: impl IntoIterator<Item = (String, StatusCode, String)>) -> Self {
         Self(Mutex::new(responses.into_iter().collect()))
     }
 
-    fn complete(&self) -> Result<(), RepositoryError> {
+    pub(super) fn complete(&self) -> Result<(), RepositoryError> {
         assert!(
             self.0
                 .lock()
@@ -84,7 +84,7 @@ pub(super) fn selected_with(
     )
 }
 
-fn response(path: &str, content: &str) -> (String, StatusCode, String) {
+pub(super) fn response(path: &str, content: &str) -> (String, StatusCode, String) {
     (
         format!("/repos/sample-owner/sample-notes{path}"),
         StatusCode::OK,

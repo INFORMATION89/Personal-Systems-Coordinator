@@ -207,3 +207,49 @@ fn listing_faults_leave_storage_intact() -> io::Result<()> {
     assert_eq!(store.files(), &remote_files());
     Ok(())
 }
+
+#[test]
+fn unsupported_changes_are_refused_without_side_effects() -> io::Result<()> {
+    let record = tombstone("a.md");
+    let removed = tombstone("old.md");
+    let staged = || {
+        [
+            Change::stage_removal("a.md", "r1", "key"),
+            Change::publish_removal("key", record.clone()),
+        ]
+    };
+    let atomic = || {
+        [
+            Change::remove_atomic("r1", record.clone()),
+            Change::move_to("c.md", "r1", record.clone()),
+        ]
+    };
+    let immediate = MemoryAdapter::new(remote_files(), vec![]);
+    let mut batched = MemoryAdapter::new(remote_files(), vec![]);
+    batched
+        .begin_batch(None)
+        .map_err(|error| io::Error::other(format!("{error:?}")))?;
+    let mut journaled = MemoryAdapter::new(remote_files(), vec![]);
+    journaled.use_journaled_removals();
+
+    for (mut store, changes) in [
+        (immediate, staged()),
+        (batched, staged()),
+        (journaled, atomic()),
+    ] {
+        store.seed_tombstones(vec![removed.clone()]);
+        let listing = complete(store.list())?;
+        for change in changes {
+            assert_eq!(
+                complete(store.apply(change))?,
+                Err(AdapterError::GuardUnavailable)
+            );
+        }
+        let after = complete(store.list())?.map(|listing| listing.files);
+        assert_eq!(after, listing.map(|listing| listing.files));
+        assert_eq!(store.files(), &remote_files());
+        assert_eq!(store.deletion_records(), std::slice::from_ref(&removed));
+        assert_eq!(complete(store.staged_removal("key"))?, Ok(None));
+    }
+    Ok(())
+}

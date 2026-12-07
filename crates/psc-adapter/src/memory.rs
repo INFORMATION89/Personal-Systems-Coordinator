@@ -559,7 +559,19 @@ impl MemoryAdapter {
             (Capabilities::Journaled, RemovalChange::Publish { key, record }) => {
                 self.publish_staged_removal(key, record)
             }
-            _ => Err(AdapterError::GuardUnavailable),
+            (
+                Capabilities::CreateOnly,
+                RemovalChange::Atomic { .. }
+                | RemovalChange::Stage { .. }
+                | RemovalChange::Publish { .. },
+            )
+            | (
+                Capabilities::Atomic | Capabilities::Batched,
+                RemovalChange::Stage { .. } | RemovalChange::Publish { .. },
+            )
+            | (Capabilities::Journaled, RemovalChange::Atomic { .. }) => {
+                Err(AdapterError::GuardUnavailable)
+            }
         }
     }
 }

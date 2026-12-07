@@ -322,6 +322,84 @@ fn staged_removal_survives_reopen_and_a_recreated_original() -> io::Result<()> {
     Ok(())
 }
 
+fn removal_of(path: &str) -> DeletionRecord {
+    DeletionRecord {
+        path: path.into(),
+        content_hash: BASE_HASH.into(),
+        deleted_at: "2026-01-01T12:00:00Z".into(),
+        device_id: DEVICE.into(),
+        ..Default::default()
+    }
+}
+
+fn assert_refused<'a, P: FolderPlatform>(
+    folder: &mut FolderAdapter<P>,
+    changes: impl IntoIterator<Item = Change<'a>>,
+) -> io::Result<()> {
+    let listing = checked(ready(folder.list())?)?;
+    let tombstones = checked(ready(folder.tombstones())?)?;
+    for change in changes {
+        assert_eq!(
+            ready(folder.apply(change))?,
+            Err(AdapterError::GuardUnavailable)
+        );
+    }
+    assert_eq!(checked(ready(folder.list())?)?, listing);
+    assert_eq!(checked(ready(folder.tombstones())?)?, tombstones);
+    Ok(())
+}
+
+#[test]
+fn unsupported_changes_are_refused_without_side_effects() -> io::Result<()> {
+    let workspace = tempdir()?;
+    let mut folder = checked(FolderAdapter::open(
+        workspace.path(),
+        config(),
+        IsolatedWriters::default(),
+    ))?;
+    let removed = removal_of("gone.md");
+    let put = Change::put("gone.md", b"base".to_vec(), WriteGuard::Missing);
+    let revision = checked(put_revision(folder.apply(put))?)?;
+    let stage = Change::stage_removal("gone.md", &revision, "earlier");
+    checked(ready(folder.apply(stage))?)?;
+    let publish = Change::publish_removal("earlier", removed.clone());
+    checked(ready(folder.apply(publish))?)?;
+    let put = Change::put(NOTE, b"base".to_vec(), WriteGuard::Missing);
+    let revision = checked(put_revision(folder.apply(put))?)?;
+
+    assert_refused(
+        &mut folder,
+        [
+            Change::move_to("moved.md", &revision, removal_of(NOTE)),
+            Change::remove_atomic(&revision, removal_of(NOTE)),
+        ],
+    )?;
+
+    // Without coordination only creating an absent file is allowed.
+    let mut uncoordinated = checked(FolderAdapter::open(
+        workspace.path(),
+        config(),
+        Uncoordinated,
+    ))?;
+    assert_refused(
+        &mut uncoordinated,
+        [
+            Change::put(NOTE, b"next".to_vec(), WriteGuard::Match(&revision)),
+            Change::write_metadata(METADATA, b"{}".to_vec(), "any"),
+            Change::stage_removal(NOTE, &revision, "key"),
+            Change::publish_removal("earlier", removed.clone()),
+            Change::ForgetTombstone(&removed),
+            Change::move_to("moved.md", &revision, removal_of(NOTE)),
+            Change::remove_atomic(&revision, removal_of(NOTE)),
+        ],
+    )?;
+    let kept = checked(ready(uncoordinated.get(NOTE))?)?
+        .ok_or_else(|| io::Error::other("refused change removed the note"))?;
+    assert_eq!(kept.bytes, b"base");
+    assert!(checked(ready(uncoordinated.staged_removal("key"))?)?.is_none());
+    Ok(())
+}
+
 #[test]
 fn the_read_limit_is_checked_before_loading_bytes() -> io::Result<()> {
     let workspace = tempdir()?;

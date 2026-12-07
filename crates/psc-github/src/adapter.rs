@@ -596,3 +596,6 @@ fn adapter_error(error: RepositoryError) -> AdapterError {
         _ => AdapterError::Storage,
     }
 }
+
+#[cfg(test)]
+mod tests;
