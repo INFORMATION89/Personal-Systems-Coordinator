@@ -82,15 +82,15 @@ Source: [Opus audit, 2026-12-06](SIMPLIFICATION_REVIEW_2026-12-06.md) and the cu
 
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
-| S0 | Anti-vibe-coding lint config and temporary warning ratchet | C | In review | Existing implementation; confirm lint script and baseline on both CI targets, no weakening of previously denied lints; S7 restores strict enforcement. | Integration PR |
+| S0 | Anti-vibe-coding lint config and temporary warning ratchet | C | In review | Compare individual diagnostics at unchanged source lines against the target branch. Verify on both CI targets. S7 restores strict enforcement. | #79 and S0–S2 follow-up |
 | S1 | Replace capability flags with named enums | S | In review | Existing implementation; check guarded/create-only and atomic/journaled behavior against baseline. | Integration PR |
 | S-D | Remove empty Drive and WebDAV crates | S | In review | Owner approved 2026-12-06; retain 1.1 plans, verify workspace/build/package references. | Integration PR |
-| S2 | Consolidate error and exported report records | S | In review | Existing implementation; compare Swift/Kotlin generated APIs, error mapping, wire compatibility and native packages. | Integration PR |
-| S3 | Shared deletion record, settings and validated path/hash/revision/device ID types | S | In progress (partial) | Deletion record implemented; settings and newtypes outstanding. Preserve public bindings and persisted formats; seek explicit approval for breaking public contracts. | Integration PR (partial) |
+| S2 | Consolidate error and exported report records | S | In review | Retain staged error regressions; compare generated Swift/Kotlin code and C declarations with the original. Verify native packages separately. | #79 and S0–S2 follow-up |
+| S3 | Shared deletion record, settings and validated path/hash/revision/device ID types | S | Owner approval required | The existing draft contains deletion-record consolidation and the staged compatibility test. Settings and newtypes await explicit owner approval. | #79 (partial) |
 | S4 | Unify replay harness | S | In progress (partial) | Shared fixture models implemented; common runner and remaining duplication outstanding. Preserve all 58 memory/folder scenarios, 49 applicable GitHub scenarios, nine classified exclusions and route-specific fault checks. | Integration PR (partial) |
 | S5 | Simplify storage mutation interface with `apply(Change)` | S, then O | Waiting | S3/S4 acceptance; owner approved 2026-12-06 subject to independent Opus review before merge. Preserve durable folder staging and guarded GitHub batches. | — |
 | S6 | Move developer-only modules into CLI; simplify oversized functions | C | Waiting | S5 reviewed; preserve CLI behavior and SDK ABI/API unless separately approved. | — |
-| S7 | Final lint enforcement and measured complexity report | C | Waiting | S6; zero unapproved warning suppressions, restore strict CI and record before/after metrics. | — |
+| S7 | Final lint enforcement and measured complexity report | C | Owner approval required | After S6 and explicit owner approval, restore strict CI, resolve warnings and record final metrics. | — |
 
 **Integration gate:** preserve the original six branches; review the cumulative diff and required CI before accepting the implemented subset. Do not mark S3/S4 done until their remaining work is completed or explicitly re-scoped. Final release acceptance waits for S5 safety review, S6/S7, native packages, and existing release gates. The 50% line reduction is an aspiration, not a reason to delete tests, guards or useful interfaces.
 

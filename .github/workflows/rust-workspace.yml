@@ -36,7 +36,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Lint all targets (warning ratchet; replaces -D warnings until S7)
-        run: ci/clippy_ratchet.sh
+        env:
+          PSC_CLIPPY_REFERENCE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ci/clippy_ratchet.sh "$PSC_CLIPPY_REFERENCE"
       - name: Run workspace tests
         run: cargo test --workspace --all-features --locked
       - name: Generate host bindings
@@ -56,6 +58,29 @@ jobs:
               "$bindings/psc_ffi.swift" crates/psc-ffi/tests/host/Smoke.swift \
               -o "$bindings/psc-smoke"
             "$bindings/psc-smoke"
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            baseline=7ebd8977f684d1a5baf8d07c2b32978a8ae08938
+            if ! git cat-file -e "$baseline^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$baseline"
+            fi
+            mkdir "$bindings/original-source" "$bindings/original"
+            git archive "$baseline" | tar -x -C "$bindings/original-source"
+            (
+              cd "$bindings/original-source"
+              cargo build --locked -p psc-ffi --features bindgen --target-dir "$GITHUB_WORKSPACE/target"
+            )
+            target/debug/psc-bindgen generate --library target/debug/libpsc_ffi.so \
+              --language swift --language kotlin --no-format --out-dir "$bindings/original"
+            for path in psc_ffi.swift uniffi/psc_ffi/psc_ffi.kt psc_ffiFFI.h psc_ffiFFI.modulemap; do
+              # UniFFI remote declarations can change generated documentation.
+              # Compare generated code, C declarations and compatibility checksums.
+              for variant in "$bindings" "$bindings/original"; do
+                sed -E '/^[[:space:]]*\/\/\//d; /^[[:space:]]*\/\*\*.*\*\/[[:space:]]*$/d; /^[[:space:]]*\/\*\*/,/\*\//d; /^[[:space:]]*$/d' \
+                  "$variant/$path" > "$variant/$path.contract"
+              done
+              diff -u "$bindings/original/$path.contract" "$bindings/$path.contract"
+            done
           fi
       - name: Check dependency policy
         shell: bash

@@ -1,20 +1,44 @@
 #!/usr/bin/env bash
-# Warning ratchet: fail if the workspace has more clippy warnings than ci/clippy-baseline.txt.
-# Lower the baseline in the same change that removes warnings. Never raise it.
+# Compare against the target branch during the temporary S0–S6 warning rollout.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-baseline="$(tr -d '[:space:]' < ci/clippy-baseline.txt)"
-output="$(mktemp)"
-trap 'rm -f "$output"' EXIT
-# Real errors (for example a denied lint) fail here, before any counting.
-cargo clippy --workspace --all-targets --all-features --locked --color never 2>"$output" || { cat "$output"; exit 1; }
-# One "warning:" line per diagnostic; skip cargo's per-crate "generated N warnings" summaries.
-count="$(grep -E '^warning' "$output" | grep -vcE 'generated [0-9]+ warnings?' || true)"
-echo "clippy warnings: $count (baseline: $baseline)"
-if (( count > baseline )); then
-  echo "Warning count rose above the baseline. Fix the new warnings." >&2
-  exit 1
+
+integration=82da9fa9aca6e60905cfa3ed994b377fee119eee
+reference="${1:-$integration}"
+if ! git cat-file -e "$reference^{commit}" 2>/dev/null; then
+  git fetch --no-tags --depth=1 origin "$reference"
 fi
-if (( count < baseline )); then
-  echo "Count is below the baseline. Lower ci/clippy-baseline.txt to $count." >&2
+# Pre-integration commits have different lint settings.
+if ! git cat-file -e "$reference:ci/clippy_ratchet.sh" 2>/dev/null; then
+  reference="$integration"
+  if ! git cat-file -e "$reference^{commit}" 2>/dev/null; then
+    git fetch --no-tags --depth=1 origin "$reference"
+  fi
 fi
+
+scratch="$(mktemp -d)"
+cleanup() {
+  rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+
+# Reuse compiled dependencies while keeping each source tree intact.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+mkdir "$scratch/reference"
+git archive "$reference" | tar -x -C "$scratch/reference"
+
+check() (
+  cd "$1"
+  if ! cargo clippy --workspace --all-targets --all-features --locked \
+    --message-format=json >"$2"; then
+    python3 -c 'import json, sys
+for line in sys.stdin:
+    item = json.loads(line)
+    if item.get("reason") == "compiler-message":
+        sys.stderr.write(item["message"].get("rendered") or "")' <"$2"
+    exit 1
+  fi
+)
+check "$scratch/reference" "$scratch/reference.json"
+check "$PWD" "$scratch/current.json"
+python3 ci/clippy_ratchet.py "$scratch/reference" "$scratch/reference.json" "$scratch/current.json"

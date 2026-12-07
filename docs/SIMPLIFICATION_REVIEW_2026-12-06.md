@@ -172,3 +172,20 @@ Prepared with ChatGPT (tier C); this is reconciliation, not independent Opus ver
 - Reuse the same selected candidate for final physical/device and provider acceptance. No package release or consumer integration is authorized by this reconciliation.
 
 Sources: GitHub branch comparison, original Opus report, cumulative branch board, selected source files and workflow definitions, and PR #78 status, inspected 2026-12-07.
+
+## S0–S2 verification follow-up, 2026-12-07
+
+- [Inference, repository and GitHub checks] #78 and draft #79 both remain open. #78 passed Rust workspace and PR hygiene. #79 at `82da9fa` passed Rust workspace, PR hygiene, macOS packaging, and Android packaging and emulator checks. These runs predate the staged regression tests and the API comparison.
+- [Inference, source review] Guarded writes, create-only writes, atomic publication, and folder staging still follow distinct paths. The memory adapter prevents journaled-removal emulation and batch emulation from being enabled together. Consolidated errors keep the native variant and field ordering; the staged tests cover actionable errors, retry details and stable serialization codes. The tombstone round-trip test was carried forward from the existing regression branch.
+- [Inference, tested with synthetic diagnostics] The S0 follow-up compares warning kind, message and primary location at corresponding source lines against the target branch. It rejects a replacement warning even if the total stays the same and accepts unchanged warnings after lines are inserted. Existing denied lints still fail Clippy. The original Rust revision for the generated SDK comparison is `7ebd897`. The comparison ignores generated documentation and whitespace-only lines.
+- [Untested at submission] The new Linux/macOS workflow, generated binding comparison and current native packaging run on the follow-up PR. Device and live-provider evidence still applies only when collected against the final simplified candidate.
+
+| Revision | Production Rust lines | Test and fixture-support Rust lines | Total Rust lines | Branch tokens |
+|---|---:|---:|---:|---:|
+| Original `7ebd897` | 11,326 | 8,376 | 19,702 | 3,397 |
+| Integration `82da9fa` | 11,177 | 8,299 | 19,476 | 3,380 |
+| Staged tests `5aac461` | 11,177 | 8,369 | 19,546 | 3,383 |
+
+Measured from tracked `crates/**/*.rs` contents. The test column includes integration tests, inline and separate unit-test modules, and all of `psc-testkit`, including its replay tooling. Branch tokens use the same textual count as the original review. The production reduction at the staged test revision is 149 lines. The latest Rust count gains 70 lines of regression tests over the integration revision.
+
+The owner has placed S3 and S7 on hold pending explicit approval. The original branch tips and the work already in #79 remain the evidence for existing changes. Continue the independent S4 replay work, preserving fixture counts and provider-specific faults. S5 remains gated on S3/S4 acceptance and requires independent Opus review before merge. S6 follows S5 per the board.

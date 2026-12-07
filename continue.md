@@ -36,6 +36,13 @@ B11 was closed as is by owner decision (#65); the CLI does not initialize or syn
 
 **Resume with [pre-release simplification](docs/SIMPLIFICATION_REVIEW_2026-12-06.md) and its [task board](docs/TASK_BOARD.md#pre-release-simplification).** Owner authorized continuation on 2026-12-07. Preserve the existing cumulative changes, reconcile CI and complete S3/S4, then S5 with independent Opus review, S6 and S7. Do not certify the pre-refactor code as the final release candidate. Once the simplified candidate is verified, use the [release acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md). Reuse the owner's existing test resources; do not recreate them. Prior Phase A experiments are evidence of feasibility, not SDK acceptance. B14 live checks, B19 signed Keychain, B23 physical two-device convergence, B24 phone/provider measurements, R2/B25, and B26 release clearance remain open. The Google verification timing requires an explicit owner decision. Do not publish or start production Commonplace integration before the release gate.
 
+## Simplification handoff, 2026-12-07
+
+- PR [#78](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/78) remains open with passing checks. Draft PR [#79](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/79) preserves the original work and passed workspace, hygiene, macOS, and Android CI at `82da9fa`.
+- Branch `codex/simplification-s0-s2` adds the diagnostic-based Clippy ratchet, carries forward the staged tests from `5aac461`, and compares generated Swift and Kotlin with `7ebd897`. Confirm the workflow results for that branch before accepting S0–S2. See the [review measurements](docs/SIMPLIFICATION_REVIEW_2026-12-06.md#s0s2-verification-follow-up-2026-12-07).
+- Explicit owner approval is pending for S3 and S7. S4 can proceed on a separate branch. Keep 58 memory and folder scenarios per route, 49 applicable GitHub scenarios, and all nine documented exclusions. S5 depends on S3/S4 acceptance and needs independent Opus review before merge, then S6 follows.
+- Run physical and live-provider acceptance against the final candidate. Follow the [release acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md).
+
 ## Phase A evidence
 
 - **A2, complete:** [PR #10](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10) merged. Swift, Kotlin/JVM, and C# passed the standalone Rust binding checks. The [architecture evidence table](docs/ARCHITECTURE.md) records the tested platforms and remaining gaps.
