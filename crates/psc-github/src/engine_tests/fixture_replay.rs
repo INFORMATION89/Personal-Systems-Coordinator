@@ -470,7 +470,7 @@ impl Replay<'_> {
             .get_mut(name)
             .ok_or_else(|| io::Error::other("unknown fixture device"))?;
         if let Operation::Sync { expect_error, .. } = &step {
-            return self.sync(name, expect_error).await;
+            return self.sync(name, expect_error.as_deref()).await;
         }
         device.apply(&step, &self.fixture.id)
     }
@@ -478,7 +478,7 @@ impl Replay<'_> {
     async fn sync(
         &mut self,
         name: &str,
-        expect_error: &Option<String>,
+        expect_error: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let device = self
             .devices
@@ -522,16 +522,16 @@ impl Replay<'_> {
             None => (cycle.run(options).await, Reached::Usual),
         };
         device.cancel = CancellationToken::default();
-        self.settle(name, before, (result, reached), expect_error)
+        self.settle(name, &before, (result, reached), expect_error)
     }
 
     /// Checks what a finished cycle committed and reported.
     fn settle(
         &mut self,
         name: &str,
-        before: Before,
+        before: &Before,
         (result, reached): (Result<(), SyncError>, Reached),
-        expect_error: &Option<String>,
+        expect_error: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let device = self
             .devices
@@ -559,7 +559,7 @@ impl Replay<'_> {
         } else {
             sync_error(&device.status)?
         };
-        assert_eq!(&device.error, expect_error, "{}", self.fixture.id);
+        assert_eq!(device.error.as_deref(), expect_error, "{}", self.fixture.id);
         assert!(
             result.is_ok() || expect_error.is_some() || interrupted,
             "{}: {result:?}",
@@ -601,10 +601,10 @@ impl Device {
     fn apply(&mut self, step: &Operation, id: &str) -> Result<(), Box<dyn std::error::Error>> {
         match step {
             Operation::LocalWrite { path, content, .. } => {
-                write_file(&self.content, path, content.as_bytes())?
+                write_file(&self.content, path, content.as_bytes())?;
             }
             Operation::LocalDelete { path, .. } => {
-                fs::remove_file(fixture_path(&self.content, path)?)?
+                fs::remove_file(fixture_path(&self.content, path)?)?;
             }
             Operation::LocalRename {
                 from_path, to_path, ..
@@ -616,7 +616,7 @@ impl Device {
                 fs::rename(fixture_path(&self.content, from_path)?, destination)?;
             }
             Operation::ConfirmPendingDeletions { .. } => {
-                self.state.try_sync()?.confirm_pending_deletions()?
+                self.state.try_sync()?.confirm_pending_deletions()?;
             }
             Operation::ConnectRoute {
                 route,
@@ -644,6 +644,7 @@ enum Reached {
     Publication,
 }
 
+#[derive(Clone, Copy)]
 enum Ending {
     Succeeded,
     Failed,
@@ -799,7 +800,7 @@ fn assert_outcomes(
         )
     }));
     let network = recorded(network)?;
-    assert_remote(&fixture.id, &expected, &network)?;
+    assert_remote(&fixture.id, &expected, &network);
     assert_action_counts(&fixture.id, &expected, &network, uploads, moves)?;
     assert_metadata(&fixture.id, &expected, &network)?;
 
@@ -813,7 +814,7 @@ fn assert_outcomes(
 }
 
 /// Remote content files and the number of deletion records.
-fn assert_remote(id: &str, expected: &Expected, network: &Replies) -> io::Result<()> {
+fn assert_remote(id: &str, expected: &Expected, network: &Replies) {
     let remote: BTreeMap<_, _> = network
         .files
         .iter()
@@ -843,7 +844,6 @@ fn assert_remote(id: &str, expected: &Expected, network: &Replies) -> io::Result
             .sum();
         assert_eq!(actual, count, "{id}: deletion records");
     }
-    Ok(())
 }
 
 fn assert_action_counts(

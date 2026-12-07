@@ -138,9 +138,9 @@ impl Replies {
             (&Method::GET, path) if path.starts_with("/git/blobs/") => {
                 ok(self.read_blob(&path["/git/blobs/".len()..])?)
             }
-            (&Method::POST, "/git/blobs") => created(self.create_blob(&body)?),
-            (&Method::POST, "/git/trees") => created(self.create_tree(&body)?),
-            (&Method::POST, "/git/commits") => created(self.create_commit(&body)),
+            (&Method::POST, "/git/blobs") => Ok(created(self.create_blob(&body)?)),
+            (&Method::POST, "/git/trees") => Ok(created(self.create_tree(&body)?)),
+            (&Method::POST, "/git/commits") => Ok(created(self.create_commit(&body))),
             (&Method::PATCH, "/git/refs/heads/devices/sample") => self.update_ref(&body),
             _ => Err(RepositoryError::Incomplete),
         }
@@ -224,6 +224,20 @@ impl Replies {
         json!({"sha":candidate_id(self.commits, RESULT, 2000)})
     }
 
+    fn apply_edit(&mut self, edit: &Value) -> Result<(), RepositoryError> {
+        let path = edit["path"].as_str().ok_or(RepositoryError::Incomplete)?;
+        if let Some(sha) = edit["sha"].as_str() {
+            let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
+            self.files.insert(path.into(), bytes.clone());
+            return Ok(());
+        }
+        self.files.remove(path);
+        if !path.starts_with("PSC/") {
+            self.content_deletes += 1;
+        }
+        Ok(())
+    }
+
     fn update_ref(&mut self, body: &Value) -> Result<(StatusCode, Value), RepositoryError> {
         let candidate = candidate_id(self.commits, RESULT, 2000);
         assert_eq!(*body, json!({"sha":candidate,"force":false}));
@@ -232,17 +246,8 @@ impl Replies {
             self.tip = WINNER.into();
             return Ok((StatusCode::UNPROCESSABLE_ENTITY, Value::Null));
         }
-        for edit in &self.tree {
-            let path = edit["path"].as_str().ok_or(RepositoryError::Incomplete)?;
-            if let Some(sha) = edit["sha"].as_str() {
-                let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
-                self.files.insert(path.into(), bytes.clone());
-            } else {
-                self.files.remove(path);
-                if !path.starts_with("PSC/") {
-                    self.content_deletes += 1;
-                }
-            }
+        for edit in self.tree.clone() {
+            self.apply_edit(&edit)?;
         }
         self.tip = candidate;
         self.root = candidate_id(self.commits, NEW_TREE, 1000);
@@ -253,8 +258,8 @@ impl Replies {
     }
 }
 
-fn created(value: Value) -> Result<(StatusCode, Value), RepositoryError> {
-    Ok((StatusCode::CREATED, value))
+fn created(value: Value) -> (StatusCode, Value) {
+    (StatusCode::CREATED, value)
 }
 
 fn tree_listing(id: &str, files: &BTreeMap<String, Vec<u8>>) -> Value {

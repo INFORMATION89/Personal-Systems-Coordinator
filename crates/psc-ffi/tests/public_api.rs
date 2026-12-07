@@ -910,12 +910,14 @@ fn assert_same_directory(
         assert_eq!(
             fs::read(receiver.local.join(&relative))?,
             expected,
-            "{relative:?}"
+            "{}",
+            relative.display()
         );
         assert_eq!(
             fs::read(published.join(&relative))?,
             expected,
-            "{relative:?}"
+            "{}",
+            relative.display()
         );
     }
     Ok(())
