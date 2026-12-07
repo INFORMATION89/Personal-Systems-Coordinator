@@ -11,9 +11,7 @@ use std::pin::pin;
 use std::sync::{Arc, Barrier, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use psc_adapter::{
-    AdapterError, Change, DeletionRecord, RemovalChange, StorageAdapter, WriteGuard,
-};
+use psc_adapter::{AdapterError, Applied, Change, DeletionRecord, StorageAdapter, WriteGuard};
 use psc_folder::{FolderAdapter, FolderConfig, FolderPlatform, Uncoordinated};
 use tempfile::tempdir;
 
@@ -71,6 +69,12 @@ fn checked<T>(result: Result<T, AdapterError>) -> io::Result<T> {
     result.map_err(|error| io::Error::other(format!("{error:?}")))
 }
 
+fn put_revision(
+    future: impl Future<Output = Result<Applied, AdapterError>>,
+) -> io::Result<Result<String, AdapterError>> {
+    ready(future).map(|result| result.and_then(Applied::revision))
+}
+
 #[test]
 fn two_uncoordinated_creates_leave_one_winner_and_preserve_it() -> io::Result<()> {
     let directory = tempdir()?;
@@ -88,11 +92,11 @@ fn two_uncoordinated_creates_leave_one_winner_and_preserve_it() -> io::Result<()
     let results = std::thread::scope(|scope| {
         let left = scope.spawn(|| {
             start.wait();
-            ready(first.apply(Change::put(NOTE, b"first".to_vec(), WriteGuard::Missing)))
+            put_revision(first.apply(Change::put(NOTE, b"first".to_vec(), WriteGuard::Missing)))
         });
         let right = scope.spawn(|| {
             start.wait();
-            ready(second.apply(Change::put(NOTE, b"second".to_vec(), WriteGuard::Missing)))
+            put_revision(second.apply(Change::put(NOTE, b"second".to_vec(), WriteGuard::Missing)))
         });
         Ok::<_, io::Error>((
             left.join()
@@ -103,12 +107,8 @@ fn two_uncoordinated_creates_leave_one_winner_and_preserve_it() -> io::Result<()
         ))
     })?;
     let winner = match results {
-        (Ok(revision), Err(AdapterError::PreconditionFailed)) => {
-            (b"first".as_slice(), checked(revision.revision())?)
-        }
-        (Err(AdapterError::PreconditionFailed), Ok(revision)) => {
-            (b"second".as_slice(), checked(revision.revision())?)
-        }
+        (Ok(revision), Err(AdapterError::PreconditionFailed)) => (b"first".as_slice(), revision),
+        (Err(AdapterError::PreconditionFailed), Ok(revision)) => (b"second".as_slice(), revision),
         other => {
             return Err(io::Error::other(format!(
                 "unexpected race result: {other:?}"
@@ -149,22 +149,16 @@ fn a_replaced_revision_and_linked_folder_are_never_overwritten() -> io::Result<(
         config(),
         access.clone(),
     ))?;
-    let initial = checked(
-        checked(ready(folder.apply(Change::put(
-            NOTE,
-            b"base".to_vec(),
-            WriteGuard::Missing,
-        )))?)?
-        .revision(),
-    )?;
-    let current = checked(
-        checked(ready(folder.apply(Change::put(
-            NOTE,
-            b"winner".to_vec(),
-            WriteGuard::Match(&initial),
-        )))?)?
-        .revision(),
-    )?;
+    let initial = checked(put_revision(folder.apply(Change::put(
+        NOTE,
+        b"base".to_vec(),
+        WriteGuard::Missing,
+    )))?)?;
+    let current = checked(put_revision(folder.apply(Change::put(
+        NOTE,
+        b"winner".to_vec(),
+        WriteGuard::Match(&initial),
+    )))?)?;
     assert_ne!(initial, current);
     assert_eq!(
         ready(folder.apply(Change::put(
@@ -289,19 +283,14 @@ fn staged_removal_survives_reopen_and_a_recreated_original() -> io::Result<()> {
             config(),
             access.clone(),
         ))?;
-        let revision = checked(
-            checked(ready(folder.apply(Change::put(
-                NOTE,
-                b"base".to_vec(),
-                WriteGuard::Missing,
-            )))?)?
-            .revision(),
-        )?;
-        checked(ready(folder.apply(Change::Remove(RemovalChange::Stage {
-            path: NOTE,
-            expected: &revision,
-            key: stage,
-        })))?)?;
+        let revision = checked(put_revision(folder.apply(Change::put(
+            NOTE,
+            b"base".to_vec(),
+            WriteGuard::Missing,
+        )))?)?;
+        checked(ready(
+            folder.apply(Change::stage_removal(NOTE, &revision, stage)),
+        )?)?;
     }
     let mut reopened = checked(FolderAdapter::open(
         workspace.path(),
@@ -315,10 +304,7 @@ fn staged_removal_survives_reopen_and_a_recreated_original() -> io::Result<()> {
         WriteGuard::Missing,
     )))?)?;
     assert_eq!(
-        ready(reopened.apply(Change::Remove(RemovalChange::Publish {
-            key: stage,
-            record: record.clone()
-        })))?,
+        ready(reopened.apply(Change::publish_removal(stage, record.clone())))?,
         Err(AdapterError::PreconditionFailed)
     );
     assert!(checked(ready(reopened.tombstones())?)?.is_empty());
@@ -330,18 +316,12 @@ fn staged_removal_survives_reopen_and_a_recreated_original() -> io::Result<()> {
         fs::remove_file(workspace.path().join("Commonplace").join(NOTE))
             .map_err(|_| AdapterError::Storage)
     }))?;
-    checked(ready(reopened.apply(Change::Remove(
-        RemovalChange::Publish {
-            key: stage,
-            record: record.clone(),
-        },
-    )))?)?;
-    checked(ready(reopened.apply(Change::Remove(
-        RemovalChange::Publish {
-            key: stage,
-            record: record.clone(),
-        },
-    )))?)?;
+    checked(ready(
+        reopened.apply(Change::publish_removal(stage, record.clone())),
+    )?)?;
+    checked(ready(
+        reopened.apply(Change::publish_removal(stage, record.clone())),
+    )?)?;
     assert_eq!(
         checked(ready(reopened.tombstones())?)?.as_slice(),
         std::slice::from_ref(&record)

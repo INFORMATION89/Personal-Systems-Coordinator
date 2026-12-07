@@ -169,6 +169,38 @@ impl<'a> Change<'a> {
             expected,
         }
     }
+
+    /// Remove the guarded revision and publish its tombstone atomically.
+    #[must_use]
+    pub fn remove_atomic(expected: &'a str, record: DeletionRecord) -> Self {
+        Self::Remove(RemovalChange::Atomic { expected, record })
+    }
+
+    /// Stage the guarded revision under a durably journaled key.
+    #[must_use]
+    pub const fn stage_removal(path: &'a str, expected: &'a str, key: &'a str) -> Self {
+        Self::Remove(RemovalChange::Stage {
+            path,
+            expected,
+            key,
+        })
+    }
+
+    /// Publish the tombstone after verifying durable staging.
+    #[must_use]
+    pub fn publish_removal(key: &'a str, record: DeletionRecord) -> Self {
+        Self::Remove(RemovalChange::Publish { key, record })
+    }
+
+    /// Move the guarded revision and publish the source tombstone.
+    #[must_use]
+    pub fn move_to(to: &'a str, expected: &'a str, record: DeletionRecord) -> Self {
+        Self::Move {
+            to,
+            expected,
+            record,
+        }
+    }
 }
 
 /// Removal phases supported by atomic and journaled routes.

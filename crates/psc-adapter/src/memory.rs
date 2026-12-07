@@ -306,6 +306,10 @@ fn adapter_error(fault: FaultKind) -> AdapterError {
     }
 }
 
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "this synchronous adapter still defers storage operations until the shared future is polled"
+)]
 impl StorageAdapter for MemoryAdapter {
     fn route_id(&self) -> Option<&str> {
         None
@@ -397,10 +401,6 @@ impl StorageAdapter for MemoryAdapter {
     }
 
     // Prepare the operation when the caller polls it, like the other adapters.
-    #[expect(
-        clippy::unused_async_trait_impl,
-        reason = "synchronous storage changes still execute when the shared async operation is polled"
-    )]
     async fn apply(&mut self, change: Change<'_>) -> Result<Applied, AdapterError> {
         self.apply_now(change)
     }

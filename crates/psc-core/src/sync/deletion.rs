@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use psc_adapter::{AdapterError, Change, DeletionRecord, RemovalChange, StorageAdapter};
+use psc_adapter::{AdapterError, Change, DeletionRecord, StorageAdapter};
 use psc_state::{
     BaseEntry, DeletionStage, IndexEntry, PathChange, PendingFileOperation, Progress, StateError,
 };
@@ -170,10 +170,7 @@ pub(super) async fn apply_removals(
                 let result = if cycle.remote.capabilities().removes_atomically() {
                     cycle
                         .remote
-                        .apply(Change::Remove(RemovalChange::Atomic {
-                            expected: &current.revision,
-                            record,
-                        }))
+                        .apply(Change::remove_atomic(&current.revision, record))
                         .await
                         .map(|_| JournalOutcome::Complete)
                         .map_err(SyncError::from)
@@ -392,11 +389,7 @@ async fn finish_journaled(
         cycle.check()?;
         match cycle
             .remote
-            .apply(Change::Remove(RemovalChange::Stage {
-                path,
-                expected: expected_revision,
-                key: staging_path,
-            }))
+            .apply(Change::stage_removal(path, expected_revision, staging_path))
             .await
         {
             Ok(_) => staged = cycle.remote.staged_removal(staging_path).await?,
@@ -436,10 +429,7 @@ async fn finish_journaled(
     cycle.check()?;
     match cycle
         .remote
-        .apply(Change::Remove(RemovalChange::Publish {
-            key: staging_path,
-            record,
-        }))
+        .apply(Change::publish_removal(staging_path, record))
         .await
     {
         Ok(_) => {

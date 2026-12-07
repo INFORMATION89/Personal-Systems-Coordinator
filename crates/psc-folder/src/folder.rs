@@ -285,6 +285,10 @@ impl<P: FolderPlatform> FolderAdapter<P> {
     }
 }
 
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "this synchronous adapter still defers storage operations until the shared future is polled"
+)]
 impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
     fn route_id(&self) -> Option<&str> {
         Some("folder")
@@ -380,10 +384,6 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
         self.read_path(&self.staged_path(staging_key))
     }
 
-    #[expect(
-        clippy::unused_async_trait_impl,
-        reason = "synchronous storage changes still execute when the shared async operation is polled"
-    )]
     async fn apply(&mut self, change: Change<'_>) -> Result<Applied, AdapterError> {
         self.apply_now(change)
     }
@@ -393,19 +393,19 @@ impl<P: FolderPlatform> FolderAdapter<P> {
     fn put(
         &mut self,
         path: &str,
-        bytes: Vec<u8>,
+        bytes: &[u8],
         guard: WriteGuard<'_>,
     ) -> Result<String, AdapterError> {
         let full = self.content_path(path)?;
-        self.check_size(path, &bytes)?;
+        self.check_size(path, bytes)?;
         if self.online_only(&full) {
             return Err(AdapterError::Unavailable);
         }
         match guard {
             WriteGuard::Missing if self.platform.coordinates_all_writers() => {
-                self.guarded(|| self.root.publish(&full, &self.scratch, &bytes, false))
+                self.guarded(|| self.root.publish(&full, &self.scratch, bytes, false))
             }
-            WriteGuard::Missing => self.root.publish(&full, &self.scratch, &bytes, false),
+            WriteGuard::Missing => self.root.publish(&full, &self.scratch, bytes, false),
             WriteGuard::Match(expected) => self.guarded(|| {
                 if self.online_only(&full) {
                     return Err(AdapterError::Unavailable);
@@ -418,7 +418,7 @@ impl<P: FolderPlatform> FolderAdapter<P> {
                 if revision(&observed) != expected {
                     return Err(AdapterError::PreconditionFailed);
                 }
-                self.root.publish(&full, &self.scratch, &bytes, true)
+                self.root.publish(&full, &self.scratch, bytes, true)
             }),
         }
     }
@@ -426,13 +426,13 @@ impl<P: FolderPlatform> FolderAdapter<P> {
     fn write_metadata(
         &mut self,
         path: &str,
-        bytes: Vec<u8>,
+        bytes: &[u8],
         expected_revision: &str,
     ) -> Result<(), AdapterError> {
         if !self.metadata_path_allowed(path) {
             return Err(AdapterError::PermissionDenied);
         }
-        self.check_size(path, &bytes)?;
+        self.check_size(path, bytes)?;
         self.guarded(|| {
             let snapshot = self.metadata_view()?;
             if snapshot.revision != expected_revision {
@@ -441,7 +441,7 @@ impl<P: FolderPlatform> FolderAdapter<P> {
             self.root.publish(
                 path,
                 &self.scratch,
-                &bytes,
+                bytes,
                 snapshot.files.contains_key(path),
             )?;
             Ok(())
@@ -511,14 +511,14 @@ impl<P: FolderPlatform> FolderAdapter<P> {
     fn apply_now(&mut self, change: Change<'_>) -> Result<Applied, AdapterError> {
         match change {
             Change::Put { path, bytes, guard } => {
-                self.put(path, bytes, guard).map(Applied::Revision)
+                self.put(path, &bytes, guard).map(Applied::Revision)
             }
             Change::WriteMetadata {
                 path,
                 bytes,
                 expected,
             } => self
-                .write_metadata(path, bytes, expected)
+                .write_metadata(path, &bytes, expected)
                 .map(|()| Applied::Done),
             Change::Remove(RemovalChange::Stage {
                 path,

@@ -18,7 +18,7 @@ use deletion::{
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use psc_adapter::{
-    AdapterError, Capabilities, Change as StorageChange, DeletionRecord, StorageAdapter,
+    AdapterError, Applied, Capabilities, Change as StorageChange, DeletionRecord, StorageAdapter,
     StoredFile, WriteGuard,
 };
 use psc_state::{
@@ -396,21 +396,19 @@ async fn reconcile(
         {
             return Err(SyncError::LocalChanged);
         }
+        let record = DeletionRecord {
+            path: from.into(),
+            content_hash: base.content_hash.clone(),
+            deleted_at: now.clone(),
+            device_id: previous.device_id.clone(),
+            ..Default::default()
+        };
+        let change = StorageChange::move_to(to, &base.revision, record);
         let revision = cycle
             .remote
-            .apply(StorageChange::Move {
-                to,
-                expected: &base.revision,
-                record: DeletionRecord {
-                    path: from.into(),
-                    content_hash: base.content_hash.clone(),
-                    deleted_at: now.clone(),
-                    device_id: previous.device_id.clone(),
-                    ..Default::default()
-                },
-            })
-            .await?
-            .revision()?;
+            .apply(change)
+            .await
+            .and_then(Applied::revision)?;
         cycle.report.renamed += 1;
         forget_path(&mut progress, from);
         record(
@@ -589,13 +587,9 @@ async fn upload(
             .as_deref()
             .map_or(WriteGuard::Missing, WriteGuard::Match);
         cycle.check()?;
-        match cycle
-            .remote
-            .apply(StorageChange::put(path, bytes, guard))
-            .await
-        {
-            Ok(applied) => {
-                let revision = applied.revision()?;
+        let change = StorageChange::put(path, bytes, guard);
+        match cycle.remote.apply(change).await.and_then(Applied::revision) {
+            Ok(revision) => {
                 cycle.report.uploaded += 1;
                 record(
                     progress,

@@ -13,7 +13,7 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use psc_adapter::{AdapterError, Change, RemovalChange, StorageAdapter, WriteGuard};
+use psc_adapter::{AdapterError, Change, StorageAdapter, WriteGuard};
 use psc_core::config::Settings;
 use psc_core::scanner::{ScanResult, scan_local};
 use psc_core::sync::{
@@ -132,11 +132,10 @@ impl LocalFiles for LocalFolder {
         if content_hash(&observed.bytes) != expected {
             return Err(SyncError::LocalChanged);
         }
-        immediate(self.files.apply(Change::Remove(RemovalChange::Stage {
-            path,
-            expected: &observed.revision,
-            key,
-        })))??;
+        immediate(
+            self.files
+                .apply(Change::stage_removal(path, &observed.revision, key)),
+        )??;
         Ok(())
     }
 
@@ -321,12 +320,10 @@ fn real_folders_create_update_and_recover_a_confirmed_deletion() -> io::Result<(
             .try_sync()
             .and_then(|mut session| session.record_pending(stage_key, &operation)),
     )?;
-    checked(checked(immediate(remote.apply(Change::Remove(
-        RemovalChange::Stage {
-            path: NOTE,
-            expected: &record.revision,
-            key: stage_key,
-        },
+    checked(checked(immediate(remote.apply(Change::stage_removal(
+        NOTE,
+        &record.revision,
+        stage_key,
     ))))?)?;
     assert!(checked(checked(immediate(remote.tombstones()))?)?.is_empty());
 
