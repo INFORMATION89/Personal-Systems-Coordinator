@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use crate::error::PscError;
 
+const SECONDS_PER_DAY: u64 = 86_400;
+
 pub(crate) const CONFLICT_TIMESTAMP_FORMAT: &str = "YYYY-MM-DD HHmm";
 
 pub(crate) const SHA256_ALGORITHM: &str = "sha256";
@@ -58,6 +60,11 @@ impl HostConfig {
             (
                 "mass_delete_percent_threshold",
                 (1..=100).contains(&self.settings.mass_delete_percent_threshold),
+            ),
+            (
+                "tombstone_overlap_seconds",
+                self.settings.tombstone_overlap_seconds
+                    <= u64::from(self.settings.tombstone_retention_days) * SECONDS_PER_DAY,
             ),
             ("max_file_size_bytes", self.settings.max_file_size_bytes > 0),
             (
@@ -125,6 +132,8 @@ pub struct Settings {
     pub github_inline_content_max_bytes: u64,
     /// Default sync budget in milliseconds, if the host has set one.
     pub default_sync_budget_ms: Option<u64>,
+    /// Seconds before a GitHub access token expires at which a sync renews it.
+    pub github_token_refresh_margin_seconds: u64,
     /// Milliseconds device-local state waits for another connection's lock.
     pub state_busy_timeout_ms: u64,
     /// Timeout in milliseconds for a request.
@@ -173,6 +182,7 @@ impl Default for Settings {
             github_max_tree_requests: 100,
             github_inline_content_max_bytes: 500_000,
             default_sync_budget_ms: None,
+            github_token_refresh_margin_seconds: 300,
             state_busy_timeout_ms: 5_000,
             request_timeout_ms: 30_000,
             max_retries: 3,

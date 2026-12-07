@@ -38,4 +38,4 @@ B25 fixes go to Sonnet after S6, each with its regression test, then an independ
 
 ## B25 status
 
-B25 addresses R2-P-1 to R2-P-4 (see the B25 pull request). R2-P-5 remains an untested Android emulator check. R2-P-6 to R2-P-11 are not changed by B25. An independent Opus re-check is still required before R2 closes.
+B25 addresses R2-P-1 to R2-P-4 (see the B25 pull request). The independent Opus review of B25 asked for changes, recorded with the follow-up fixes in `REVIEW_B25_2026-12-07.md`; its re-check is pending. R2-P-5 remains an untested Android emulator check. R2-P-6 to R2-P-11 are not changed by B25. That re-check is still required before R2 closes.

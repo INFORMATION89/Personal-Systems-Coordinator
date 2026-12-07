@@ -59,6 +59,18 @@ fn validates_required_host_fields() {
 }
 
 #[test]
+fn the_tombstone_overlap_cannot_exceed_the_retention_period() {
+    let mut config = host_config();
+    config.settings.tombstone_retention_days = 1;
+    assert_eq!(config.validate(), Ok(()));
+    config.settings.tombstone_overlap_seconds += 1;
+    assert_eq!(
+        config.validate(),
+        Err(PscError::invalid("tombstone_overlap_seconds"))
+    );
+}
+
+#[test]
 fn host_limits_reject_zero_bytes_with_stable_field_names() {
     let mut config = host_config();
     config.settings.github_max_file_size_bytes = 0;

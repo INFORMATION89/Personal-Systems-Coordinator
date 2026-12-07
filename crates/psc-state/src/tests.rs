@@ -538,3 +538,21 @@ fn inspection_reads_older_state_and_rejects_unknown_versions_without_migrating()
     assert_eq!(std::fs::read(&path)?, previous);
     Ok(())
 }
+
+#[test]
+fn inspection_reads_a_closed_database_that_has_no_wal_files()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.db");
+    drop(StateStore::open(&path, scope(), DEVICE_ID)?);
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.clone().into_os_string();
+        sidecar.push(suffix);
+        assert!(!Path::new(&sidecar).try_exists()?, "{suffix} remains");
+    }
+    let before = std::fs::read(&path)?;
+    let status = StateInspection::open(&path)?.status()?;
+    assert_eq!(status.last_sync_at, None);
+    assert_eq!(std::fs::read(&path)?, before);
+    Ok(())
+}

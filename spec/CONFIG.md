@@ -51,7 +51,7 @@ These values are supplied by the host application at startup (`ARCHITECTURE.md` 
 | Key | Type | Default | Unit | Reason |
 |---|---|---|---|---|
 | `tombstone_retention_days` | integer | `90` | days | Keeps deletion tombstones for 90 days; devices offline longer perform a safe full reconcile rather than applying unverified deletions (§5.4). |
-| `tombstone_overlap_seconds` | integer | `86400` | seconds (1 day) | A deletion record dated this far before this device last synced still applies. A cycle dates its deletions when it starts and publishes them later, and device clocks differ (R2-P-1). Not exposed to host apps. |
+| `tombstone_overlap_seconds` | integer | `86400` | seconds (1 day) | A deletion record dated this far before this device last synced still applies. A cycle dates its deletions when it starts and publishes them later, and device clocks differ (R2-P-1). Trade-off: within this window, an old deletion record that matches a file's path and content can remove an unchanged local copy that reappeared. The copy is staged, not erased, so it stays recoverable. Must not be longer than `tombstone_retention_days`. Not exposed to host apps. |
 | `mass_delete_percent_threshold` | integer | `25` | percent (`1..=100`) | Pauses sync with `confirmation_required` if a cycle would delete more than 25% of an app's files (§5.4). |
 | `mass_delete_count_threshold` | integer | `50` | files | Pauses sync with `confirmation_required` if a cycle would delete more than 50 files (§5.4). |
 | `max_file_size_bytes` | integer | `52428800` | bytes (50 MiB) | Default per-file ceiling where no lower route ceiling applies (§9.2). |
@@ -69,6 +69,7 @@ These defaults apply when the caller or environment does not specify an override
 |---|---|---|---|---|
 | `default_sync_budget_ms` | integer or null | `null` (caller-supplied per `sync_now`) | milliseconds | Host apps pass a platform background time budget to `sync_now(budget, cancel)` (§5.2, §8.1). `null` means no engine-imposed cap beyond request timeouts. |
 | `state_busy_timeout_ms` | integer | `5000` | milliseconds (5 s) | How long device-local state waits for another connection's lock (a status read during a commit, or the reverse) before failing with `storage_error`. The state database uses write-ahead logging with full synchronous commits (R2-P-4). |
+| `github_token_refresh_margin_seconds` | integer | `300` | seconds (5 min) | A GitHub sync renews the saved access token first when it expires within this time, so it does not expire partway through a cycle (R2-P-3). Renewal needs a saved refresh token. Not exposed to host apps. |
 | `request_timeout_ms` | integer | `30000` | milliseconds (30 s) | Prevents hung HTTP requests from exhausting a mobile background budget. |
 | `max_retries` | integer | `3` | attempts | Bounded retries for transient `429` / `5xx` responses via `backon` (§9.1) without masking persistent failures. |
 | `initial_backoff_ms` | integer | `1000` | milliseconds (1 s) | Initial exponential backoff delay when `Retry-After` is absent. |

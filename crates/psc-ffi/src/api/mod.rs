@@ -5,6 +5,7 @@ mod error;
 mod files;
 mod github;
 mod records;
+mod renewal;
 mod synchronization;
 
 use std::num::NonZeroU32;
@@ -35,8 +36,9 @@ pub use psc_core::{
 };
 pub use synchronization::SyncCancellation;
 
-use github::{GitHubSignIn, GitHubTarget};
+use github::{GitHubLink, GitHubSignIn, GitHubTarget};
 pub use records::{AppInfo, ConflictInfo, DeviceInfo, Status, WorkspaceInfo};
+use renewal::{GitHubCycle, Renewal};
 
 const FOLDER_ROUTE: &str = "folder";
 
@@ -119,7 +121,7 @@ pub struct Subscription {
 
 enum Location {
     Folder(PathBuf),
-    GitHub(Box<GitHubRepository>),
+    GitHub(Box<GitHubLink>),
 }
 
 impl Location {
@@ -135,6 +137,13 @@ struct ActiveConnection {
     location: Location,
     workspace_id: String,
     state_path: PathBuf,
+}
+
+/// Whether connecting may create the workspace in an empty repository.
+#[derive(Clone, Copy)]
+enum Setup {
+    ExistingOnly,
+    InitializeIfEmpty,
 }
 
 enum Pending {
@@ -205,12 +214,8 @@ impl Psc {
                     let target =
                         GitHubTarget::new(owner, repository, branch, &self.config.settings)?;
                     let services = self.online_services()?;
-                    let lookup = self.saved_credential(services)?;
-                    let (sign_in, step) = GitHubSignIn::begin(lookup, &self.config).await?;
-                    if let Some(renewed) = sign_in.refreshed() {
-                        // GitHub rotates refresh tokens, so keep the new pair before using it.
-                        self.save_renewed(services, renewed)?;
-                    }
+                    let saved = self.signed_in(services).await?;
+                    let (sign_in, step) = GitHubSignIn::begin(saved, &self.config).await?;
                     (Pending::GitHub(target, sign_in), step)
                 }
             };
@@ -231,10 +236,10 @@ impl Psc {
                 on_worker(async move { self.initialize_folder(&path).await }).await
             }
             ConnectResponse::GitHub => {
-                on_worker(async move { self.connect_github(false).await }).await
+                on_worker(async move { self.connect_github(Setup::ExistingOnly).await }).await
             }
             ConnectResponse::InitializeGitHub => {
-                on_worker(async move { self.connect_github(true).await }).await
+                on_worker(async move { self.connect_github(Setup::InitializeIfEmpty).await }).await
             }
         }
     }
@@ -393,6 +398,10 @@ impl Psc {
     ///
     /// `batch_id` is the identifier carried by the `ConfirmationRequired` error. A batch that
     /// a later sync replaced is refused with `StaleDeletionBatch`.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exported methods take owned strings"
+    )]
     pub fn confirm_pending_deletions(&self, batch_id: String) -> Result<(), PscError> {
         let connection = self.lock()?;
         let active = connection.active.as_ref().ok_or(PscError::NotConnected)?;
@@ -468,7 +477,7 @@ impl Psc {
         Ok((root, state))
     }
 
-    async fn connect_github(&self, initialize: bool) -> Result<WorkspaceInfo, PscError> {
+    async fn connect_github(&self, setup: Setup) -> Result<WorkspaceInfo, PscError> {
         let transition = self.transition()?;
         let pending = {
             let mut connection = self.lock()?;
@@ -482,23 +491,17 @@ impl Psc {
         };
         self.online_services()?;
         let (mut credential, save) = sign_in.complete().await?;
-        let mut repo = target
-            .clone()
-            .repository(&credential, &self.config.settings)?;
+        let mut link = target.link(&credential, &self.config.settings)?;
         let path = self.state_path()?;
-        let mut result = self.probe_github(initialize, &path, &repo).await;
+        let mut result = self.probe_github(setup, &path, &link.repository).await;
         if matches!(result, Err(PscError::AuthExpired))
             && !save
-            && let Some(renewed) = github::refresh_saved(&credential, |current| {
-                github::refresh(current, &self.config)
-            })
-            .await?
+            && let Some(renewed) = self.after_rejection(&credential).await?
         {
-            // One retry with the renewed pair, saved first because the old one is spent.
-            self.save_renewed(self.platform_services()?, &renewed)?;
+            // One retry with the renewed pair.
             credential = renewed;
-            repo = target.repository(&credential, &self.config.settings)?;
-            result = self.probe_github(initialize, &path, &repo).await;
+            link = target.link(&credential, &self.config.settings)?;
+            result = self.probe_github(setup, &path, &link.repository).await;
         }
         let metadata = match result {
             Err(PscError::AuthExpired) if !save => {
@@ -509,7 +512,7 @@ impl Psc {
         };
         let workspace = self.bind(
             path,
-            Location::GitHub(Box::new(repo)),
+            Location::GitHub(Box::new(link)),
             &metadata,
             Some((credential, save)),
         )?;
@@ -520,27 +523,50 @@ impl Psc {
 
     async fn probe_github(
         &self,
-        initialize: bool,
+        setup: Setup,
         path: &Path,
         repo: &GitHubRepository,
     ) -> Result<psc_adapter::MetadataSnapshot, PscError> {
-        if initialize {
-            self.initialize_github(path, repo).await
-        } else {
-            github::metadata(repo, &self.config).await
+        match setup {
+            Setup::InitializeIfEmpty => self.initialize_github(path, repo).await,
+            Setup::ExistingOnly => github::metadata(repo, &self.config).await,
         }
     }
 
-    fn save_renewed(
+    /// The saved credential of the GitHub connection already recorded on this device.
+    fn renewal<'a>(
+        &'a self,
+        services: &'a dyn PlatformServices,
+    ) -> Result<Option<Renewal<'a>>, PscError> {
+        let Some(device) = self.saved_device()? else {
+            return Ok(None);
+        };
+        Ok(Some(Renewal::new(
+            services,
+            &self.config.app_id,
+            &device,
+            Box::new(|current| Box::pin(github::refresh(current, &self.config))),
+        )))
+    }
+
+    async fn signed_in(
         &self,
         services: &dyn PlatformServices,
-        renewed: &GitHubCredential,
-    ) -> Result<(), PscError> {
-        let key = self.saved_key()?.ok_or(PscError::CredentialStorage)?;
-        if !services.save_github_credential(key, renewed.clone()) {
-            return Err(PscError::CredentialStorage);
+    ) -> Result<Option<GitHubCredential>, PscError> {
+        match self.renewal(services)? {
+            Some(renewal) => renewal.sign_in().await,
+            None => Ok(None),
         }
-        Ok(())
+    }
+
+    async fn after_rejection(
+        &self,
+        rejected: &GitHubCredential,
+    ) -> Result<Option<GitHubCredential>, PscError> {
+        match self.renewal(self.platform_services()?)? {
+            Some(renewal) => renewal.after_rejection(&rejected.access_token).await,
+            None => Ok(None),
+        }
     }
 
     fn bind(
@@ -686,7 +712,7 @@ impl Psc {
             },
             |_| {},
         );
-        let result = self.sync_cycle(&active, &mut run).await;
+        let result = self.cycle_on_route(active, &mut run).await;
         let (core_outcome, public_error) = match result {
             Ok(()) => (Ok(()), None),
             Err(CycleError::Engine(error)) => (Err(error), None),
@@ -696,10 +722,34 @@ impl Psc {
         if let Some(error) = public_error {
             report.error = Some(error);
         }
+        // A retried cycle lists its deferred paths again.
+        report.unavailable_files.sort_unstable();
+        report.unavailable_files.dedup();
         self.lock()?.last_report = Some(report.clone());
         drop(transition);
         self.notify(|| StatusEvent::SyncFinished);
         Ok(report)
+    }
+
+    async fn cycle_on_route(
+        &self,
+        active: Arc<ActiveConnection>,
+        run: &mut SyncRun<'_>,
+    ) -> Result<(), CycleError> {
+        if matches!(active.location, Location::GitHub(_)) {
+            run.check()?;
+            if let Some(renewal) = self.renewal(self.online_services()?)? {
+                let margin =
+                    Duration::from_secs(self.config.settings.github_token_refresh_margin_seconds);
+                let mut cycle = GitHubSync {
+                    psc: self,
+                    active,
+                    run,
+                };
+                return renewal.run(margin, &mut cycle).await;
+            }
+        }
+        self.sync_cycle(&active, run).await
     }
 
     async fn sync_cycle(
@@ -749,8 +799,8 @@ impl Psc {
                 )
                 .await?;
             }
-            Location::GitHub(repo) => {
-                let mut remote = github::adapter(repo, &self.config)?;
+            Location::GitHub(link) => {
+                let mut remote = github::adapter(&link.repository, &self.config)?;
                 sync::sync(
                     &mut session,
                     &mut local,
@@ -783,18 +833,8 @@ impl Psc {
         Ok(paths)
     }
 
-    fn saved_credential(
-        &self,
-        services: &dyn PlatformServices,
-    ) -> Result<CredentialLookup, PscError> {
-        Ok(match self.saved_key()? {
-            Some(key) => services.load_github_credential(key),
-            None => CredentialLookup::Missing,
-        })
-    }
-
-    /// The credential-store key of the GitHub connection already recorded on this device.
-    fn saved_key(&self) -> Result<Option<String>, PscError> {
+    /// This device's identifier, once a GitHub connection may have been recorded here.
+    fn saved_device(&self) -> Result<Option<String>, PscError> {
         let path = self.state_path()?;
         if !path.try_exists().map_err(|_| PscError::StorageError)? {
             return Ok(None);
@@ -802,10 +842,7 @@ impl Psc {
         let snapshot = self.open_state(&path)?.snapshot()?;
         self.verify_app(&snapshot.app_id)?;
         verify_route(snapshot.route.as_deref(), github::ROUTE)?;
-        Ok(Some(github::credential_key(
-            &self.config.app_id,
-            &snapshot.device_id,
-        )))
+        Ok(Some(snapshot.device_id))
     }
 
     fn forget_rejected_credential(
@@ -939,9 +976,9 @@ impl Psc {
                 .folder(root)?
                 .inspect_metadata()
                 .map_err(PscError::from)?,
-            Location::GitHub(repo) => {
+            Location::GitHub(link) => {
                 self.online_services()?;
-                github::metadata(repo, &self.config).await?
+                github::metadata(&link.repository, &self.config).await?
             }
         };
         read_workspace_catalog(
@@ -974,15 +1011,43 @@ enum CycleError {
     Public(PscError),
 }
 
-impl From<SyncError> for CycleError {
-    fn from(value: SyncError) -> Self {
-        Self::Engine(value)
-    }
-}
-
 impl From<PscError> for CycleError {
     fn from(value: PscError) -> Self {
         Self::Public(value)
+    }
+}
+
+/// A GitHub sync whose client can be rebuilt around a renewed token.
+struct GitHubSync<'a, 'run> {
+    psc: &'a Psc,
+    active: Arc<ActiveConnection>,
+    run: &'a mut SyncRun<'run>,
+}
+
+impl GitHubCycle for GitHubSync<'_, '_> {
+    fn access_token(&self) -> String {
+        match &self.active.location {
+            Location::GitHub(link) => link.access_token.clone(),
+            Location::Folder(_) => String::new(),
+        }
+    }
+
+    fn adopt(&mut self, credential: &GitHubCredential) -> Result<(), PscError> {
+        let Location::GitHub(link) = &self.active.location else {
+            return Err(PscError::NotConnected);
+        };
+        let link = link.target.link(credential, &self.psc.config.settings)?;
+        self.active = Arc::new(ActiveConnection {
+            location: Location::GitHub(Box::new(link)),
+            workspace_id: self.active.workspace_id.clone(),
+            state_path: self.active.state_path.clone(),
+        });
+        self.psc.lock()?.active = Some(self.active.clone());
+        Ok(())
+    }
+
+    async fn attempt(&mut self) -> Result<(), CycleError> {
+        self.psc.sync_cycle(&self.active, self.run).await
     }
 }
 
