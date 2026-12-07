@@ -219,6 +219,17 @@ async fn an_offline_renewal_reports_offline_and_keeps_the_saved_credential() {
 }
 
 #[tokio::test]
+async fn a_failed_early_renewal_syncs_with_the_still_valid_token() {
+    let store = Store::holding("old-access", Some("old-refresh"), now() + 60);
+    let mut client = Client::new("old-access", "old-access", &store);
+    let result = renewal(&store, offline).run(MARGIN, &mut client).await;
+    assert_eq!(failure(result), None);
+    assert_eq!(client.attempts, 1);
+    assert_eq!(client.token, "old-access");
+    assert_eq!(store.access_token().as_deref(), Some("old-access"));
+}
+
+#[tokio::test]
 async fn losing_a_renewal_race_uses_the_pair_the_other_instance_saved() -> Result<(), PscError> {
     let store = Store::holding("old-access", Some("old-refresh"), now() - 1);
     let other_instance = store.clone();

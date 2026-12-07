@@ -117,10 +117,14 @@ impl<'a> Renewal<'a> {
         {
             return Ok(changed.then_some(credential));
         }
-        match self.renew(&credential).await? {
-            Some(renewed) => Ok(Some(renewed)),
-            None if credential.usable(now) => Ok(changed.then_some(credential)),
-            None => Err(PscError::AuthExpired),
+        match self.renew(&credential).await {
+            Ok(Some(renewed)) => Ok(Some(renewed)),
+            // A store that cannot be read or written needs the host's attention.
+            Err(PscError::CredentialStorage) => Err(PscError::CredentialStorage),
+            // Renewing early is optional; GitHub rejecting the token is handled by the retry.
+            Ok(None) | Err(_) if credential.usable(now) => Ok(changed.then_some(credential)),
+            Ok(None) => Err(PscError::AuthExpired),
+            Err(error) => Err(error),
         }
     }
 
