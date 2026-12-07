@@ -2,8 +2,11 @@
 
 #![forbid(unsafe_code)]
 
+use psc_adapter::AdapterError;
 use psc_core::config::{HostConfig, Settings};
 use psc_core::error::PscError;
+use psc_core::sync::SyncError;
+use psc_state::StateError;
 use serde_json::json;
 
 fn host_config() -> HostConfig {
@@ -73,4 +76,50 @@ fn errors_use_stable_codes_and_machine_readable_fields() -> Result<(), serde_jso
         json!({"code": "cancelled"})
     );
     Ok(())
+}
+
+#[test]
+fn sync_errors_preserve_actionable_safety_codes() -> Result<(), serde_json::Error> {
+    for (internal, expected, code) in [
+        (
+            SyncError::Adapter(AdapterError::GuardUnavailable),
+            PscError::GuardUnavailable,
+            "guard_unavailable",
+        ),
+        (
+            SyncError::State(StateError::WrongScope),
+            PscError::WrongScope,
+            "wrong_scope",
+        ),
+        (
+            SyncError::State(StateError::PendingRecovery),
+            PscError::PendingRecovery,
+            "pending_recovery",
+        ),
+    ] {
+        let public = PscError::from(&internal);
+        assert_eq!(public, expected);
+        assert_eq!(public.to_string(), code);
+        assert_eq!(serde_json::to_value(public)?, json!({ "code": code }));
+    }
+    Ok(())
+}
+
+#[test]
+fn sync_errors_preserve_retry_details_and_hide_internal_failures() {
+    assert_eq!(
+        PscError::from(&SyncError::Adapter(AdapterError::RateLimited {
+            retry_after_seconds: Some(15),
+        })),
+        PscError::RateLimited {
+            retry_after_seconds: Some(15),
+        }
+    );
+    for internal in [
+        SyncError::Adapter(AdapterError::PreconditionFailed),
+        SyncError::State(StateError::PendingOperationChanged),
+        SyncError::ContentMismatch,
+    ] {
+        assert_eq!(PscError::from(&internal), PscError::StorageError);
+    }
 }
