@@ -137,15 +137,14 @@ pub(super) fn require_approval(
     for removal in removals {
         removal.add_to_fingerprint(&mut fingerprint);
     }
-    if cycle
-        .session
-        .deletion_batch_approved(&ContentHash::from_hasher(fingerprint).into_string())?
-    {
+    let batch_id = ContentHash::from_hasher(fingerprint).into_string();
+    if cycle.session.deletion_batch_approved(&batch_id)? {
         return Ok(());
     }
     Err(SyncError::Rejected(PscError::ConfirmationRequired {
         pending_deletions: pending as u64,
         total_files: total as u64,
+        batch_id,
     }))
 }
 

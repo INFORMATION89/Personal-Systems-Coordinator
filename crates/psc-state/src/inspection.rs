@@ -1,6 +1,7 @@
 //! Read-only inspection of persisted device state.
 
 use std::path::Path;
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, Transaction};
 
@@ -26,9 +27,15 @@ pub struct StateInspection {
 impl StateInspection {
     /// Open an existing database in read-only mode.
     pub fn open(path: &Path) -> Result<Self, StateError> {
-        Ok(Self {
-            connection: Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?,
-        })
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(Duration::from_millis(crate::DEFAULT_BUSY_TIMEOUT_MS))?;
+        Ok(Self { connection })
+    }
+
+    /// Wait up to `timeout` for a writer's lock instead of the default.
+    pub fn with_busy_timeout(self, timeout: Duration) -> Result<Self, StateError> {
+        self.connection.busy_timeout(timeout)?;
+        Ok(self)
     }
 
     /// Read only the last committed route and sync time.

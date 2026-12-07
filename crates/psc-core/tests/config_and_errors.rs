@@ -83,6 +83,40 @@ fn github_uses_the_lower_of_the_two_configured_size_limits() {
     assert_eq!(settings.github_file_size_limit_bytes(), 10_000_000);
 }
 
+#[cfg(unix)]
+#[test]
+fn the_state_busy_timeout_default_matches_the_state_crate() {
+    assert_eq!(
+        Settings::default().state_busy_timeout_ms,
+        psc_state::DEFAULT_BUSY_TIMEOUT_MS
+    );
+}
+
+#[test]
+fn deletion_confirmation_errors_carry_the_batch_to_approve() -> Result<(), serde_json::Error> {
+    let required = PscError::ConfirmationRequired {
+        pending_deletions: 3,
+        total_files: 10,
+        batch_id: "sha256:abc".into(),
+    };
+    let encoded = serde_json::to_value(&required)?;
+    assert_eq!(
+        encoded,
+        json!({
+            "code": "confirmation_required",
+            "pending_deletions": 3,
+            "total_files": 10,
+            "batch_id": "sha256:abc"
+        })
+    );
+    assert_eq!(serde_json::from_value::<PscError>(encoded)?, required);
+    assert_eq!(
+        serde_json::to_value(PscError::StaleDeletionBatch)?,
+        json!({"code": "stale_deletion_batch"})
+    );
+    Ok(())
+}
+
 #[test]
 fn errors_use_stable_codes_and_machine_readable_fields() -> Result<(), serde_json::Error> {
     let error = PscError::RateLimited {
@@ -123,6 +157,11 @@ fn sync_errors_preserve_actionable_safety_codes() -> Result<(), serde_json::Erro
             SyncError::State(StateError::PendingRecovery),
             PscError::PendingRecovery,
             "pending_recovery",
+        ),
+        (
+            SyncError::State(StateError::StaleDeletionBatch),
+            PscError::StaleDeletionBatch,
+            "stale_deletion_batch",
         ),
     ] {
         let public = PscError::from(&internal);

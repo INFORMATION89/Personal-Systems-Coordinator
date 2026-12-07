@@ -303,6 +303,7 @@ impl From<StateError> for PscError {
             StateError::SyncInProgress => Self::SyncInProgress,
             StateError::WrongScope => Self::WrongScope,
             StateError::PendingRecovery => Self::PendingRecovery,
+            StateError::StaleDeletionBatch => Self::StaleDeletionBatch,
             StateError::RouteMismatch {
                 expected_route,
                 requested_route,

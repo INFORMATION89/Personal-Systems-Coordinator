@@ -68,6 +68,7 @@ These defaults apply when the caller or environment does not specify an override
 | Key | Type | Default | Unit | Reason |
 |---|---|---|---|---|
 | `default_sync_budget_ms` | integer or null | `null` (caller-supplied per `sync_now`) | milliseconds | Host apps pass a platform background time budget to `sync_now(budget, cancel)` (§5.2, §8.1). `null` means no engine-imposed cap beyond request timeouts. |
+| `state_busy_timeout_ms` | integer | `5000` | milliseconds (5 s) | How long device-local state waits for another connection's lock (a status read during a commit, or the reverse) before failing with `storage_error`. The state database uses write-ahead logging with full synchronous commits (R2-P-4). |
 | `request_timeout_ms` | integer | `30000` | milliseconds (30 s) | Prevents hung HTTP requests from exhausting a mobile background budget. |
 | `max_retries` | integer | `3` | attempts | Bounded retries for transient `429` / `5xx` responses via `backon` (§9.1) without masking persistent failures. |
 | `initial_backoff_ms` | integer | `1000` | milliseconds (1 s) | Initial exponential backoff delay when `Retry-After` is absent. |

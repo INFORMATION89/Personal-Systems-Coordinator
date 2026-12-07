@@ -616,7 +616,9 @@ impl Device {
                 fs::rename(fixture_path(&self.content, from_path)?, destination)?;
             }
             Operation::ConfirmPendingDeletions { .. } => {
-                self.state.try_sync()?.confirm_pending_deletions()?;
+                let mut session = self.state.try_sync()?;
+                let batch = session.pending_deletion_batch()?.unwrap_or_default();
+                session.confirm_pending_deletions(&batch)?;
             }
             Operation::ConnectRoute {
                 route,

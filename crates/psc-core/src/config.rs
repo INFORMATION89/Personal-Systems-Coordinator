@@ -125,6 +125,8 @@ pub struct Settings {
     pub github_inline_content_max_bytes: u64,
     /// Default sync budget in milliseconds, if the host has set one.
     pub default_sync_budget_ms: Option<u64>,
+    /// Milliseconds device-local state waits for another connection's lock.
+    pub state_busy_timeout_ms: u64,
     /// Timeout in milliseconds for a request.
     pub request_timeout_ms: u64,
     /// Maximum retries for transient failures.
@@ -171,6 +173,7 @@ impl Default for Settings {
             github_max_tree_requests: 100,
             github_inline_content_max_bytes: 500_000,
             default_sync_budget_ms: None,
+            state_busy_timeout_ms: 5_000,
             request_timeout_ms: 30_000,
             max_retries: 3,
             initial_backoff_ms: 1_000,

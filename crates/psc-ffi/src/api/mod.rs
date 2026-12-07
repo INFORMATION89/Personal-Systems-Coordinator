@@ -207,6 +207,10 @@ impl Psc {
                     let services = self.online_services()?;
                     let lookup = self.saved_credential(services)?;
                     let (sign_in, step) = GitHubSignIn::begin(lookup, &self.config).await?;
+                    if let Some(renewed) = sign_in.refreshed() {
+                        // GitHub rotates refresh tokens, so keep the new pair before using it.
+                        self.save_renewed(services, renewed)?;
+                    }
                     (Pending::GitHub(target, sign_in), step)
                 }
             };
@@ -252,7 +256,7 @@ impl Psc {
             Some((local, lease))
         };
         let had_connection = if state.try_exists().map_err(|_| PscError::StorageError)? {
-            let mut store = StateStore::open_existing(&state)?;
+            let mut store = self.open_state(&state)?;
             let mut session = store.try_sync()?;
             let snapshot = session.snapshot()?;
             self.verify_app(&snapshot.app_id)?;
@@ -357,7 +361,7 @@ impl Psc {
         if !path.try_exists().map_err(|_| PscError::StorageError)? {
             return Ok(Status::default());
         }
-        let stored = StateInspection::open(&path)?.status()?;
+        let stored = self.inspect_state(&path)?.status()?;
         Ok(Status {
             connected: connection
                 .active
@@ -377,25 +381,29 @@ impl Psc {
         if !path.try_exists().map_err(|_| PscError::StorageError)? {
             return Ok(Vec::new());
         }
-        Ok(StateInspection::open(&path)?
+        Ok(self
+            .inspect_state(&path)?
             .conflicts()?
             .into_iter()
             .map(Into::into)
             .collect())
     }
 
-    /// Approve exactly the deletion batch previously presented to the host.
-    pub fn confirm_pending_deletions(&self) -> Result<(), PscError> {
+    /// Approve exactly the deletion batch presented to the host.
+    ///
+    /// `batch_id` is the identifier carried by the `ConfirmationRequired` error. A batch that
+    /// a later sync replaced is refused with `StaleDeletionBatch`.
+    pub fn confirm_pending_deletions(&self, batch_id: String) -> Result<(), PscError> {
         let connection = self.lock()?;
         let active = connection.active.as_ref().ok_or(PscError::NotConnected)?;
-        let mut store = StateStore::open_existing(&active.state_path)?;
+        let mut store = self.open_state(&active.state_path)?;
         let mut session = store.try_sync()?;
         let route = session.snapshot()?.route;
         verify_route(route.as_deref(), active.location.route())?;
         if route.is_none() {
             return Err(PscError::NotConnected);
         }
-        session.confirm_pending_deletions()?;
+        session.confirm_pending_deletions(&batch_id)?;
         Ok(())
     }
 
@@ -473,14 +481,25 @@ impl Psc {
             return Err(PscError::invalid("connection_response"));
         };
         self.online_services()?;
-        let (credential, save) = sign_in.complete().await?;
-        let repo = target.repository(&credential, &self.config.settings)?;
+        let (mut credential, save) = sign_in.complete().await?;
+        let mut repo = target
+            .clone()
+            .repository(&credential, &self.config.settings)?;
         let path = self.state_path()?;
-        let result = if initialize {
-            self.initialize_github(&path, &repo).await
-        } else {
-            github::metadata(&repo, &self.config).await
-        };
+        let mut result = self.probe_github(initialize, &path, &repo).await;
+        if matches!(result, Err(PscError::AuthExpired))
+            && !save
+            && let Some(renewed) = github::refresh_saved(&credential, |current| {
+                github::refresh(current, &self.config)
+            })
+            .await?
+        {
+            // One retry with the renewed pair, saved first because the old one is spent.
+            self.save_renewed(self.platform_services()?, &renewed)?;
+            credential = renewed;
+            repo = target.repository(&credential, &self.config.settings)?;
+            result = self.probe_github(initialize, &path, &repo).await;
+        }
         let metadata = match result {
             Err(PscError::AuthExpired) if !save => {
                 self.forget_rejected_credential(&path, &credential)?;
@@ -497,6 +516,31 @@ impl Psc {
         drop(transition);
         self.notify(|| StatusEvent::Connected);
         Ok(workspace)
+    }
+
+    async fn probe_github(
+        &self,
+        initialize: bool,
+        path: &Path,
+        repo: &GitHubRepository,
+    ) -> Result<psc_adapter::MetadataSnapshot, PscError> {
+        if initialize {
+            self.initialize_github(path, repo).await
+        } else {
+            github::metadata(repo, &self.config).await
+        }
+    }
+
+    fn save_renewed(
+        &self,
+        services: &dyn PlatformServices,
+        renewed: &GitHubCredential,
+    ) -> Result<(), PscError> {
+        let key = self.saved_key()?.ok_or(PscError::CredentialStorage)?;
+        if !services.save_github_credential(key, renewed.clone()) {
+            return Err(PscError::CredentialStorage);
+        }
+        Ok(())
     }
 
     fn bind(
@@ -522,7 +566,8 @@ impl Psc {
                 app_id: &self.config.app_id,
             },
             &candidate,
-        )?;
+        )?
+        .with_busy_timeout(self.state_busy_timeout())?;
         let mut session = store.try_sync()?;
         let snapshot = session.snapshot()?;
         verify_route(snapshot.route.as_deref(), location.route())?;
@@ -566,7 +611,7 @@ impl Psc {
         if !state.try_exists().map_err(|_| PscError::StorageError)? {
             return Ok(false);
         }
-        let snapshot = StateStore::open_existing(state)?.snapshot()?;
+        let snapshot = self.open_state(state)?.snapshot()?;
         self.verify_app(&snapshot.app_id)?;
         verify_route(snapshot.route.as_deref(), route)?;
         Ok(true)
@@ -683,7 +728,7 @@ impl Psc {
             root: local,
             settings: self.config.settings.clone(),
         };
-        let mut store = StateStore::open_existing(&active.state_path).map_err(PscError::from)?;
+        let mut store = self.open_state(&active.state_path)?;
         let mut session = store.try_sync().map_err(PscError::from)?;
         let snapshot = session.snapshot().map_err(PscError::from)?;
         self.verify_app(&snapshot.app_id)?;
@@ -742,14 +787,22 @@ impl Psc {
         &self,
         services: &dyn PlatformServices,
     ) -> Result<CredentialLookup, PscError> {
+        Ok(match self.saved_key()? {
+            Some(key) => services.load_github_credential(key),
+            None => CredentialLookup::Missing,
+        })
+    }
+
+    /// The credential-store key of the GitHub connection already recorded on this device.
+    fn saved_key(&self) -> Result<Option<String>, PscError> {
         let path = self.state_path()?;
         if !path.try_exists().map_err(|_| PscError::StorageError)? {
-            return Ok(CredentialLookup::Missing);
+            return Ok(None);
         }
-        let snapshot = StateStore::open_existing(&path)?.snapshot()?;
+        let snapshot = self.open_state(&path)?.snapshot()?;
         self.verify_app(&snapshot.app_id)?;
         verify_route(snapshot.route.as_deref(), github::ROUTE)?;
-        Ok(services.load_github_credential(github::credential_key(
+        Ok(Some(github::credential_key(
             &self.config.app_id,
             &snapshot.device_id,
         )))
@@ -760,7 +813,7 @@ impl Psc {
         path: &Path,
         rejected: &GitHubCredential,
     ) -> Result<(), PscError> {
-        let mut store = StateStore::open_existing(path)?;
+        let mut store = self.open_state(path)?;
         let mut session = store.try_sync()?;
         let snapshot = session.snapshot()?;
         self.verify_app(&snapshot.app_id)?;
@@ -827,6 +880,18 @@ impl Psc {
         self.connection.lock().map_err(|_| PscError::StorageError)
     }
 
+    fn state_busy_timeout(&self) -> Duration {
+        Duration::from_millis(self.config.settings.state_busy_timeout_ms)
+    }
+
+    fn open_state(&self, path: &Path) -> Result<StateStore, PscError> {
+        Ok(StateStore::open_existing(path)?.with_busy_timeout(self.state_busy_timeout())?)
+    }
+
+    fn inspect_state(&self, path: &Path) -> Result<StateInspection, PscError> {
+        Ok(StateInspection::open(path)?.with_busy_timeout(self.state_busy_timeout())?)
+    }
+
     fn state_path(&self) -> Result<PathBuf, PscError> {
         let dir = canonical_dir(&self.config.data_dir, "data_dir")?;
         let local = canonical_dir(&self.config.local_folder, "local_folder")?;
@@ -865,7 +930,7 @@ impl Psc {
 
     async fn catalog(&self) -> Result<WorkspaceCatalog, PscError> {
         let active = self.lock()?.active.clone().ok_or(PscError::NotConnected)?;
-        let status = StateInspection::open(&active.state_path)?.status()?;
+        let status = self.inspect_state(&active.state_path)?.status()?;
         if status.route.as_deref() != Some(active.location.route()) {
             return Err(PscError::NotConnected);
         }

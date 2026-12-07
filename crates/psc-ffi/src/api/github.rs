@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use psc_adapter::{MetadataSnapshot, StorageAdapter};
@@ -15,7 +16,7 @@ const DEVICE_URL: &str = "https://github.com/login/device/code";
 const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 
 /// GitHub credentials the host must keep in platform-protected storage.
-#[derive(uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct GitHubCredential {
     /// The token used for GitHub API requests.
     pub access_token: String,
@@ -79,6 +80,7 @@ pub(super) fn credential_key(app: &str, device: &str) -> String {
     format!("psc/{app}/{device}/{ROUTE}")
 }
 
+#[derive(Clone)]
 pub(super) struct GitHubTarget {
     owner: String,
     repository: String,
@@ -140,6 +142,8 @@ impl GitHubTarget {
 
 pub(super) enum GitHubSignIn {
     Saved(GitHubCredential),
+    /// A saved credential that expired and was renewed; the host store still holds the old pair.
+    Refreshed(GitHubCredential),
     Device {
         flow: Box<DeviceSignIn>,
         auth: AuthClient,
@@ -151,12 +155,16 @@ impl GitHubSignIn {
         lookup: CredentialLookup,
         config: &HostConfig,
     ) -> Result<(Self, ConnectStep), PscError> {
-        match lookup {
-            CredentialLookup::Available { credential } if credential.usable(SystemTime::now()) => {
-                return Ok((Self::Saved(credential), ConnectStep::Ready));
+        match resolve_saved(lookup, SystemTime::now(), |current| {
+            refresh(current, config)
+        })
+        .await?
+        {
+            Saved::Usable(credential) => return Ok((Self::Saved(credential), ConnectStep::Ready)),
+            Saved::Refreshed(credential) => {
+                return Ok((Self::Refreshed(credential), ConnectStep::Ready));
             }
-            CredentialLookup::Unavailable => return Err(PscError::CredentialStorage),
-            CredentialLookup::Missing | CredentialLookup::Available { .. } => {}
+            Saved::SignInNeeded => {}
         }
         let client_id = config
             .provider_client_ids
@@ -186,14 +194,94 @@ impl GitHubSignIn {
         ))
     }
 
+    /// The renewed pair that must be written to the host store before it is used.
+    pub(super) fn refreshed(&self) -> Option<&GitHubCredential> {
+        match self {
+            Self::Refreshed(credential) => Some(credential),
+            Self::Saved(_) | Self::Device { .. } => None,
+        }
+    }
+
     pub(super) async fn complete(self) -> Result<(GitHubCredential, bool), PscError> {
         match self {
-            Self::Saved(credential) => Ok((credential, false)),
+            // Both are in the host store by now; the refreshed pair is saved on arrival.
+            Self::Saved(credential) | Self::Refreshed(credential) => Ok((credential, false)),
             Self::Device { flow, auth } => {
                 Ok((flow.complete(&auth).await.map_err(auth_error)?.into(), true))
             }
         }
     }
+}
+
+/// What a saved credential allows without a new device sign-in.
+pub(super) enum Saved {
+    Usable(GitHubCredential),
+    Refreshed(GitHubCredential),
+    SignInNeeded,
+}
+
+/// Use a saved credential, renewing it with its refresh token when the access token expired.
+pub(super) async fn resolve_saved<R, F>(
+    lookup: CredentialLookup,
+    now: SystemTime,
+    refresher: R,
+) -> Result<Saved, PscError>
+where
+    R: FnOnce(Credentials) -> F,
+    F: Future<Output = Result<Credentials, AuthError>>,
+{
+    match lookup {
+        CredentialLookup::Available { credential } if credential.usable(now) => {
+            Ok(Saved::Usable(credential))
+        }
+        CredentialLookup::Available { credential } => Ok(refresh_saved(&credential, refresher)
+            .await?
+            .map_or(Saved::SignInNeeded, Saved::Refreshed)),
+        CredentialLookup::Unavailable => Err(PscError::CredentialStorage),
+        CredentialLookup::Missing => Ok(Saved::SignInNeeded),
+    }
+}
+
+/// Exchange a credential's refresh token. `None` means it cannot be renewed (no refresh token,
+/// or GitHub no longer accepts it) and the user must sign in again.
+pub(super) async fn refresh_saved<R, F>(
+    credential: &GitHubCredential,
+    refresher: R,
+) -> Result<Option<GitHubCredential>, PscError>
+where
+    R: FnOnce(Credentials) -> F,
+    F: Future<Output = Result<Credentials, AuthError>>,
+{
+    let Some(refresh_token) = &credential.refresh_token else {
+        return Ok(None);
+    };
+    let current = Credentials::from_stored(
+        credential.access_token.clone(),
+        Some(refresh_token.clone()),
+        credential.expires_at,
+    );
+    match refresher(current).await {
+        Ok(renewed) => Ok(Some(renewed.into())),
+        Err(AuthError::Expired) => Ok(None),
+        Err(error) => Err(auth_error(error)),
+    }
+}
+
+/// Renew a credential against GitHub's token endpoint.
+pub(super) async fn refresh(
+    current: Credentials,
+    config: &HostConfig,
+) -> Result<Credentials, AuthError> {
+    let client_id = config
+        .provider_client_ids
+        .get(ROUTE)
+        .ok_or(AuthError::InvalidConfiguration)?;
+    let endpoint = Url::parse(TOKEN_URL).map_err(|_| AuthError::InvalidConfiguration)?;
+    let auth = AuthClient::new(
+        HttpClient::new(http_settings(&config.settings)).map_err(AuthError::Transport)?,
+        config.settings.max_file_size_bytes,
+    );
+    DeviceSignIn::refresh(client_id.clone(), endpoint, &current, &auth).await
 }
 
 pub(super) fn adapter<'a>(
@@ -282,5 +370,104 @@ fn repository_error(error: RepositoryError) -> PscError {
             retry_after_seconds,
         },
         _ => PscError::ProviderError { http_status: None },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_000;
+
+    fn at(seconds: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    fn saved(refresh: Option<&str>, expires_at: u64) -> CredentialLookup {
+        CredentialLookup::Available {
+            credential: GitHubCredential {
+                access_token: "old-access".into(),
+                refresh_token: refresh.map(str::to_owned),
+                expires_at: Some(expires_at),
+            },
+        }
+    }
+
+    async fn renewed(current: Credentials) -> Result<Credentials, AuthError> {
+        assert_eq!(current.refresh_token(), Some("old-refresh"));
+        Ok(Credentials::from_stored(
+            "new-access".into(),
+            Some("new-refresh".into()),
+            Some(NOW + 28_800),
+        ))
+    }
+
+    async fn never(_: Credentials) -> Result<Credentials, AuthError> {
+        Err(AuthError::Provider)
+    }
+
+    #[tokio::test]
+    async fn an_unexpired_credential_is_used_without_contacting_github() -> Result<(), PscError> {
+        let outcome = resolve_saved(saved(Some("old-refresh"), NOW + 60), at(NOW), never).await?;
+        assert!(
+            matches!(outcome, Saved::Usable(credential) if credential.access_token == "old-access")
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_expired_access_token_is_renewed_with_its_refresh_token() -> Result<(), PscError> {
+        let outcome = resolve_saved(saved(Some("old-refresh"), NOW - 1), at(NOW), renewed).await?;
+        let Saved::Refreshed(credential) = outcome else {
+            return Err(PscError::StorageError);
+        };
+        assert_eq!(credential.access_token, "new-access");
+        assert_eq!(credential.refresh_token.as_deref(), Some("new-refresh"));
+        assert_eq!(credential.expires_at, Some(NOW + 28_800));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_credential_that_cannot_be_renewed_asks_for_a_new_sign_in() -> Result<(), PscError> {
+        let refused = |_| async { Err(AuthError::Expired) };
+        for lookup in [
+            saved(None, NOW - 1),
+            saved(Some("old-refresh"), NOW - 1),
+            CredentialLookup::Missing,
+        ] {
+            let outcome = resolve_saved(lookup, at(NOW), refused).await?;
+            assert!(matches!(outcome, Saved::SignInNeeded));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_failed_renewal_keeps_the_saved_credential_and_reports_why() {
+        let offline = |_| async { Err(AuthError::Transport(HttpError::Offline)) };
+        let result = resolve_saved(saved(Some("old-refresh"), NOW - 1), at(NOW), offline).await;
+        assert!(matches!(result, Err(PscError::Offline)));
+        let unreadable = resolve_saved(CredentialLookup::Unavailable, at(NOW), never).await;
+        assert!(matches!(unreadable, Err(PscError::CredentialStorage)));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_credential_is_renewed_once_if_it_has_a_refresh_token()
+    -> Result<(), PscError> {
+        let credential = GitHubCredential {
+            access_token: "old-access".into(),
+            refresh_token: Some("old-refresh".into()),
+            expires_at: None,
+        };
+        let renewed = refresh_saved(&credential, renewed).await?;
+        assert_eq!(
+            renewed.map(|value| value.access_token),
+            Some("new-access".into())
+        );
+        let without = GitHubCredential {
+            refresh_token: None,
+            ..credential
+        };
+        assert!(refresh_saved(&without, never).await?.is_none());
+        Ok(())
     }
 }
