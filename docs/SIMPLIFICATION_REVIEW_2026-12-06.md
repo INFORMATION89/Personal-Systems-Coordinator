@@ -215,3 +215,14 @@ The owner approved S3 after S4 replay verification on 2026-12-07. S7 still await
 - [Inference, measured] Relative to S3 the S5 refactor adds 44 production and 58 test/support Rust lines while reducing the storage trait surface by eight methods. The existing guarded race, staged recovery, conflict, tombstone, and batch tests remain. The synchronous adapters use a reasoned lint expectation so dropping an unpolled future cannot execute a mutation.
 - [Inference, tested on Windows] The portable workspace subset and host configuration suite passed. [Untested at submission] The Linux/macOS replay, package, and binding comparison checks run against the draft.
 - **Independent Opus review requested.** Focus on guard failures and concurrent source recreation, recovery from both persisted deletion phases, publication retries, GitHub atomic batches, and checkpoint durability. S6 follows completed S5 review. S7 remains gated on explicit owner approval.
+
+## S6 measurements, 2026-12-07
+
+| Revision | Production Rust lines | Test and fixture-support Rust lines | Total Rust lines | Branch tokens |
+|---|---:|---:|---:|---:|
+| S5 `b5ecbce` | 11,319 | 8,385 | 19,704 | 3,382 |
+| S6 | 11,804 | 8,948 | 20,752 | 3,490 |
+
+- [Inference, measured] The expected cut of about 600 lines did not happen. Production code grew by 485 lines. Moving the developer tools shifted code from `psc-ffi` to `psc-cli` without removing it, and splitting long functions adds signatures and parameter structs. Part of the test growth is the new S5-1 tests.
+- [Inference, measured] No `too_many_lines` warnings remain on the Linux target. Clippy warnings went from 192 to 106.
+
