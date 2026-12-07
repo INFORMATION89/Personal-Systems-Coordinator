@@ -1,6 +1,8 @@
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 use psc_core::config::{HostConfig, Settings};
+use psc_github::RepositoryConfig;
+use psc_transport::HttpSettings;
 
 use super::PscError;
 
@@ -46,22 +48,6 @@ pub struct ConfigOverrides {
 
 impl Config {
     pub(super) fn validated(self) -> Result<HostConfig, PscError> {
-        let mut settings = Settings::default();
-        if let Some(overrides) = self.settings {
-            if let Some(bytes) = overrides.max_file_size_bytes {
-                settings.max_file_size_bytes = bytes;
-            }
-            if let Some(bytes) = overrides.github_max_file_size_bytes {
-                settings.github_max_file_size_bytes = bytes;
-            }
-            settings.default_sync_budget_ms = overrides.default_sync_budget_ms;
-            if let Some(extensions) = overrides.allowed_extensions {
-                settings.allowed_extensions = extensions;
-            }
-            if let Some(patterns) = overrides.ignored_names {
-                settings.ignored_names = patterns;
-            }
-        }
         let config = HostConfig {
             app_id: self.app_id,
             app_display_name: self.app_display_name,
@@ -72,29 +58,57 @@ impl Config {
             local_folder: PathBuf::from(self.local_folder),
             data_dir: PathBuf::from(self.data_dir),
             provider_client_ids: self.provider_client_ids.into_iter().collect(),
-            settings,
+            settings: self.settings.unwrap_or_default().resolve(),
         };
-        config.validate().map_err(PscError::from)?;
-        for (field, valid) in [
-            (
-                "max_file_size_bytes",
-                config.settings.max_file_size_bytes > 0,
-            ),
-            (
-                "github_max_file_size_bytes",
-                config.settings.github_max_file_size_bytes > 0,
-            ),
-            (
-                "app_folder_name",
-                !config
-                    .app_folder_name
-                    .eq_ignore_ascii_case(&config.settings.psc_metadata_dir_name),
-            ),
-        ] {
-            if !valid {
-                return Err(PscError::invalid(field));
-            }
-        }
+        config.validate()?;
         Ok(config)
+    }
+}
+
+impl ConfigOverrides {
+    fn resolve(self) -> Settings {
+        let defaults = Settings::default();
+        Settings {
+            max_file_size_bytes: self
+                .max_file_size_bytes
+                .unwrap_or(defaults.max_file_size_bytes),
+            github_max_file_size_bytes: self
+                .github_max_file_size_bytes
+                .unwrap_or(defaults.github_max_file_size_bytes),
+            default_sync_budget_ms: self.default_sync_budget_ms,
+            allowed_extensions: self
+                .allowed_extensions
+                .unwrap_or(defaults.allowed_extensions),
+            ignored_names: self.ignored_names.unwrap_or(defaults.ignored_names),
+            ..defaults
+        }
+    }
+}
+
+pub(crate) fn http_settings(settings: &Settings) -> HttpSettings {
+    HttpSettings {
+        timeout: Duration::from_millis(settings.request_timeout_ms),
+        max_retries: settings.max_retries,
+        initial_backoff: Duration::from_millis(settings.initial_backoff_ms),
+        max_backoff: Duration::from_millis(settings.max_backoff_ms),
+    }
+}
+
+pub(crate) fn repository_config(
+    owner: String,
+    name: String,
+    branch: String,
+    user_agent: String,
+    settings: &Settings,
+) -> RepositoryConfig {
+    RepositoryConfig {
+        owner,
+        name,
+        branch,
+        user_agent,
+        max_response_bytes: settings.max_file_size_bytes,
+        max_file_bytes: settings.github_file_size_limit_bytes(),
+        max_tree_requests: settings.github_max_tree_requests,
+        max_inline_bytes: settings.github_inline_content_max_bytes,
     }
 }

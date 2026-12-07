@@ -39,7 +39,15 @@ fn validates_required_host_fields() {
         })
     );
     config.app_id = "commonplace".into();
-    for invalid in ["PSC", "", "..", "other/file", "other\\file", "C:other"] {
+    for invalid in [
+        "PSC",
+        "pSc",
+        "",
+        "..",
+        "other/file",
+        "other\\file",
+        "C:other",
+    ] {
         config.app_folder_name = invalid.into();
         assert_eq!(
             config.validate(),
@@ -48,6 +56,22 @@ fn validates_required_host_fields() {
             })
         );
     }
+}
+
+#[test]
+fn host_limits_reject_zero_bytes_with_stable_field_names() {
+    let mut config = host_config();
+    config.settings.github_max_file_size_bytes = 0;
+    assert_eq!(
+        config.validate(),
+        Err(PscError::invalid("github_max_file_size_bytes"))
+    );
+
+    config.settings.max_file_size_bytes = 0;
+    assert_eq!(
+        config.validate(),
+        Err(PscError::invalid("max_file_size_bytes"))
+    );
 }
 
 #[test]

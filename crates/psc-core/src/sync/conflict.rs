@@ -8,9 +8,10 @@ use psc_state::{BaseEntry, ConflictCopy, IndexEntry, NewConflictCopy, SyncSessio
 use time::{OffsetDateTime, UtcOffset};
 
 use super::report::{BatchProgress, Control};
-use super::{LocalFiles, ObservedRemote, SyncError, SyncReport, check_size, content_hash};
+use super::{LocalFiles, ObservedRemote, SyncError, SyncReport, check_size};
 use crate::config::{CONFLICT_TIMESTAMP_FORMAT, Settings};
 use crate::error::PscError;
+use crate::scanner::ContentHash;
 
 /// Host information used to name new conflict copies.
 #[derive(Clone, Copy)]
@@ -48,7 +49,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                 continue;
             }
             let bytes = self.session.staged_conflict_bytes(&entry)?;
-            if content_hash(&bytes) != entry.content_hash {
+            if !ContentHash::of(&bytes).matches(&entry.content_hash) {
                 return Err(SyncError::ContentMismatch);
             }
             if entry.outgoing {
@@ -67,7 +68,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
     ) -> Result<Option<(IndexEntry, BaseEntry)>, SyncError> {
         self.check()?;
         let bytes = self.local.read(path)?.ok_or(SyncError::LocalChanged)?;
-        if content_hash(&bytes) != local.content_hash {
+        if !ContentHash::of(&bytes).matches(&local.content_hash) {
             return Err(SyncError::LocalChanged);
         }
         let mut conflict = self.stage(path, &bytes, &local.content_hash, true)?;
@@ -170,14 +171,14 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             let existing = self.local.read(&entry.copy_path)?;
             if existing
                 .as_ref()
-                .is_some_and(|bytes| content_hash(bytes) != entry.content_hash)
+                .is_some_and(|bytes| !ContentHash::of(bytes).matches(&entry.content_hash))
             {
                 self.choose_another_name(entry)?;
                 continue;
             }
             let has_staged_local_copy = self.batch.is_some() && existing.is_some();
             let revision = match self.remote.get(&entry.copy_path).await? {
-                Some(existing) if content_hash(&existing.bytes) == entry.content_hash => {
+                Some(existing) if ContentHash::of(&existing.bytes).matches(&entry.content_hash) => {
                     existing.revision
                 }
                 Some(remote) => {
@@ -201,7 +202,8 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                         Err(AdapterError::PreconditionFailed) => {
                             match self.remote.get(&entry.copy_path).await? {
                                 Some(existing)
-                                    if content_hash(&existing.bytes) == entry.content_hash =>
+                                    if ContentHash::of(&existing.bytes)
+                                        .matches(&entry.content_hash) =>
                                 {
                                     existing.revision
                                 }
@@ -342,7 +344,7 @@ enum CopyState {
 }
 
 fn copy_state(bytes: &[u8], hash: &str) -> CopyState {
-    if content_hash(bytes) == hash {
+    if ContentHash::of(bytes).matches(hash) {
         CopyState::Present
     } else {
         CopyState::Occupied

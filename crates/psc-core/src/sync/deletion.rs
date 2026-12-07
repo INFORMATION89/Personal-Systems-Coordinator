@@ -13,7 +13,7 @@ use super::conflict::Cycle;
 use super::{LocalFiles, SyncError, content_hash};
 use crate::config::Settings;
 use crate::error::PscError;
-use crate::scanner::format_hash;
+use crate::scanner::ContentHash;
 
 pub(super) struct DeletionHistory {
     active: Vec<DeletionRecord>,
@@ -134,7 +134,7 @@ pub(super) fn require_approval(
     }
     if cycle
         .session
-        .deletion_batch_approved(&format_hash(fingerprint))?
+        .deletion_batch_approved(&ContentHash::from_hasher(fingerprint).into_string())?
     {
         return Ok(());
     }
@@ -324,7 +324,7 @@ async fn finish_local(
     if cycle.remote.get(path).await?.is_some()
         || current
             .as_ref()
-            .is_some_and(|bytes| staged.is_some() || content_hash(bytes) != *expected)
+            .is_some_and(|bytes| staged.is_some() || !ContentHash::of(bytes).matches(expected))
         || (staged.is_none() && cycle.context.now - parse_timestamp(deleted_at)? > retention)
     {
         cycle.session.retire_pending(id, operation)?;
@@ -338,7 +338,7 @@ async fn finish_local(
             Err(error) => return Err(error),
         }
     }
-    if staged.is_some_and(|bytes| content_hash(&bytes) == *expected) {
+    if staged.is_some_and(|bytes| ContentHash::of(&bytes).matches(expected)) {
         if cycle.local.read(path)?.is_some() {
             cycle.session.retire_pending(id, operation)?;
             return Ok(JournalOutcome::Recreated);
@@ -382,7 +382,7 @@ async fn finish_journaled(
         && *stage == DeletionStage::Planned
         && let Some(current) = current
     {
-        if content_hash(&current.bytes) != *expected_hash {
+        if !ContentHash::of(&current.bytes).matches(expected_hash) {
             cycle.session.retire_pending(id, operation)?;
             return Ok(JournalOutcome::Recreated);
         }
@@ -405,7 +405,7 @@ async fn finish_journaled(
             Err(error) => return Err(error.into()),
         }
     }
-    if !staged.is_some_and(|file| content_hash(&file.bytes) == *expected_hash) {
+    if !staged.is_some_and(|file| ContentHash::of(&file.bytes).matches(expected_hash)) {
         return Ok(JournalOutcome::Pending);
     }
     if cycle.local.read(path)?.is_some() {

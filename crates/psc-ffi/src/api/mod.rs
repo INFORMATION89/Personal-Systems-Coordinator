@@ -25,6 +25,7 @@ use psc_github::GitHubRepository;
 use psc_state::{Scope, StateInspection, StateStore};
 
 pub use config::{Config, ConfigOverrides};
+pub(crate) use config::{http_settings, repository_config};
 pub use files::FileCoordinator;
 use files::{Lease, Local};
 pub use github::{CredentialLookup, GitHubCredential, PlatformServices};

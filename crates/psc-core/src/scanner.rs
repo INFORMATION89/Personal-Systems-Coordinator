@@ -349,17 +349,35 @@ fn index_file(
     Ok(IndexEntry {
         size_bytes: observed.size,
         modified_at_ns: observed.modified_at_ns,
-        content_hash: format_hash(hasher),
+        content_hash: ContentHash::from_hasher(hasher).into_string(),
     })
 }
 
-pub(crate) fn format_hash(hasher: Sha256) -> String {
-    let mut hash = format!("{SHA256_ALGORITHM}:");
-    for byte in hasher.finalize().as_slice() {
-        // Formatting into a String cannot fail.
-        let _ = write!(hash, "{byte:02x}");
+pub(crate) struct ContentHash(String);
+
+impl ContentHash {
+    pub(crate) fn from_hasher(hasher: Sha256) -> Self {
+        let mut hash = format!("{SHA256_ALGORITHM}:");
+        for byte in hasher.finalize().as_slice() {
+            // Formatting into a String cannot fail.
+            let _ = write!(hash, "{byte:02x}");
+        }
+        Self(hash)
     }
-    hash
+
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(bytes);
+        Self::from_hasher(hasher)
+    }
+
+    pub(crate) fn matches(&self, expected: &str) -> bool {
+        self.0 == expected
+    }
+
+    pub(crate) fn into_string(self) -> String {
+        self.0
+    }
 }
 
 /// Match one new path to one missing path only when the observed hash is unique.

@@ -119,7 +119,7 @@ impl Repository {
         {
             return Err(RepositoryError::StaleObservation);
         }
-        Ok(sha)
+        Ok(sha.0)
     }
 
     pub(super) async fn publish(
@@ -139,7 +139,7 @@ impl Repository {
             return Err(RepositoryError::BlobTooLarge);
         }
         if self.repository_id(transport).await? != snapshot.repository_id
-            || self.tip(transport).await? != snapshot.commit
+            || self.tip(transport).await?.0 != snapshot.commit
         {
             return Err(RepositoryError::StaleObservation);
         }
@@ -224,7 +224,7 @@ impl Repository {
             )
             .await?;
         let tree = checked_sha(tree.sha)?;
-        if tree == snapshot.tree {
+        if tree.0 == snapshot.tree {
             return Err(RepositoryError::Incomplete);
         }
         if !inline.is_empty() {
@@ -232,7 +232,7 @@ impl Repository {
                 repository_id: snapshot.repository_id,
                 branch: snapshot.branch.clone(),
                 commit: snapshot.commit.clone(),
-                tree: tree.clone(),
+                tree: tree.0.clone(),
                 files: BTreeMap::new(),
                 unavailable: BTreeSet::new(),
             };
@@ -248,7 +248,7 @@ impl Repository {
                 transport,
                 Method::POST,
                 ["git", "commits"],
-                json!({"message": message, "tree":tree, "parents":[snapshot.commit]}),
+                json!({"message": message, "tree":tree.0, "parents":[snapshot.commit]}),
                 StatusCode::CREATED,
             )
             .await?;
@@ -256,7 +256,7 @@ impl Repository {
 
         // Check again after preparing the commit. The provider still has to reject
         // a divergent concurrent update to the reference.
-        if self.tip(transport).await? != snapshot.commit {
+        if self.tip(transport).await?.0 != snapshot.commit {
             return Err(RepositoryError::StaleObservation);
         }
         let published: Reference = match self
@@ -266,24 +266,24 @@ impl Repository {
                 ["git", "refs", "heads"]
                     .into_iter()
                     .chain(self.branch.split('/')),
-                json!({"sha":commit, "force":false}),
+                json!({"sha":commit.0, "force":false}),
                 StatusCode::OK,
             )
             .await
         {
             Err(RepositoryError::Http(409 | 422))
-                if self.tip(transport).await? != snapshot.commit =>
+                if self.tip(transport).await?.0 != snapshot.commit =>
             {
                 return Err(RepositoryError::StaleObservation);
             }
             result => result?,
         };
         if published.reference != format!("refs/heads/{}", self.branch)
-            || published.object.sha != commit
+            || published.object.sha != commit.0
         {
             return Err(RepositoryError::Incomplete);
         }
-        Ok(commit)
+        Ok(commit.0)
     }
 
     async fn write<'a, T: DeserializeOwned>(

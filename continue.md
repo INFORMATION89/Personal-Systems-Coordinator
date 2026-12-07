@@ -43,6 +43,12 @@ B11 was closed as is by owner decision (#65); the CLI does not initialize or syn
 - The owner approved S3 after S4 replay verification on 2026-12-07. S7 still awaits separate approval. Branch `codex/simplification-s4` shares fixture and assertion code across routes. Confirm 58 memory and folder scenarios per route, 49 GitHub scenarios, and all nine documented exclusions in the supported CI matrix. Review the independent GitHub wire, local installation and checkpoint fault checks before accepting S4. S5 depends on S3/S4 acceptance and needs independent Opus review before merge, then S6 follows.
 - Run physical and live-provider acceptance against the final candidate. Follow the [release acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md).
 
+## Stop after S3, 2026-12-07
+
+- The [owner-approved S3 scope](docs/TASK_BOARD.md#pre-release-simplification) shares host and CLI GitHub limits and retry configuration. The `codex/simplification-s3` draft uses validated relative paths, calculated SHA-256 content hashes, checked Git object IDs and validated workspace device IDs internally.
+- Verify supported workspace CI, replay counts, generated binding equivalence, and the native package checks on the S3 head. The Windows settings and tombstone tests passed, including retention of unknown deletion metadata.
+- Stop after completing and verifying S3. The owner intends to adjust model settings before work proceeds. The next work package is S5 after S3/S4 acceptance, with independent Opus review before merge. S7 still requires explicit owner approval.
+
 ## Phase A evidence
 
 - **A2, complete:** [PR #10](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10) merged. Swift, Kotlin/JVM, and C# passed the standalone Rust binding checks. The [architecture evidence table](docs/ARCHITECTURE.md) records the tested platforms and remaining gaps.

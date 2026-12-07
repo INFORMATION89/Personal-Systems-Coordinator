@@ -10,12 +10,14 @@ use psc_core::{
     workspace::{connect_workspace, initial_workspace_marker, validate_connection},
 };
 use psc_folder::{FolderAdapter, FolderConfig, Uncoordinated};
-use psc_github::{AdapterConfig, GitHubRepository, RepositoryConfig, RepositoryError};
+use psc_github::{AdapterConfig, GitHubRepository, RepositoryError};
 use psc_state::{Scope, StateError, StateStore};
 use psc_transport::{
-    HttpClient, HttpSettings, Url,
+    HttpClient, Url,
     auth::{AuthClient, DeviceSignIn},
 };
+
+use crate::api::{http_settings, repository_config};
 
 /// Device-local state and the app identity supplied by the CLI.
 pub struct Connection<'a> {
@@ -80,13 +82,7 @@ pub fn connect_github(
     authorization: GitHubAuthorization<'_>,
 ) -> Result<(), String> {
     let settings = Settings::default();
-    let client = HttpClient::new(HttpSettings {
-        timeout: Duration::from_millis(settings.request_timeout_ms),
-        max_retries: settings.max_retries,
-        initial_backoff: Duration::from_millis(settings.initial_backoff_ms),
-        max_backoff: Duration::from_millis(settings.max_backoff_ms),
-    })
-    .map_err(|error| error.to_string())?;
+    let client = HttpClient::new(http_settings(&settings)).map_err(|error| error.to_string())?;
     let path = local_path(connection.state)?;
     validate_connection(
         &settings,
@@ -124,16 +120,13 @@ pub fn connect_github(
             }
         };
         let repository = GitHubRepository::new(
-            RepositoryConfig {
-                owner: owner.into(),
-                name: repository.into(),
-                branch: branch.unwrap_or(&settings.github_default_branch).into(),
-                user_agent: concat!("psc-cli/", env!("CARGO_PKG_VERSION")).into(),
-                max_response_bytes: settings.max_file_size_bytes,
-                max_file_bytes: settings.github_file_size_limit_bytes(),
-                max_tree_requests: settings.github_max_tree_requests,
-                max_inline_bytes: settings.github_inline_content_max_bytes,
-            },
+            repository_config(
+                owner.into(),
+                repository.into(),
+                branch.unwrap_or(&settings.github_default_branch).into(),
+                concat!("psc-cli/", env!("CARGO_PKG_VERSION")).into(),
+                &settings,
+            ),
             token,
             client,
         )

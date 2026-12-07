@@ -116,7 +116,7 @@ pub fn validate_connection(
     for (field, valid) in [
         ("app_id", valid_app_id(app_id)),
         ("app_folder_name", valid_folder(folder, settings)),
-        ("device_id", valid_uuid(device_id)),
+        ("device_id", DeviceId::parse(device_id).is_some()),
     ] {
         if !valid {
             return Err(invalid_config(field));
@@ -208,7 +208,7 @@ pub(crate) async fn register_app(
         ("app_version", !app.app_version.is_empty()),
         ("platform", !app.platform.is_empty()),
         ("device_label", !label.is_empty()),
-        ("device_id", valid_uuid(&state.device_id)),
+        ("device_id", DeviceId::parse(&state.device_id).is_some()),
     ] {
         if !valid {
             return Err(invalid_config(field));
@@ -267,7 +267,9 @@ pub(crate) async fn publish_device(
 ) -> Result<(), SyncError> {
     update(remote, settings, check, |catalog| {
         catalog.require_workspace(settings, &state.workspace_id)?;
-        let path = device_path(settings, &state.device_id, &state.app_id);
+        let device =
+            DeviceId::parse(&state.device_id).ok_or_else(|| invalid_config("device_id"))?;
+        let path = device_path(settings, device, &state.app_id);
         let prior = catalog.devices.get(&path);
         let mut status = prior.cloned().unwrap_or_else(|| DeviceStatus {
             format: NonZeroU32::MIN,
@@ -367,7 +369,7 @@ impl Catalog {
                 }
                 RecordKind::Device { id: device_id, .. } => {
                     let device: DeviceStatus = decode(path, bytes)?;
-                    if device.device_id != device_id
+                    if device.device_id != device_id.0
                         || device.label.is_empty()
                         || device.platform.is_empty()
                         || device.app_version.is_empty()
@@ -398,7 +400,7 @@ impl Catalog {
 enum RecordKind<'a> {
     Workspace,
     App(&'a str),
-    Device { id: &'a str, app_id: &'a str },
+    Device { id: DeviceId<'a>, app_id: &'a str },
 }
 
 fn classify_path<'a>(path: &'a str, settings: &Settings) -> Option<RecordKind<'a>> {
@@ -417,9 +419,10 @@ fn classify_path<'a>(path: &'a str, settings: &Settings) -> Option<RecordKind<'a
             let app = name.strip_suffix(".json").filter(|app| valid_app_id(app))?;
             Some(RecordKind::App(app))
         }
-        (Some(DEVICES_DIRECTORY), Some(device), Some(name), None) if valid_uuid(device) => {
+        (Some(DEVICES_DIRECTORY), Some(device), Some(name), None) => {
+            let id = DeviceId::parse(device)?;
             let app_id = name.strip_suffix(".json").filter(|app| valid_app_id(app))?;
-            Some(RecordKind::Device { id: device, app_id })
+            Some(RecordKind::Device { id, app_id })
         }
         _ => None,
     }
@@ -507,11 +510,20 @@ fn app_path(settings: &Settings, app: &str) -> String {
     )
 }
 
-fn device_path(settings: &Settings, device: &str, app: &str) -> String {
+fn device_path(settings: &Settings, device: DeviceId<'_>, app: &str) -> String {
     format!(
-        "{}/{DEVICES_DIRECTORY}/{device}/{app}.json",
-        settings.psc_metadata_dir_name
+        "{}/{DEVICES_DIRECTORY}/{}/{app}.json",
+        settings.psc_metadata_dir_name, device.0
     )
+}
+
+#[derive(Clone, Copy)]
+struct DeviceId<'a>(&'a str);
+
+impl<'a> DeviceId<'a> {
+    fn parse(id: &'a str) -> Option<Self> {
+        valid_uuid(id).then_some(Self(id))
+    }
 }
 
 fn valid_uuid(value: &str) -> bool {

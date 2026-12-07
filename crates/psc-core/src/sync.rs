@@ -21,11 +21,10 @@ use psc_adapter::{AdapterError, DeletionRecord, StorageAdapter, StoredFile, Writ
 use psc_state::{
     BaseEntry, ConflictCopy, IndexEntry, PathChange, Progress, StateError, SyncSession,
 };
-use sha2::{Digest, Sha256};
 
 use crate::config::Settings;
 use crate::error::PscError;
-use crate::scanner::{ScanError, ScanPolicy, ScanResult, format_hash, is_excluded};
+use crate::scanner::{ContentHash, ScanError, ScanPolicy, ScanResult, is_excluded};
 use crate::workspace;
 
 /// Failures before a sync cycle can publish progress.
@@ -107,9 +106,7 @@ pub trait LocalFiles {
 
 /// Calculate the portable content hash of user bytes.
 pub fn content_hash(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    format_hash(hasher)
+    ContentHash::of(bytes).into_string()
 }
 
 /// Reconcile files with the sync lock held and commit their common progress.
@@ -392,7 +389,7 @@ async fn reconcile(
             || cycle
                 .local
                 .read(to)?
-                .is_none_or(|bytes| content_hash(&bytes) != entry.content_hash)
+                .is_none_or(|bytes| !ContentHash::of(&bytes).matches(&entry.content_hash))
         {
             return Err(SyncError::LocalChanged);
         }
@@ -584,7 +581,7 @@ async fn upload(
         }
         let bytes = cycle.local.read(path)?.ok_or(SyncError::LocalChanged)?;
         check_size(path, bytes.len() as u64, cycle.settings.max_file_size_bytes)?;
-        if content_hash(&bytes) != entry.content_hash {
+        if !ContentHash::of(&bytes).matches(&entry.content_hash) {
             return Err(SyncError::LocalChanged);
         }
         let guard = revision
