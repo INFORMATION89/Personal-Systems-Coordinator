@@ -1,9 +1,12 @@
 //! Typed fixture pieces shared by every adapter's scenario harness.
 
 use std::collections::BTreeMap;
+use std::io;
 
-use psc_core::config::Settings;
+use psc_core::{config::Settings, sync::SyncStatus};
+use psc_state::{Snapshot, StateStore};
 use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
 /// A device's stored state at the start of a fixture.
 #[derive(Deserialize)]
@@ -104,4 +107,97 @@ impl SettingsOverrides {
         settings.default_sync_budget_ms = self.default_sync_budget_ms;
         settings
     }
+}
+
+/// Device observations used by all scenario replay routes.
+pub struct DeviceOutcome<'a> {
+    /// File bytes seen by the local scanner.
+    pub files: &'a BTreeMap<String, Vec<u8>>,
+    /// Device-local sync state.
+    pub store: &'a mut StateStore,
+    /// Most recent sync report.
+    pub status: &'a SyncStatus,
+    /// Last public error code, or null after success.
+    pub error: &'a Value,
+}
+
+impl DeviceOutcome<'_> {
+    /// Compare the fields selected by the fixture.
+    pub fn check(
+        &mut self,
+        expected: &Map<String, Value>,
+        revision: impl Fn(&str, &str) -> String,
+    ) -> io::Result<()> {
+        let Snapshot {
+            bases, checkpoint, ..
+        } = self.store.snapshot().map_err(io::Error::other)?;
+        for (field, expected) in expected {
+            let actual = match field.as_str() {
+                "checkpoint" => json!(checkpoint),
+                "last_report" => {
+                    let report = serde_json::to_value(self.status.last_report())?;
+                    for (name, value) in object(expected)? {
+                        equal(name, value, &report[name])?;
+                    }
+                    continue;
+                }
+                "last_error" => self.error.clone(),
+                "conflicts" => json!(
+                    self.store
+                        .try_sync()
+                        .and_then(|session| session.list_conflicts())
+                        .map_err(io::Error::other)?
+                        .into_iter()
+                        .map(|entry| entry.copy_path)
+                        .collect::<Vec<_>>()
+                ),
+                "base_state" => {
+                    let mut expected = object(expected)?.clone();
+                    for (path, base) in &mut expected {
+                        let value = base["revision"]
+                            .as_str()
+                            .ok_or_else(|| invalid("invalid fixture revision"))?;
+                        base["revision"] = json!(revision(path, value));
+                    }
+                    let actual = bases.iter().map(|(path, base)| {
+                        (path, json!({"content_hash": base.content_hash, "revision": base.revision}))
+                    }).collect::<BTreeMap<_, _>>();
+                    equal(field, &json!(expected), &json!(actual))?;
+                    continue;
+                }
+                "local_files" => json!(
+                    self.files
+                        .iter()
+                        .map(|(path, bytes)| Ok((
+                            path,
+                            std::str::from_utf8(bytes).map_err(io::Error::other)?
+                        )))
+                        .collect::<io::Result<BTreeMap<_, _>>>()?
+                ),
+                _ => return Err(invalid(format!("unsupported device assertion: {field}"))),
+            };
+            equal(field, expected, &actual)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn object(value: &Value) -> io::Result<&Map<String, Value>> {
+    value
+        .as_object()
+        .ok_or_else(|| invalid("expected an object"))
+}
+
+pub(crate) fn equal(field: &str, expected: &Value, actual: &Value) -> io::Result<()> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(invalid(format!(
+            "{field}: expected {expected}, got {actual}"
+        )))
+    }
+}
+
+pub(crate) fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
 }

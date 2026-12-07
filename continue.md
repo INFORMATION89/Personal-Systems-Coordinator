@@ -40,7 +40,7 @@ B11 was closed as is by owner decision (#65); the CLI does not initialize or syn
 
 - PR [#78](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/78) remains open with passing checks. Draft PR [#79](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/79) preserves the original work and passed workspace, hygiene, macOS, and Android CI at `82da9fa`.
 - Branch `codex/simplification-s0-s2` adds the diagnostic-based Clippy ratchet, carries forward the staged tests from `5aac461`, and compares generated Swift and Kotlin with `7ebd897`. Confirm the workflow results for that branch before accepting S0–S2. See the [review measurements](docs/SIMPLIFICATION_REVIEW_2026-12-06.md#s0s2-verification-follow-up-2026-12-07).
-- Explicit owner approval is pending for S3 and S7. S4 can proceed on a separate branch. Keep 58 memory and folder scenarios per route, 49 applicable GitHub scenarios, and all nine documented exclusions. S5 depends on S3/S4 acceptance and needs independent Opus review before merge, then S6 follows.
+- Explicit owner approval is pending for S3 and S7. Branch `codex/simplification-s4` shares fixture and assertion code across routes. Confirm 58 memory and folder scenarios per route, 49 GitHub scenarios, and all nine documented exclusions in the supported CI matrix. Review the independent GitHub wire, local installation and checkpoint fault checks before accepting S4. S5 depends on S3/S4 acceptance and needs independent Opus review before merge, then S6 follows.
 - Run physical and live-provider acceptance against the final candidate. Follow the [release acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md).
 
 ## Phase A evidence

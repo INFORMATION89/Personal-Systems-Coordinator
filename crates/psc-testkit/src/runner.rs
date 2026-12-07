@@ -18,12 +18,12 @@ use psc_core::sync::{
     content_hash,
 };
 use psc_core::workspace::{self, AppProfile};
-use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, Snapshot, StateStore};
+use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, StateStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use time::{OffsetDateTime, SignedDuration, UtcOffset, format_description::well_known::Rfc3339};
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
-use crate::model::{InitialDevice, Operation, SettingsOverrides};
+use crate::model::{DeviceOutcome, Operation, SettingsOverrides, equal, invalid, object};
 use crate::{FakeClock, Scenario, ScenarioEnvironment};
 
 #[cfg(all(
@@ -288,8 +288,7 @@ fn replay(
         };
     let temp = tempfile::tempdir()?;
     let mut devices = BTreeMap::new();
-    for (slot, (name, initial)) in scenario.initial_state.devices.iter().enumerate() {
-        let initial: InitialDevice = serde_json::from_value(initial.clone())?;
+    for (slot, (name, initial)) in scenario.devices()?.into_iter().enumerate() {
         let database = temp.path().join(slot.to_string());
         let mut store = StateStore::open(&database, scope(&workspace_id), &initial.device_id)
             .map_err(io::Error::other)?;
@@ -325,7 +324,7 @@ fn replay(
             })
             .map_err(io::Error::other)?;
         devices.insert(
-            name.as_str(),
+            name,
             Device {
                 files: FixtureLocal {
                     files: initial
@@ -423,17 +422,7 @@ fn replay(
                 remote.write_external(&path, content.into_bytes())?;
             }
             Operation::AdvanceClock { seconds, days } => {
-                let duration = match (seconds, days) {
-                    (Some(seconds), None) => SignedDuration::seconds(seconds),
-                    (None, Some(days)) => SignedDuration::seconds(
-                        days.checked_mul(86_400)
-                            .ok_or_else(|| invalid("fake clock overflowed"))?,
-                    ),
-                    _ => return Err(invalid("invalid clock advance")),
-                };
-                clock
-                    .advance(duration)
-                    .ok_or_else(|| invalid("fake clock overflowed"))?;
+                clock.advance_step(seconds, days)?;
             }
             Operation::Sync { device, .. } => {
                 let device = devices
@@ -596,7 +585,7 @@ async fn sync_once(
 
 fn assert_outcomes(
     scenario: &Scenario,
-    devices: &mut BTreeMap<&str, Device>,
+    devices: &mut BTreeMap<String, Device>,
     remote: &mut impl ReplayStorage,
 ) -> io::Result<()> {
     for (field, expected) in &scenario.expected {
@@ -614,7 +603,15 @@ fn assert_outcomes(
                     let device = devices
                         .get_mut(name.as_str())
                         .ok_or_else(|| invalid("unknown expected device"))?;
-                    assert_device(device, expected, remote)?;
+                    DeviceOutcome {
+                        files: &device.files.files,
+                        store: &mut device.store,
+                        status: &device.status,
+                        error: &device.last_error,
+                    }
+                    .check(object(expected)?, |path, revision| {
+                        remote.fixture_revision(path, revision)
+                    })?;
                 }
             }
             "remote_metadata" => {
@@ -681,74 +678,6 @@ fn assert_outcomes(
     Ok(())
 }
 
-fn assert_device(
-    device: &mut Device,
-    expected: &Value,
-    remote: &impl ReplayStorage,
-) -> io::Result<()> {
-    let Snapshot {
-        bases, checkpoint, ..
-    } = device.store.snapshot().map_err(io::Error::other)?;
-    for (field, expected) in object(expected)? {
-        let actual = match field.as_str() {
-            "checkpoint" => json!(checkpoint),
-            "last_report" => {
-                let report = serde_json::to_value(device.status.last_report())?;
-                for (name, expected) in object(expected)? {
-                    equal(name, expected, &report[name])?;
-                }
-                continue;
-            }
-            "last_error" => device.last_error.clone(),
-            "conflicts" => {
-                let paths = device
-                    .store
-                    .try_sync()
-                    .and_then(|session| session.list_conflicts())
-                    .map_err(io::Error::other)?
-                    .into_iter()
-                    .map(|entry| entry.copy_path)
-                    .collect::<Vec<_>>();
-                json!(paths)
-            }
-            "base_state" => json!(
-                bases
-                    .iter()
-                    .map(|(path, base)| (
-                        path,
-                        json!({
-                            "content_hash": base.content_hash,
-                            "revision": base.revision
-                        })
-                    ))
-                    .collect::<BTreeMap<_, _>>()
-            ),
-            "local_files" => json!(
-                device
-                    .files
-                    .files
-                    .iter()
-                    .map(|(path, bytes)| Ok((path, text(bytes)?)))
-                    .collect::<io::Result<BTreeMap<_, _>>>()?
-            ),
-            _ => return Err(invalid(format!("unsupported device assertion: {field}"))),
-        };
-        if field == "base_state" && !remote.has_cursor() {
-            let mut expected = object(expected)?.clone();
-            for (path, base) in &mut expected {
-                let revision = base["revision"]
-                    .as_str()
-                    .ok_or_else(|| invalid("invalid fixture revision"))?;
-                base["revision"] = json!(remote.fixture_revision(path, revision));
-            }
-            equal(field, &json!(expected), &actual)?;
-        } else {
-            equal(field, expected, &actual)?;
-        }
-    }
-    Ok(())
-}
-
 fn complete<T>(future: impl Future<Output = T>) -> io::Result<T> {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(result) => Ok(result),
@@ -756,23 +685,6 @@ fn complete<T>(future: impl Future<Output = T>) -> io::Result<T> {
     }
 }
 
-fn object(value: &Value) -> io::Result<&serde_json::Map<String, Value>> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid("expected a fixture object"))
-}
-
 fn text(bytes: &[u8]) -> io::Result<&str> {
     std::str::from_utf8(bytes).map_err(io::Error::other)
-}
-
-fn equal(field: &str, expected: &Value, actual: &Value) -> io::Result<()> {
-    if expected != actual {
-        return Err(invalid(format!("{field} did not match the fixture")));
-    }
-    Ok(())
-}
-
-fn invalid(message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, message.into())
 }

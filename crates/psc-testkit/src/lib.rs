@@ -9,7 +9,7 @@ pub mod model;
 #[cfg(unix)]
 mod runner;
 
-pub use fixtures::{InitialState, Scenario, load_scenarios};
+pub use fixtures::{FixtureFile, InitialState, Scenario, load_scenarios};
 
 use std::io;
 
@@ -33,6 +33,19 @@ impl FakeClock {
     /// Get the current scenario time.
     pub fn now(&self) -> OffsetDateTime {
         self.now
+    }
+
+    /// Apply a fixture clock step, which must specify exactly one unit.
+    pub fn advance_step(&mut self, seconds: Option<i64>, days: Option<i64>) -> io::Result<()> {
+        let seconds = match (seconds, days) {
+            (Some(seconds), None) => Some(seconds),
+            (None, Some(days)) => days.checked_mul(86_400),
+            _ => return Err(io::Error::other("invalid clock advance")),
+        };
+        seconds
+            .and_then(|seconds| self.advance(SignedDuration::seconds(seconds)))
+            .map(|_| ())
+            .ok_or_else(|| io::Error::other("fake clock overflowed"))
     }
 
     /// Advance by the specified duration. On overflow, keep the prior time.

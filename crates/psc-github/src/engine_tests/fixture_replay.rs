@@ -1,10 +1,11 @@
 //! Run the shared three-way comparison fixtures through the GitHub wire adapter.
 
+use psc_adapter::memory::{Action, FaultKind, FaultRule};
 use serde::Deserialize;
-use time::{SignedDuration, format_description::well_known::Rfc3339};
 
 use psc_state::{BaseEntry, PathChange};
-use psc_testkit::model::{FixtureBase, InitialDevice, Operation, SettingsOverrides};
+use psc_testkit::model::{DeviceOutcome, InitialDevice, Operation, SettingsOverrides};
+use psc_testkit::{InitialState, Scenario, load_scenarios};
 
 use super::*;
 
@@ -21,27 +22,6 @@ fn replay_config() -> AdapterConfig<'static> {
     }
 }
 
-#[derive(Deserialize)]
-struct Fixture {
-    id: String,
-    #[serde(default)]
-    config_overrides: SettingsOverrides,
-    initial_state: Initial,
-    operations: Vec<Operation>,
-    expected: Expected,
-}
-
-#[derive(Deserialize)]
-struct Fault {
-    on_action: String,
-    fault: String,
-    occurrence: Option<u32>,
-    path: Option<String>,
-    http_status: Option<u16>,
-    retry_after_seconds: Option<u64>,
-    concurrent_content: Option<String>,
-}
-
 enum WireBoundary {
     Listing,
     Publication,
@@ -50,7 +30,7 @@ enum WireBoundary {
 
 pub(super) struct WireFault {
     boundary: WireBoundary,
-    remaining: u32,
+    remaining: u64,
     error: RepositoryError,
 }
 
@@ -92,29 +72,31 @@ impl WireFault {
 }
 
 pub(super) enum InstallOutcome {
-    Guard(Option<String>),
+    Guard(Option<Vec<u8>>),
     Interrupted,
 }
 
 pub(super) struct InstallFault {
     path: Option<String>,
-    remaining: u32,
+    remaining: u64,
     outcome: InstallOutcome,
 }
 
 impl InstallFault {
-    fn from_fixture(fault: &Fault) -> Option<Self> {
-        if fault.on_action != "replace_local" {
+    fn from_fixture(fault: &FaultRule) -> Option<Self> {
+        if fault.action != Action::ReplaceLocal {
             return None;
         }
-        let outcome = match fault.fault.as_str() {
-            "precondition_failed" => InstallOutcome::Guard(fault.concurrent_content.clone()),
-            "crash_process" => InstallOutcome::Interrupted,
-            _ => return None,
+        let outcome = if let FaultKind::PreconditionFailed { concurrent_content } = &fault.kind {
+            InstallOutcome::Guard(concurrent_content.clone())
+        } else if fault.kind == FaultKind::CrashProcess {
+            InstallOutcome::Interrupted
+        } else {
+            return None;
         };
         Some(Self {
             path: fault.path.clone(),
-            remaining: fault.occurrence.unwrap_or(1),
+            remaining: fault.occurrence.get(),
             outcome,
         })
     }
@@ -132,14 +114,14 @@ impl InstallFault {
 
 #[derive(Default)]
 struct FaultPlan {
-    checkpoint: Option<u32>,
+    checkpoint: Option<u64>,
     cancel_upload: bool,
     wire: Option<WireFault>,
     local: Vec<InstallFault>,
 }
 
 impl FaultPlan {
-    fn from_fixture(faults: &[Fault]) -> Option<Self> {
+    fn from_fixture(faults: &[FaultRule]) -> Option<Self> {
         if let Some(local) = faults
             .iter()
             .map(InstallFault::from_fixture)
@@ -157,10 +139,10 @@ impl FaultPlan {
                 None
             };
         };
-        let count = fault.occurrence.unwrap_or(1);
+        let count = fault.occurrence.get();
         let mut plan = Self::default();
         if let Some(path) = &fault.path {
-            if fault.on_action != "put" || fault.fault != "crash_process" {
+            if fault.action != Action::Put || fault.kind != FaultKind::CrashProcess {
                 return None;
             }
             plan.wire = Some(WireFault {
@@ -170,29 +152,40 @@ impl FaultPlan {
             });
             return Some(plan);
         }
-        let (boundary, error) = match (fault.on_action.as_str(), fault.fault.as_str()) {
-            ("checkpoint", "crash_process") => {
+        let (boundary, error) = match (fault.action, &fault.kind) {
+            (Action::Checkpoint, FaultKind::CrashProcess) => {
                 plan.checkpoint = Some(count);
                 return Some(plan);
             }
-            ("put", "cancel_token") if count == 1 => {
+            (Action::Put, FaultKind::CancelToken) if count == 1 => {
                 plan.cancel_upload = true;
                 return Some(plan);
             }
-            ("list", "auth_expired") => (WireBoundary::Listing, RepositoryError::Http(401)),
-            ("list", "offline") => (
+            (Action::List, FaultKind::AuthExpired) => {
+                (WireBoundary::Listing, RepositoryError::Http(401))
+            }
+            (Action::List, FaultKind::Offline) => (
                 WireBoundary::Listing,
                 RepositoryError::Transport(HttpError::Offline),
             ),
-            ("put", "permission_denied") => (WireBoundary::Publication, RepositoryError::Http(403)),
-            ("put", "quota_exceeded") => (WireBoundary::Publication, RepositoryError::Http(507)),
-            ("put", "provider_5xx") => (
+            (Action::Put, FaultKind::PermissionDenied) => {
+                (WireBoundary::Publication, RepositoryError::Http(403))
+            }
+            (Action::Put, FaultKind::QuotaExceeded) => {
+                (WireBoundary::Publication, RepositoryError::Http(507))
+            }
+            (Action::Put, FaultKind::Provider5xx { http_status }) => (
                 WireBoundary::Publication,
-                RepositoryError::Http(fault.http_status.unwrap_or(503)),
+                RepositoryError::Http(http_status.unwrap_or(503)),
             ),
-            ("put", "rate_limited") => {
+            (
+                Action::Put,
+                FaultKind::RateLimited {
+                    retry_after_seconds,
+                },
+            ) => {
                 let mut headers = HeaderMap::new();
-                if let Some(seconds) = fault.retry_after_seconds {
+                if let Some(seconds) = retry_after_seconds {
                     let value = HeaderValue::from_str(&seconds.to_string()).ok()?;
                     headers.insert(header::RETRY_AFTER, value);
                 }
@@ -213,27 +206,10 @@ impl FaultPlan {
 }
 
 #[derive(Deserialize)]
-struct Initial {
-    clock: String,
-    remote_files: BTreeMap<String, RemoteFile>,
-    devices: BTreeMap<String, InitialDevice>,
-    #[serde(default)]
-    tombstones: Vec<Value>,
-    #[serde(default)]
-    remote_metadata: BTreeMap<String, Value>,
-}
-
-#[derive(Deserialize)]
-struct RemoteFile {
-    content: String,
-    revision: String,
-}
-
-#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Expected {
     remote_files: BTreeMap<String, ExpectedFile>,
-    devices: BTreeMap<String, ExpectedDevice>,
+    devices: BTreeMap<String, serde_json::Map<String, Value>>,
     #[serde(default)]
     adapter_action_counts: BTreeMap<String, u32>,
     #[serde(default)]
@@ -246,17 +222,6 @@ struct Expected {
 #[derive(Deserialize)]
 struct ExpectedFile {
     content: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ExpectedDevice {
-    local_files: BTreeMap<String, String>,
-    last_error: Option<String>,
-    conflicts: Option<Vec<String>>,
-    base_state: Option<BTreeMap<String, FixtureBase>>,
-    checkpoint: Option<String>,
-    last_report: Option<BTreeMap<String, Value>>,
 }
 
 struct Device {
@@ -284,7 +249,7 @@ fn write_file(root: &Path, path: &str, bytes: &[u8]) -> io::Result<()> {
     fs::write(destination, bytes)
 }
 
-fn translate_revision(initial: &Initial, path: &str, revision: &str) -> String {
+fn translate_revision(initial: &InitialState, path: &str, revision: &str) -> String {
     initial
         .remote_files
         .get(path)
@@ -293,12 +258,13 @@ fn translate_revision(initial: &Initial, path: &str, revision: &str) -> String {
 }
 
 fn connect_all(
-    fixture: &Fixture,
+    fixture: &InitialState,
+    initial_devices: &BTreeMap<String, InitialDevice>,
     root: &Path,
     settings: &Settings,
 ) -> Result<BTreeMap<String, Device>, Box<dyn std::error::Error>> {
     let mut devices = BTreeMap::new();
-    for (name, initial) in &fixture.initial_state.devices {
+    for (name, initial) in initial_devices {
         if !component(name) {
             return Err(io::Error::other("invalid fixture device name").into());
         }
@@ -312,7 +278,7 @@ fn connect_all(
         let mut state = StateStore::open(
             &database,
             Scope {
-                workspace_id: workspace_id(&fixture.initial_state),
+                workspace_id: workspace_id(fixture),
                 app_id: APP_ID,
             },
             &initial.device_id,
@@ -334,11 +300,7 @@ fn connect_all(
                         path: path.clone(),
                         entry: BaseEntry {
                             content_hash: base.content_hash.clone(),
-                            revision: translate_revision(
-                                &fixture.initial_state,
-                                path,
-                                &base.revision,
-                            ),
+                            revision: translate_revision(fixture, path, &base.revision),
                         },
                     })
                     .collect(),
@@ -362,7 +324,7 @@ fn connect_all(
     Ok(devices)
 }
 
-fn workspace_id(initial: &Initial) -> &str {
+fn workspace_id(initial: &InitialState) -> &str {
     initial
         .remote_metadata
         .get(METADATA)
@@ -370,7 +332,7 @@ fn workspace_id(initial: &Initial) -> &str {
         .unwrap_or(WORKSPACE)
 }
 
-fn initial_network(initial: &Initial) -> Result<Recorded, Box<dyn std::error::Error>> {
+fn initial_network(initial: &InitialState) -> Result<Recorded, Box<dyn std::error::Error>> {
     let mut files = BTreeMap::from([(METADATA.into(), MARKER.to_vec())]);
     files.extend(
         initial
@@ -411,11 +373,22 @@ fn sync_error(status: &SyncStatus) -> Result<Option<String>, serde_json::Error> 
         .map(str::to_owned))
 }
 
-async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn std::error::Error>> {
-    let settings = fixture.config_overrides.apply();
-    let mut now = OffsetDateTime::parse(&fixture.initial_state.clock, &Rfc3339)?;
+async fn replay(
+    fixture: &Scenario,
+    mut faults: FaultPlan,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let overrides: SettingsOverrides =
+        serde_json::from_value(Value::Object(fixture.config_overrides.clone()))?;
+    let settings = overrides.apply();
+    let mut clock = fixture.clock()?;
     let root = tempfile::tempdir()?;
-    let mut devices = connect_all(&fixture, root.path(), &settings)?;
+    let initial_devices = fixture.devices()?;
+    let mut devices = connect_all(
+        &fixture.initial_state,
+        &initial_devices,
+        root.path(),
+        &settings,
+    )?;
     let repository = selected_with(10, 500_000)?;
     let network = initial_network(&fixture.initial_state)?;
     network
@@ -427,7 +400,8 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
     let mut uploads = 0;
     let mut moves = 0;
     for step in &fixture.operations {
-        let name = match step {
+        let step: Operation = serde_json::from_value(step.clone())?;
+        let name = match &step {
             Operation::Sync { device, .. }
             | Operation::LocalWrite { device, .. }
             | Operation::LocalDelete { device, .. }
@@ -447,26 +421,16 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
                 continue;
             }
             Operation::AdvanceClock { days, seconds } => {
-                let delta = match (days, seconds) {
-                    (Some(days), None) => SignedDuration::seconds(
-                        days.checked_mul(86_400)
-                            .ok_or_else(|| io::Error::other("clock overflow"))?,
-                    ),
-                    (None, Some(seconds)) => SignedDuration::seconds(*seconds),
-                    _ => return Err(io::Error::other("invalid clock advance").into()),
-                };
-                now = now
-                    .checked_add(delta)
-                    .ok_or_else(|| io::Error::other("clock overflow"))?;
+                clock.advance_step(*seconds, *days)?;
                 continue;
             }
         };
         let device = devices
             .get_mut(name)
             .ok_or_else(|| io::Error::other("unknown fixture device"))?;
-        match step {
+        match &step {
             Operation::Sync { expect_error, .. } => {
-                let initial = &fixture.initial_state.devices[name];
+                let initial = &initial_devices[name];
                 let profile = AppProfile {
                     display_name: APP,
                     folder: APP,
@@ -497,7 +461,7 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
                 let options = SyncOptions {
                     device: ConflictContext {
                         device_label: &initial.label,
-                        now,
+                        now: clock.now(),
                     },
                     app: &profile,
                     cancel: &device.cancel,
@@ -665,18 +629,18 @@ async fn replay(fixture: Fixture, mut faults: FaultPlan) -> Result<(), Box<dyn s
     );
     drop(remote);
 
-    assert_outcomes(&fixture, &settings, &mut devices, &network, uploads, moves)
+    assert_outcomes(fixture, &settings, &mut devices, &network, uploads, moves)
 }
 
 fn assert_outcomes(
-    fixture: &Fixture,
+    fixture: &Scenario,
     settings: &Settings,
     devices: &mut BTreeMap<String, Device>,
     network: &Recorded,
     uploads: u64,
     moves: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let expected = &fixture.expected;
+    let expected: Expected = serde_json::from_value(Value::Object(fixture.expected.clone()))?;
     assert!(expected.invariants.iter().all(|invariant| {
         matches!(
             invariant.as_str(),
@@ -753,58 +717,21 @@ fn assert_outcomes(
             .into_keys()
             .map(|path| Ok((path.clone(), fs::read(device.content.join(path))?)))
             .collect::<io::Result<BTreeMap<_, _>>>()?;
-        let files = expected
-            .local_files
-            .iter()
-            .map(|(path, bytes)| (path.clone(), bytes.as_bytes().to_vec()))
-            .collect();
-        assert_eq!(actual, files, "{}: {name} local files", fixture.id);
-        assert_eq!(device.error, expected.last_error, "{}: {name}", fixture.id);
-
-        if let Some(checkpoint) = &expected.checkpoint {
-            assert_eq!(
-                device.state.snapshot()?.checkpoint.as_ref(),
-                Some(checkpoint),
-                "{}: {name} checkpoint",
-                fixture.id
-            );
+        if !expected.contains_key("local_files") {
+            return Err(io::Error::other("missing expected local files").into());
         }
-        if let Some(fields) = &expected.last_report {
-            let report = serde_json::to_value(device.status.last_report())?;
-            for (name, value) in fields {
-                assert_eq!(&report[name], value, "{}: {name} report field", fixture.id);
-            }
+        if !expected.contains_key("last_error") {
+            assert!(device.error.is_none(), "{}: {name}", fixture.id);
         }
-        if let Some(copies) = &expected.conflicts {
-            let actual: Vec<_> = device
-                .state
-                .try_sync()?
-                .list_conflicts()?
-                .into_iter()
-                .map(|entry| entry.copy_path)
-                .collect();
-            assert_eq!(&actual, copies, "{}: {name} conflicts", fixture.id);
+        DeviceOutcome {
+            files: &actual,
+            store: &mut device.state,
+            status: &device.status,
+            error: &serde_json::json!(device.error),
         }
-        if let Some(bases) = &expected.base_state {
-            let actual = device.state.snapshot()?.bases;
-            let expected = bases
-                .iter()
-                .map(|(path, base)| {
-                    (
-                        path.clone(),
-                        BaseEntry {
-                            content_hash: base.content_hash.clone(),
-                            revision: translate_revision(
-                                &fixture.initial_state,
-                                path,
-                                &base.revision,
-                            ),
-                        },
-                    )
-                })
-                .collect();
-            assert_eq!(actual, expected, "{}: {name} common bases", fixture.id);
-        }
+        .check(expected, |path, revision| {
+            translate_revision(&fixture.initial_state, path, revision)
+        })?;
     }
     Ok(())
 }
@@ -813,34 +740,18 @@ fn assert_outcomes(
 async fn replays_shared_scenarios_through_the_github_adapter()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-    let mut paths = fs::read_dir(directory)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<io::Result<Vec<_>>>()?;
-    paths.sort();
     let mut ordinary = 0;
     let mut injected = 0;
     let mut skipped: Vec<String> = Vec::new();
-    for path in paths {
-        if path.extension().is_none_or(|extension| extension != "json") {
-            continue;
-        }
-        let source = fs::read(path)?;
-        let envelope: Value = serde_json::from_slice(&source)?;
-        let faults: Vec<Fault> = envelope
-            .get("faults")
-            .cloned()
-            .map(serde_json::from_value)
-            .transpose()?
-            .unwrap_or_default();
-        let id = envelope["id"].as_str().unwrap_or("unknown fixture");
+    for fixture in load_scenarios(&directory)? {
+        let faults = fixture.fault_rules();
         let Some(plan) = FaultPlan::from_fixture(&faults) else {
-            skipped.push(id.to_owned());
+            skipped.push(fixture.id);
             continue;
         };
-        let fixture = serde_json::from_slice(&source)?;
-        replay(fixture, plan)
+        replay(&fixture, plan)
             .await
-            .map_err(|error| io::Error::other(format!("{id}: {error}")))?;
+            .map_err(|error| io::Error::other(format!("{}: {error}", fixture.id)))?;
         if faults.is_empty() {
             ordinary += 1;
         } else {
