@@ -1,6 +1,6 @@
 # Decision Register
 
-**Last updated:** 2026-12-01
+**Last updated:** 2026-12-07
 
 This register separates the direction already agreed in product discussions from technical questions that remain open. A research finding is not automatically a decision.
 
@@ -28,7 +28,11 @@ This register separates the direction already agreed in product discussions from
 | Design Freeze | The owner accepted the Phase A design, experiment evidence, specifications and offline scenarios after the R1 safeguards merged in PR #19. Phase B begins with B0. | Owner approved (2026-11-30) |
 | AI usage | ChatGPT/Codex is the primary contributor for CI-verifiable coding and documentation during the owner's one-month ChatGPT Plus period (2026-11-29 to 2026-12-29); the plan is finite and is not assumed unlimited. Claude Code Sonnet reviews every ChatGPT PR and handles owner-device, credential, test-account, and live-provider work; Opus is reserved for security/design review or owner request. No AI-generated art (icons, mockups and suggestions allowed); structural choices are presented with pros and cons. | Agreed at owner request (2026-11-29) |
 | Provider registrations | One family-level registration per provider (Google Cloud project, Apple team, Entra app, Dropbox app, GitHub App), owned by the owner and registered as **Personal Systems Coordinator**. Google's shared workspace still depends on experiments E1/E2. | Agreed (2026-11-28) |
-| First release scope | GitHub and local-folder routes, on macOS and Android. WebDAV, Google Drive and Windows follow in version 1.1. At launch, self-hosting is the folder route (desktop); WebDAV restores self-hosting from phones in 1.1. | Agreed (2026-11-28) |
+| First release scope | GitHub and local-folder routes, on macOS and Android. WebDAV and Google Drive follow in version 1.1; broad Windows distribution remains deferred, but the minimal Windows alpha SDK is brought forward for Commonplace testing. At launch, self-hosting is the folder route (desktop); WebDAV restores self-hosting from phones in 1.1. | Agreed (2026-11-28) |
+| Product delivery | Private alpha SDK, minimal real Commonplace integration before PSC 1.0, private beta, then stable release. Publication still needs explicit owner approval. | Owner approved 2026-12-07 |
+| Consumer platform order | Commonplace Windows first, Android immediately after; bring forward the minimum Windows PSC binding/secure host/package needed for real two-device alpha. Keep existing macOS support and final acceptance; macOS Commonplace follows. Full Windows public support is not claimed or authorized by the alpha alone. | Owner approved 2026-12-07 |
+| Refactoring and acceptance | Observable product behavior, safety, compatibility and maintainability determine acceptance; no mandatory line-count target or cosmetic function splitting. Preserve safety tests and original denied lints. | Owner approved 2026-12-07 |
+| Integration and tracking | Integrate reviewed changes frequently; one active PSC implementation PR plus at most one truly independent task. Issues are the actionable backlog; PRs record changes/evidence, task board is historical milestone index, handoff is short. | Owner approved 2026-12-07 |
 | Later providers | WebDAV and Google Drive are planned for v1.1. Drive remains subject to its safety checks. Dropbox, OneDrive, iCloud and other providers are deferred. | Agreed (2026-11-28) |
 | Minimum providers | Google Drive and GitHub are the accepted minimum, alongside the always-available user-selected folder. Further providers are ordered in research/PROVIDER_CANDIDATES.md for owner review. | Agreed minimum (2026-11-28) |
 | Self-hosting | Self-hosted storage (user-selected folder, WebDAV, later self-hosted Git) always remains available; no managed provider is ever the only option. | Agreed (2026-11-28) |

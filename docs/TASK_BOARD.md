@@ -1,5 +1,7 @@
 # Task Board
 
+**Delivery revision 2026-12-07:** this is the historical milestone/evidence index. Actionable work lives in [#85](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/85), [#86](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/86) and [#87](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/87); use the implementing PR for checks and status. Do not duplicate the live backlog here.
+
 **What this is:** the live list of who does what next. Agents read it to find their next task; the owner reads it to see progress. The steps themselves are defined in [Implementation plan](IMPLEMENTATION_PLAN.md); this board only tracks status.
 
 **How to use it**
@@ -17,7 +19,7 @@
 | A0 | Owner decisions D1–D7 | Owner | Done | — | — |
 | A0a | Guide for creating test resources | Historical | Done | — | #4 |
 | A0a-R | Review PR #4 | C | Done | — | #4 |
-| A0b | Create test Google project, two OAuth clients, test accounts, test GitHub App and test repository | Owner | **Ready** | — | — |
+| A0b | Create test Google project, two OAuth clients, test accounts, test GitHub App and test repository | Owner | In progress (resources reported created) | Owner reports existing test repository, GitHub App, Google account and dedicated GitHub account. A1/A4/A5 experiment evidence is on main; confirm any outstanding checklist items and local availability before live acceptance. Do not recreate resources or record identifiers. | #12–#15 |
 | A7 | Spec files: JSON Schemas, CONFIG, ERRORS, FIXTURES | C | Done | — | #5 |
 | A3 | WebDAV probe, run in CI against Nextcloud | C | Done | — | #8 |
 | A2 | Rust host-binding feasibility experiment (Swift, Kotlin, C#) | C | Done | — | #10 |
@@ -58,7 +60,8 @@
 | B18 | Public Rust API and UniFFI bindings | S (Codex, owner-authorized) | Done | Connections, guarded workspace initialization and sync, cancellation, budgets, callbacks, and structured reports have offline tests. Native hosts are implemented in B19/B20. Live validation remains under B14/B23. | #48 |
 | B19 | macOS Swift package, native host services and sample | S (Codex, owner-authorized) | Done | Mac host integration reached main in #51. Universal packaging and XCTest passed. Signed Keychain and live GitHub checks remain open. | #50, #51 |
 | B20 | Android AAR, native host services and sample | S (Codex, owner-authorized) | Done | The package and native sample merged in #52. The three tests passed on arm64 and x86_64 emulators. Physical phone acceptance remains open. | #52 |
-| B21 | Windows binding and package | S | Waiting | Version 1.1, after the first release | — |
+| B21-alpha | Minimal Windows binding, secure host and SDK package for Commonplace | S/C | Ready after reviewed baseline | Reuse A2 evidence, verify real Windows build, host and test GitHub | #85, #86 |
+| B21 | Broader Windows distribution | S | Waiting | 1.1 unless separately approved; alpha is not public support | — |
 | B23 | Two-device Commonplace-shaped acceptance | C (automated portion); Owner (device check) | Waiting | Automated folder convergence and [physical-device protocol](B23_ACCEPTANCE.md) are on main. Mac and Android phone acceptance through the dedicated GitHub repository remains open; depends on live authorization and test resources. | #52, #54 |
 | B24 | Process restart, bounded scale and version 1 upgrades | C (automated portion); Owner/S (device and provider checks) | In progress | [Recovery coverage](B24_RECOVERY_TESTS.md) includes host kills, a 512-file workload, migration with pending deletions and timed interruption stress (72 local trials reported in #59). #59 is on main. Physical phone and live GitHub measurements remain open. Folder timing report (#68) and environment-sized soak runs (#70) are on main; Linux soaks of 128 and 512 notes passed. | #55, #57, #58, #59, #68, #70 |
 
@@ -69,9 +72,14 @@
 | B26 | Release notes, dependency inventories and notices | C (preparation portion); Owner/S (final clearance) | In review | Release notes, inventories and checksummed CI review bundles are on main (#60). #61's notice tooling is on main (#63). The seven missing Rust crate texts are on main (#66). A Maven-evidence inventory of the Android JVM dependencies is on main (#69); the inventory now matches the Gradle report (45 components) and each bundle reports differences (#74); the `listenablefuture` license (inherited) and JNA's embedded libffi notice are recorded with checksums in the bundle (#76), leaving only the unstated libffi revision. Signed device evidence, provider approvals and publication remain open. | #56, #60, #61, #63, #66, #69, #74, #75, #76 |
 | B26-N | Carry reviewed Rust notice tooling from #61 to main | C | Done | Carries #61's notice tooling onto current main without duplicating #60. | #61, #63 |
 
-**Reconciled 2026-12-05:** #59 and #60 are merged into `main` (`8b8d67b`). #61 is merged into `codex/b26-review-bundles`, but its changes are not on `main`; the branch comparison shows notice tooling changes remain outstanding. All three PRs passed their pre-merge CI; the latest main run [47488890682](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47488890682) was in progress at reconciliation. Merged implementation is not final acceptance.
+| R2 | Independent security and privacy review | O (Opus) | Waiting | Review the selected candidate after live/device evidence is recorded, or start a preliminary review in parallel without closing R2. | — |
+| B25 | Fix R2 findings and re-check | S | Waiting | R2 findings; unresolved risk acceptance belongs to the owner. | — |
+| Release | Owner approves PSC 1.0 | Owner | Waiting | Applicable acceptance evidence, R2/B25, B26 and package/publication approval. | — |
 
-**Next work:** finish B11 and carry #61 forward as separate scoped tasks; then close applicable B14 coverage and efficiency gaps and run the live and physical-device protocols. Preserve the tier assignments and owner approval gates in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a. The plan's Google verification requirement in B26 needs owner clarification because Drive is deferred to 1.1; this board does not waive it.
+**Reconciled 2026-12-07:** main at `7ebd897` contains #77 and all independent implementation work through #76. [Rust workspace run 47577830402](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed on Ubuntu and macOS. Subsequent inspection found #78–#84 open and issues #85–#87 created. B11 was closed as is by the owner; #61 notice tooling was carried to main in #63. Merged implementation and prior experiments are not final acceptance.
+
+**Next work:** #85 — integrate #78–#84 in order; #83 passed automated checks, independent S5 safety review still needed; #84 passed Linux and native packages, macOS workspace cancelled. Review S6 for value rather than size and preserve regression coverage. No further speculative stacked refactors. #86 — first real Commonplace Windows/Android alpha; minimum Windows SDK before integration. #87 — physical-device/live provider, R2/B25, B26 and stable release. Google verification timing is unresolved. No merge or publication authorized by this documentation.
+
 
 ### App integration
 
