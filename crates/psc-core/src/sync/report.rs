@@ -64,7 +64,8 @@ pub struct SyncReport {
     pub conflicts: Vec<SyncConflict>,
     /// Files excluded because their types are unsupported.
     pub unsupported_files: Vec<String>,
-    /// Paths deferred because the workspace bytes are unavailable.
+    /// Paths deferred because the workspace bytes are unavailable, including unchanged
+    /// local files that vanished from the workspace without a deletion record.
     pub unavailable_files: Vec<String>,
     /// Unexpected files found in the workspace metadata folder.
     pub unexpected_metadata: Vec<String>,

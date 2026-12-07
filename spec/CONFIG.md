@@ -51,6 +51,7 @@ These values are supplied by the host application at startup (`ARCHITECTURE.md` 
 | Key | Type | Default | Unit | Reason |
 |---|---|---|---|---|
 | `tombstone_retention_days` | integer | `90` | days | Keeps deletion tombstones for 90 days; devices offline longer perform a safe full reconcile rather than applying unverified deletions (§5.4). |
+| `tombstone_overlap_seconds` | integer | `86400` | seconds (1 day) | A deletion record dated this far before this device last synced still applies. A cycle dates its deletions when it starts and publishes them later, and device clocks differ (R2-P-1). Not exposed to host apps. |
 | `mass_delete_percent_threshold` | integer | `25` | percent (`1..=100`) | Pauses sync with `confirmation_required` if a cycle would delete more than 25% of an app's files (§5.4). |
 | `mass_delete_count_threshold` | integer | `50` | files | Pauses sync with `confirmation_required` if a cycle would delete more than 50 files (§5.4). |
 | `max_file_size_bytes` | integer | `52428800` | bytes (50 MiB) | Default per-file ceiling where no lower route ceiling applies (§9.2). |

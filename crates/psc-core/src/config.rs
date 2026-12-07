@@ -108,6 +108,8 @@ pub struct Settings {
     pub ignored_names: Vec<String>,
     /// Days to keep deletion records.
     pub tombstone_retention_days: u32,
+    /// Seconds before this device's last sync within which a deletion record still applies.
+    pub tombstone_overlap_seconds: u64,
     /// Maximum percentage before a deletion batch requires confirmation.
     pub mass_delete_percent_threshold: u8,
     /// Maximum file count before a deletion batch requires confirmation.
@@ -161,6 +163,7 @@ impl Default for Settings {
             .map(String::from)
             .to_vec(),
             tombstone_retention_days: 90,
+            tombstone_overlap_seconds: 86_400,
             mass_delete_percent_threshold: 25,
             mass_delete_count_threshold: 50,
             max_file_size_bytes: 50 * 1024 * 1024,

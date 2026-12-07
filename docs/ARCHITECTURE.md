@@ -203,6 +203,7 @@ What "PSC can give the information needed to other apps" means in v1:
 | Deleted | Changed | **Keep the remote version.** An edit beats a deletion, so nothing is lost |
 | Changed | Deleted | **Keep and re-upload the local version** |
 
+- **Absent remotely without a deletion record:** an edited local file is uploaded again. An unchanged one is kept and listed in the report's unavailable files.
 - **Hashes are SHA-256** of the file's bytes, written as `sha256:<hex>`.
 - **No CRDTs and no last-write-wins.** Wall-clock time is never used to decide which version survives.
 - **No device-to-device messages.** Devices only see each other's changes through the storage.
