@@ -1,9 +1,18 @@
-# Continue PSC
+# Continue PSC — wrap-up before Commonplace
 
-Updated 2026-12-07. Read [AGENTS](AGENTS.md) and [decisions](docs/DECISIONS.md). Live backlog is in GitHub issues; use this short handoff only for resumption.
+Updated 2026-12-07. Owner approved product-first delivery and Windows/Android Commonplace alpha. Freeze optional PSC refactoring. Finish the existing integration stack and minimum Windows SDK, then make Commonplace the primary development focus. [Commonplace PR #7](https://github.com/INFORMATION89/Commonplace/pull/7) defines AL-1–AL-5. No stable release or publication approved.
 
-- [#85 — baseline/private alpha](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/85): main `7ebd897`; #78–#84 open. #83 passed checks, needs S5 independent review. #84 macOS workspace cancelled; review S6 for unnecessary fragmentation and finish required checks. No new stacked refactors. Integrate in order with owner approval, retain previous test evidence, reconcile revised docs when retargeting descendants.
-- [#86 — first Commonplace Windows/Android alpha](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/86): approved Windows first, Android immediately after. Bring forward minimum Windows C# SDK, secure credential host and native package; retain macOS SDK and acceptance. Coordinate [Commonplace PR #7](https://github.com/INFORMATION89/Commonplace/pull/7), AL-1–AL-5. Local notes work can proceed separately; real sync requires pinned tested packages.
-- [#87 — beta and stable acceptance](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/87): follow [acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md), existing test resources, B14/B19/B23/B24, R2/B25 and B26. Google verification timing remains unresolved. Owner approves merges and publication.
+## Next: resolve and integrate [#85](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/85)
 
-Historical evidence remains in task board, implementation plan, architecture, and PRs. No new local/device/provider checks performed for this planning change.
+1. #78: product-first plan plus forward-port of the existing #80 serde_json 1.0.157 security fix. Prior CI failed dependency policy for RUSTSEC-2026-0649 and RUSTSEC-2026-0650; reuse the updated lockfile entry and direct dependency versions from #80 without importing unrelated changes. Require fresh passing checks before merge; no advisory exceptions.
+2. #79 → #80 → #81 → #82: reconcile each against the newly merged predecessor, preserving the new roadmap and dependency fix. #80 retains individual warning checking and native API comparison; #81/#82 preserve replay coverage, settings and wire contracts. Review exact current diffs, require green checks, merge in order. Do not add another speculative stack.
+3. #83: all prior automated checks passed; independent Opus S5 review still required before merge, including guarded writes, staged deletion recovery, atomic GitHub commits and checkpoint durability.
+4. #84: prior Linux and native packaging passed; macOS workspace cancelled. Review S6 by actual maintainability and SDK benefit; keep useful CLI separation and safety tests, undo cosmetic function splitting where unjustified. Require passing checks and review. S7: preserve safety lint denials and regression coverage, restore sustainable strict linting; no arbitrary LOC target or blanket suppression. Do not block useful consumer work on cosmetic cleanup.
+5. B21-alpha: implement minimum C# binding, Windows secure credential/coordination host and pinned native package using A2 evidence; validate on actual Windows. Retain macOS SDK and existing acceptance gates. Produce matched prerelease packages and checksums; private distribution requires owner approval.
+
+## Then: real product validation
+
+- [#86](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/86): Windows first, Android immediately after; minimal local Markdown editor/list, safe autosave, opt-in GitHub, manual sync/status/conflicts. Local Commonplace implementation can proceed independently once its plan lands. Sync integration uses pinned verified SDK, synthetic notes and existing test resources, never real personal data initially.
+- [#87](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/87): physical Windows/Android consumer and Mac/Android sample acceptance, B14/B19/B23/B24, independent R2/B25, B26. Google verification timing unresolved; no waiver. See [acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md). Owner approves publication and stable API.
+
+Use issues for live backlog and PRs for evidence. Retain historical evidence in task board/plan and prior commits. No new providers, paid services, release, or scope change. At this writing the stack remains open; the forward-ported fix and this handoff are unverified until fresh CI. Do not mistake earlier green checks for verification of new heads.
