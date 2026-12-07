@@ -18,12 +18,14 @@ use psc_core::sync::{
     content_hash,
 };
 use psc_core::workspace::{self, AppProfile};
-use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, StateStore};
+use psc_state::{BaseEntry, IndexEntry, PathChange, Progress, Scope, Snapshot, StateStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
-use crate::model::{DeviceOutcome, Operation, SettingsOverrides, equal, invalid, object};
+use crate::model::{
+    DeviceOutcome, InitialDevice, Operation, SettingsOverrides, equal, invalid, object,
+};
 use crate::{FakeClock, Scenario, ScenarioEnvironment};
 
 #[cfg(all(
@@ -261,253 +263,346 @@ pub(crate) fn run(scenario: &Scenario, mut environment: ScenarioEnvironment) -> 
     )
 }
 
+struct Replay<'a, R> {
+    scenario: &'a Scenario,
+    remote: R,
+    clock: FakeClock,
+    settings: &'a Settings,
+    workspace_id: String,
+    devices: BTreeMap<String, Device>,
+}
+
 fn replay(
     scenario: &Scenario,
     mut remote: impl ReplayStorage,
-    mut clock: FakeClock,
+    clock: FakeClock,
     settings: &Settings,
 ) -> io::Result<()> {
-    let marker_path = format!("{}/workspace.json", settings.psc_metadata_dir_name);
-    let workspace_id =
-        if let Some(marker) = scenario.initial_state.remote_metadata.get(&marker_path) {
-            marker
-                .get("workspace_id")
-                .and_then(Value::as_str)
-                .unwrap_or(WORKSPACE_ID)
-                .to_owned()
-        } else {
-            complete(workspace::open_workspace(
-                &mut remote,
-                settings,
-                WORKSPACE_ID,
-                APP_ID,
-                clock.now(),
-            ))?
-            .map_err(|error| invalid(format!("workspace setup failed: {error:?}")))?
-            .workspace_id
-        };
+    let workspace_id = workspace_id(scenario, &mut remote, &clock, settings)?;
     let temp = tempfile::tempdir()?;
     let mut devices = BTreeMap::new();
     for (slot, (name, initial)) in scenario.devices()?.into_iter().enumerate() {
         let database = temp.path().join(slot.to_string());
-        let mut store = StateStore::open(&database, scope(&workspace_id), &initial.device_id)
-            .map_err(io::Error::other)?;
-        store
-            .try_sync()
-            .and_then(|mut session| {
-                if let Some(route) = &initial.bound_route {
-                    session.bind_route(route)?;
-                }
-                session.commit_progress(&Progress {
-                    index: initial
-                        .local_files
-                        .iter()
-                        .map(|(path, content)| PathChange::Set {
-                            path: path.clone(),
-                            entry: index_entry(content.as_bytes()),
-                        })
-                        .collect(),
-                    bases: initial
-                        .base_state
-                        .into_iter()
-                        .map(|(path, base)| PathChange::Set {
-                            entry: BaseEntry {
-                                content_hash: base.content_hash,
-                                revision: remote.fixture_revision(&path, &base.revision),
-                            },
-                            path,
-                        })
-                        .collect(),
-                    checkpoint: initial.checkpoint,
-                    last_sync_at: initial.last_sync_at,
-                })
-            })
-            .map_err(io::Error::other)?;
-        devices.insert(
-            name,
-            Device {
-                files: FixtureLocal {
-                    files: initial
-                        .local_files
-                        .into_iter()
-                        .map(|(path, text)| (path, text.into_bytes()))
-                        .collect(),
-                    faults: MemoryAdapter::new(BTreeMap::new(), scenario.local_install_faults()),
-                    staged_removals: BTreeMap::new(),
-                },
-                store,
-                database,
-                label: initial.label,
-                platform: initial.platform,
-                last_error: Value::Null,
-                failed_sync: false,
-                status: SyncStatus::default(),
-                cancel: CancellationToken::default(),
-                events: Vec::new(),
-            },
-        );
+        let device = seeded_device(initial, database, &workspace_id, scenario, &remote)?;
+        devices.insert(name, device);
     }
+    let mut replay = Replay {
+        scenario,
+        remote,
+        clock,
+        settings,
+        workspace_id,
+        devices,
+    };
     for operation in &scenario.operations {
+        replay.apply(operation)?;
+    }
+    assert_outcomes(scenario, &mut replay.devices, &mut replay.remote)
+}
+
+/// Reuses the seeded marker's identity, or creates the workspace.
+fn workspace_id(
+    scenario: &Scenario,
+    remote: &mut impl ReplayStorage,
+    clock: &FakeClock,
+    settings: &Settings,
+) -> io::Result<String> {
+    let marker_path = format!("{}/workspace.json", settings.psc_metadata_dir_name);
+    if let Some(marker) = scenario.initial_state.remote_metadata.get(&marker_path) {
+        return Ok(marker
+            .get("workspace_id")
+            .and_then(Value::as_str)
+            .unwrap_or(WORKSPACE_ID)
+            .to_owned());
+    }
+    let opened = complete(workspace::open_workspace(
+        remote,
+        settings,
+        WORKSPACE_ID,
+        APP_ID,
+        clock.now(),
+    ))?
+    .map_err(|error| invalid(format!("workspace setup failed: {error:?}")))?;
+    Ok(opened.workspace_id)
+}
+
+fn seeded_device(
+    initial: InitialDevice,
+    database: PathBuf,
+    workspace_id: &str,
+    scenario: &Scenario,
+    remote: &impl ReplayStorage,
+) -> io::Result<Device> {
+    let mut store = StateStore::open(&database, scope(workspace_id), &initial.device_id)
+        .map_err(io::Error::other)?;
+    let progress = Progress {
+        index: initial
+            .local_files
+            .iter()
+            .map(|(path, content)| PathChange::Set {
+                path: path.clone(),
+                entry: index_entry(content.as_bytes()),
+            })
+            .collect(),
+        bases: initial
+            .base_state
+            .into_iter()
+            .map(|(path, base)| PathChange::Set {
+                entry: BaseEntry {
+                    content_hash: base.content_hash,
+                    revision: remote.fixture_revision(&path, &base.revision),
+                },
+                path,
+            })
+            .collect(),
+        checkpoint: initial.checkpoint,
+        last_sync_at: initial.last_sync_at,
+    };
+    store
+        .try_sync()
+        .and_then(|mut session| {
+            if let Some(route) = &initial.bound_route {
+                session.bind_route(route)?;
+            }
+            session.commit_progress(&progress)
+        })
+        .map_err(io::Error::other)?;
+    let files = FixtureLocal {
+        files: initial
+            .local_files
+            .into_iter()
+            .map(|(path, text)| (path, text.into_bytes()))
+            .collect(),
+        faults: MemoryAdapter::new(BTreeMap::new(), scenario.local_install_faults()),
+        staged_removals: BTreeMap::new(),
+    };
+    Ok(Device::new(files, store, database).named(initial.label, initial.platform))
+}
+
+impl Device {
+    fn new(files: FixtureLocal, store: StateStore, database: PathBuf) -> Self {
+        Self {
+            files,
+            store,
+            database,
+            label: String::new(),
+            platform: String::new(),
+            last_error: Value::Null,
+            failed_sync: false,
+            status: SyncStatus::default(),
+            cancel: CancellationToken::default(),
+            events: Vec::new(),
+        }
+    }
+
+    fn named(self, label: String, platform: String) -> Self {
+        Self {
+            label,
+            platform,
+            ..self
+        }
+    }
+
+    fn snapshot(&mut self) -> io::Result<Snapshot> {
+        self.store.snapshot().map_err(io::Error::other)
+    }
+
+    fn rename(&mut self, from_path: &str, to_path: String) -> io::Result<()> {
+        if self.files.files.contains_key(&to_path) {
+            return Err(invalid("fixture rename destination exists"));
+        }
+        let bytes = self
+            .files
+            .files
+            .remove(from_path)
+            .ok_or_else(|| invalid("fixture rename source missing"))?;
+        self.files.files.insert(to_path, bytes);
+        Ok(())
+    }
+
+    fn connect(&mut self, route: &str, operation: &Value) -> io::Result<()> {
+        let result = self
+            .store
+            .try_sync()
+            .and_then(|mut session| session.bind_route(route));
+        self.last_error = match result {
+            Ok(()) => Value::Null,
+            Err(error) => error_code(&SyncError::from(error))?,
+        };
+        if let Some(expected) = operation.get("expect_error") {
+            equal("connect result", expected, &self.last_error)?;
+        }
+        Ok(())
+    }
+
+    fn confirm_pending_deletions(&mut self) -> io::Result<()> {
+        self.store
+            .try_sync()
+            .and_then(|mut session| session.confirm_pending_deletions())
+            .map_err(io::Error::other)
+    }
+}
+
+fn error_code(error: &SyncError) -> io::Result<Value> {
+    Ok(serde_json::to_value(PscError::from(error))?["code"].clone())
+}
+
+fn device_mut<'a>(
+    devices: &'a mut BTreeMap<String, Device>,
+    name: &str,
+) -> io::Result<&'a mut Device> {
+    devices
+        .get_mut(name)
+        .ok_or_else(|| invalid("unknown device"))
+}
+
+impl<R: ReplayStorage> Replay<'_, R> {
+    fn apply(&mut self, operation: &Value) -> io::Result<()> {
+        let devices = &mut self.devices;
         match serde_json::from_value(operation.clone())? {
             Operation::LocalWrite {
                 device,
                 path,
                 content,
             } => {
-                let device = devices
-                    .get_mut(device.as_str())
-                    .ok_or_else(|| invalid("unknown device"))?;
-                device.files.files.insert(path, content.into_bytes());
+                let files = &mut device_mut(devices, &device)?.files.files;
+                files.insert(path, content.into_bytes());
             }
             Operation::LocalDelete { device, path } => {
-                let device = devices
-                    .get_mut(device.as_str())
-                    .ok_or_else(|| invalid("unknown device"))?;
-                device.files.files.remove(&path);
+                device_mut(devices, &device)?.files.files.remove(&path);
             }
             Operation::LocalRename {
                 device,
                 from_path,
                 to_path,
-            } => {
-                let device = devices
-                    .get_mut(device.as_str())
-                    .ok_or_else(|| invalid("unknown device"))?;
-                if device.files.files.contains_key(&to_path) {
-                    return Err(invalid("fixture rename destination exists"));
-                }
-                let bytes = device
-                    .files
-                    .files
-                    .remove(&from_path)
-                    .ok_or_else(|| invalid("fixture rename source missing"))?;
-                device.files.files.insert(to_path, bytes);
-            }
-            Operation::CancelSync { device } => {
-                let device = devices
-                    .get_mut(device.as_str())
-                    .ok_or_else(|| invalid("unknown device"))?;
-                device.cancel.cancel();
-            }
+            } => device_mut(devices, &device)?.rename(&from_path, to_path)?,
+            Operation::CancelSync { device } => device_mut(devices, &device)?.cancel.cancel(),
             Operation::ConnectRoute { device, route, .. } => {
-                let device = devices
-                    .get_mut(device.as_str())
-                    .ok_or_else(|| invalid("unknown device"))?;
-                let result = device
-                    .store
-                    .try_sync()
-                    .and_then(|mut session| session.bind_route(&route));
-                device.last_error = match result {
-                    Ok(()) => Value::Null,
-                    Err(error) => {
-                        serde_json::to_value(PscError::from(&SyncError::from(error)))?["code"]
-                            .clone()
-                    }
-                };
-                if let Some(expected) = operation.get("expect_error") {
-                    equal("connect result", expected, &device.last_error)?;
-                }
+                device_mut(devices, &device)?.connect(&route, operation)?;
             }
             Operation::ConfirmPendingDeletions { device } => {
-                let device = devices
-                    .get_mut(device.as_str())
-                    .ok_or_else(|| invalid("unknown device"))?;
-                device
-                    .store
-                    .try_sync()
-                    .and_then(|mut session| session.confirm_pending_deletions())
-                    .map_err(io::Error::other)?;
+                device_mut(devices, &device)?.confirm_pending_deletions()?;
             }
             Operation::RemoteWrite { path, content } => {
-                remote.write_external(&path, content.into_bytes())?;
+                self.remote.write_external(&path, content.into_bytes())?;
             }
             Operation::AdvanceClock { seconds, days } => {
-                clock.advance_step(seconds, days)?;
+                self.clock.advance_step(seconds, days)?;
             }
-            Operation::Sync { device, .. } => {
-                let device = devices
-                    .get_mut(device.as_str())
-                    .ok_or_else(|| invalid("unknown device"))?;
-                let before = device.store.snapshot().map_err(io::Error::other)?;
-                let before_metadata = (operation.get("expect_error").and_then(Value::as_str)
-                    == Some("update_required"))
-                .then(|| {
-                    complete(remote.metadata())?
-                        .map(|snapshot| snapshot.files)
-                        .map_err(adapter_io)
-                })
-                .transpose()?;
-                let result = complete(sync_once(
-                    device,
-                    &mut remote,
-                    settings,
-                    clock.now(),
-                    scenario.has_fault_on(Action::Checkpoint),
-                ))?;
-                if device.status.is_syncing()
-                    || device.events != [SyncEvent::Started, SyncEvent::Finished]
-                {
-                    return Err(invalid("sync lifecycle events did not match the request"));
-                }
-                device.cancel = CancellationToken::default();
-                if matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted))) {
-                    remote.reopen()?;
-                    device.store =
-                        StateStore::open(&device.database, scope(&workspace_id), &before.device_id)
-                            .map_err(io::Error::other)?;
-                }
-                let after = device.store.snapshot().map_err(io::Error::other)?;
-                if result.is_err() {
-                    device.failed_sync = true;
-                    if after != before {
-                        return Err(invalid("failed sync committed device progress"));
-                    }
-                } else if device
-                    .status
-                    .last_report()
-                    .is_some_and(|report| report.incomplete_listing)
-                {
-                    if after != before {
-                        return Err(invalid("incomplete listing committed device progress"));
-                    }
-                } else if remote.has_cursor() {
-                    if after.checkpoint.is_none() || after.checkpoint == before.checkpoint {
-                        return Err(invalid("completed sync did not commit its checkpoint"));
-                    }
-                } else if after.checkpoint != before.checkpoint
-                    || after.last_sync_at.as_deref()
-                        != Some(
-                            &clock
-                                .now()
-                                .to_offset(UtcOffset::UTC)
-                                .format(&Rfc3339)
-                                .map_err(io::Error::other)?,
-                        )
-                {
-                    return Err(invalid(
-                        "full scan did not commit its sync time or changed the cursor",
-                    ));
-                }
-                device.last_error = match result {
-                    Ok(()) => Value::Null,
-                    Err(SyncError::Adapter(AdapterError::Interrupted)) => json!("interrupted"),
-                    Err(error) if operation.get("expect_error").is_some() => {
-                        serde_json::to_value(PscError::from(&error))?["code"].clone()
-                    }
-                    Err(error) => return Err(invalid(format!("sync failed: {error:?}"))),
-                };
-                if let Some(files) = before_metadata
-                    && files != complete(remote.metadata())?.map_err(adapter_io)?.files
-                {
-                    return Err(invalid("reader refusal changed the metadata catalog"));
-                }
-                if let Some(expected) = operation.get("expect_error") {
-                    equal("sync result", expected, &device.last_error)?;
-                }
-            }
+            Operation::Sync { device, .. } => self.sync(&device, operation)?,
+        }
+        Ok(())
+    }
+
+    fn sync(&mut self, name: &str, operation: &Value) -> io::Result<()> {
+        let device = device_mut(&mut self.devices, name)?;
+        let before = device.snapshot()?;
+        let before_metadata = refusal_metadata(&mut self.remote, operation)?;
+        let result = complete(sync_once(
+            device,
+            &mut self.remote,
+            self.settings,
+            self.clock.now(),
+            self.scenario.has_fault_on(Action::Checkpoint),
+        ))?;
+        if device.status.is_syncing() || device.events != [SyncEvent::Started, SyncEvent::Finished]
+        {
+            return Err(invalid("sync lifecycle events did not match the request"));
+        }
+        device.cancel = CancellationToken::default();
+        if matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted))) {
+            self.remote.reopen()?;
+            device.store = StateStore::open(
+                &device.database,
+                scope(&self.workspace_id),
+                &before.device_id,
+            )
+            .map_err(io::Error::other)?;
+        }
+        let after = device.snapshot()?;
+        device.failed_sync |= result.is_err();
+        Commit::expected(&result, device, &self.remote).check(&before, &after, &self.clock)?;
+        device.last_error = recorded_error(result, operation)?;
+        if let Some(files) = before_metadata
+            && files != complete(self.remote.metadata())?.map_err(adapter_io)?.files
+        {
+            return Err(invalid("reader refusal changed the metadata catalog"));
+        }
+        if let Some(expected) = operation.get("expect_error") {
+            equal("sync result", expected, &device.last_error)?;
+        }
+        Ok(())
+    }
+}
+
+/// The catalog before a sync that expects an older reader to be refused.
+fn refusal_metadata(
+    remote: &mut impl ReplayStorage,
+    operation: &Value,
+) -> io::Result<Option<BTreeMap<String, Vec<u8>>>> {
+    if operation.get("expect_error").and_then(Value::as_str) != Some("update_required") {
+        return Ok(None);
+    }
+    let snapshot = complete(remote.metadata())?.map_err(adapter_io)?;
+    Ok(Some(snapshot.files))
+}
+
+fn recorded_error(result: Result<(), SyncError>, operation: &Value) -> io::Result<Value> {
+    match result {
+        Ok(()) => Ok(Value::Null),
+        Err(SyncError::Adapter(AdapterError::Interrupted)) => Ok(json!("interrupted")),
+        Err(error) if operation.get("expect_error").is_some() => error_code(&error),
+        Err(error) => Err(invalid(format!("sync failed: {error:?}"))),
+    }
+}
+
+/// What a finished sync may commit to the device's progress.
+enum Commit {
+    Nothing(&'static str),
+    Checkpoint,
+    SyncTime,
+}
+
+impl Commit {
+    fn expected(
+        result: &Result<(), SyncError>,
+        device: &Device,
+        remote: &impl ReplayStorage,
+    ) -> Self {
+        if result.is_err() {
+            Self::Nothing("failed sync committed device progress")
+        } else if device
+            .status
+            .last_report()
+            .is_some_and(|report| report.incomplete_listing)
+        {
+            Self::Nothing("incomplete listing committed device progress")
+        } else if remote.has_cursor() {
+            Self::Checkpoint
+        } else {
+            Self::SyncTime
         }
     }
-    assert_outcomes(scenario, &mut devices, &mut remote)
+
+    fn check(self, before: &Snapshot, after: &Snapshot, clock: &FakeClock) -> io::Result<()> {
+        let message = match self {
+            Self::Nothing(message) => (after != before).then_some(message),
+            Self::Checkpoint => (after.checkpoint.is_none()
+                || after.checkpoint == before.checkpoint)
+                .then_some("completed sync did not commit its checkpoint"),
+            Self::SyncTime => {
+                let now = clock
+                    .now()
+                    .to_offset(UtcOffset::UTC)
+                    .format(&Rfc3339)
+                    .map_err(io::Error::other)?;
+                (after.checkpoint != before.checkpoint
+                    || after.last_sync_at.as_deref() != Some(&now))
+                .then_some("full scan did not commit its sync time or changed the cursor")
+            }
+        };
+        message.map_or(Ok(()), |message| Err(invalid(message)))
+    }
 }
 
 fn scope(workspace_id: &str) -> Scope<'_> {
@@ -599,65 +694,75 @@ fn assert_outcomes(
                 equal(field, expected, &json!(actual))?;
             }
             "devices" => assert_devices(devices, expected, remote)?,
-            "remote_metadata" => {
-                let snapshot = complete(remote.metadata())?.map_err(adapter_io)?;
-                for (path, record) in object(expected)? {
-                    let bytes = snapshot
-                        .files
-                        .get(path)
-                        .ok_or_else(|| invalid("expected metadata file missing"))?;
-                    equal(path, record, &serde_json::from_slice(bytes)?)?;
-                }
-            }
+            "remote_metadata" => assert_metadata(expected, remote)?,
             "tombstones_count" => equal(
                 field,
                 expected,
                 &json!(complete(remote.tombstones())?.map_err(adapter_io)?.len()),
             )?,
-            "adapter_action_counts" => {
-                for (name, value) in object(expected)? {
-                    let action = match name.as_str() {
-                        "get" => Action::Get,
-                        "put" => Action::Put,
-                        "delete" => Action::Delete,
-                        "move" => Action::Move,
-                        _ => return Err(invalid("unsupported adapter action assertion")),
-                    };
-                    equal(name, value, &json!(remote.attempts(action)))?;
-                }
-            }
-            "invariants" => {
-                let invariants = expected
-                    .as_array()
-                    .ok_or_else(|| invalid("invalid invariants"))?;
-                for invariant in invariants {
-                    match invariant.as_str() {
-                        // Exact local/remote maps assert file preservation. The same maps and
-                        // attempted-write counts assert convergence without duplicate writes.
-                        Some("no_data_loss" | "idempotent_duplicate_delivery") => {
-                            if !scenario.expected.contains_key("remote_files")
-                                || !scenario.expected.contains_key("devices")
-                            {
-                                return Err(invalid("invariant needs exact file maps"));
-                            }
-                        }
-                        Some("unknown_metadata_preserved") => {
-                            if !scenario.expected.contains_key("remote_metadata") {
-                                return Err(invalid(
-                                    "metadata preservation needs explicit assertions",
-                                ));
-                            }
-                        }
-                        Some("checkpoint_not_advanced_on_error") => {
-                            if !devices.values().any(|device| device.failed_sync) {
-                                return Err(invalid("expected a failed sync"));
-                            }
-                        }
-                        _ => return Err(invalid("unsupported invariant")),
-                    }
-                }
-            }
+            "adapter_action_counts" => assert_action_counts(expected, remote)?,
+            "invariants" => assert_invariants(scenario, devices, expected)?,
             _ => return Err(invalid(format!("unsupported assertion: {field}"))),
+        }
+    }
+    Ok(())
+}
+
+fn assert_metadata(expected: &Value, remote: &mut impl ReplayStorage) -> io::Result<()> {
+    let snapshot = complete(remote.metadata())?.map_err(adapter_io)?;
+    for (path, record) in object(expected)? {
+        let bytes = snapshot
+            .files
+            .get(path)
+            .ok_or_else(|| invalid("expected metadata file missing"))?;
+        equal(path, record, &serde_json::from_slice(bytes)?)?;
+    }
+    Ok(())
+}
+
+fn assert_action_counts(expected: &Value, remote: &impl ReplayStorage) -> io::Result<()> {
+    for (name, value) in object(expected)? {
+        let action = match name.as_str() {
+            "get" => Action::Get,
+            "put" => Action::Put,
+            "delete" => Action::Delete,
+            "move" => Action::Move,
+            _ => return Err(invalid("unsupported adapter action assertion")),
+        };
+        equal(name, value, &json!(remote.attempts(action)))?;
+    }
+    Ok(())
+}
+
+fn assert_invariants(
+    scenario: &Scenario,
+    devices: &BTreeMap<String, Device>,
+    expected: &Value,
+) -> io::Result<()> {
+    let invariants = expected
+        .as_array()
+        .ok_or_else(|| invalid("invalid invariants"))?;
+    let asserts = |field| scenario.expected.contains_key(field);
+    for invariant in invariants {
+        match invariant.as_str() {
+            // Exact local/remote maps assert file preservation. The same maps and
+            // attempted-write counts assert convergence without duplicate writes.
+            Some("no_data_loss" | "idempotent_duplicate_delivery") => {
+                if !asserts("remote_files") || !asserts("devices") {
+                    return Err(invalid("invariant needs exact file maps"));
+                }
+            }
+            Some("unknown_metadata_preserved") => {
+                if !asserts("remote_metadata") {
+                    return Err(invalid("metadata preservation needs explicit assertions"));
+                }
+            }
+            Some("checkpoint_not_advanced_on_error") => {
+                if !devices.values().any(|device| device.failed_sync) {
+                    return Err(invalid("expected a failed sync"));
+                }
+            }
+            _ => return Err(invalid("unsupported invariant")),
         }
     }
     Ok(())

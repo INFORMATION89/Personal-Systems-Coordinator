@@ -3,9 +3,11 @@
 use psc_adapter::memory::{Action, FaultKind, FaultRule};
 use serde::Deserialize;
 
-use psc_state::{BaseEntry, PathChange};
+use std::sync::MutexGuard;
+
+use psc_state::{BaseEntry, PathChange, Snapshot};
 use psc_testkit::model::{DeviceOutcome, InitialDevice, Operation, SettingsOverrides};
-use psc_testkit::{InitialState, Scenario, load_scenarios};
+use psc_testkit::{FakeClock, InitialState, Scenario, load_scenarios};
 
 use super::*;
 
@@ -373,6 +375,26 @@ fn sync_error(status: &SyncStatus) -> Result<Option<String>, serde_json::Error> 
         .map(str::to_owned))
 }
 
+struct Replay<'a> {
+    fixture: &'a Scenario,
+    faults: FaultPlan,
+    settings: Settings,
+    clock: FakeClock,
+    initial_devices: BTreeMap<String, InitialDevice>,
+    devices: BTreeMap<String, Device>,
+    repository: Repository,
+    network: Recorded,
+    uploads: u64,
+    moves: u64,
+}
+
+fn recorded(network: &Recorded) -> io::Result<MutexGuard<'_, Replies>> {
+    network
+        .0
+        .lock()
+        .map_err(|_| io::Error::other("recorded state lock"))
+}
+
 async fn replay(
     fixture: &Scenario,
     mut faults: FaultPlan,
@@ -380,10 +402,10 @@ async fn replay(
     let overrides: SettingsOverrides =
         serde_json::from_value(Value::Object(fixture.config_overrides.clone()))?;
     let settings = overrides.apply();
-    let mut clock = fixture.clock()?;
+    let clock = fixture.clock()?;
     let root = tempfile::tempdir()?;
     let initial_devices = fixture.devices()?;
-    let mut devices = connect_all(
+    let devices = connect_all(
         &fixture.initial_state,
         &initial_devices,
         root.path(),
@@ -391,16 +413,37 @@ async fn replay(
     )?;
     let repository = selected_with(10, 500_000)?;
     let network = initial_network(&fixture.initial_state)?;
-    network
-        .0
-        .lock()
-        .map_err(|_| io::Error::other("recorded state lock"))?
-        .fault = faults.wire.take();
+    recorded(&network)?.fault = faults.wire.take();
 
-    let mut uploads = 0;
-    let mut moves = 0;
+    let mut replay = Replay {
+        fixture,
+        faults,
+        settings,
+        clock,
+        initial_devices,
+        devices,
+        repository,
+        network,
+        uploads: 0,
+        moves: 0,
+    };
     for step in &fixture.operations {
-        let step: Operation = serde_json::from_value(step.clone())?;
+        replay.apply(serde_json::from_value(step.clone())?).await?;
+    }
+    replay.assert_faults_reached()?;
+
+    assert_outcomes(
+        fixture,
+        &replay.settings,
+        &mut replay.devices,
+        &replay.network,
+        replay.uploads,
+        replay.moves,
+    )
+}
+
+impl Replay<'_> {
+    async fn apply(&mut self, step: Operation) -> Result<(), Box<dyn std::error::Error>> {
         let name = match &step {
             Operation::Sync { device, .. }
             | Operation::LocalWrite { device, .. }
@@ -413,223 +456,328 @@ async fn replay(
                 if !valid_path(path) {
                     return Err(io::Error::other("invalid remote fixture path").into());
                 }
-                network
-                    .0
-                    .lock()
-                    .map_err(|_| io::Error::other("recorded state lock"))?
+                recorded(&self.network)?
                     .outside_write(format!("{CONTENT}{path}"), content.as_bytes().to_vec());
-                continue;
+                return Ok(());
             }
             Operation::AdvanceClock { days, seconds } => {
-                clock.advance_step(*seconds, *days)?;
-                continue;
+                self.clock.advance_step(*seconds, *days)?;
+                return Ok(());
             }
         };
-        let device = devices
+        let device = self
+            .devices
             .get_mut(name)
             .ok_or_else(|| io::Error::other("unknown fixture device"))?;
-        match &step {
-            Operation::Sync { expect_error, .. } => {
-                let initial = &initial_devices[name];
-                let profile = AppProfile {
-                    display_name: APP,
-                    folder: APP,
-                    app_format: NonZeroU32::MIN,
-                    app_version: "1.0.0",
-                    platform: &initial.platform,
-                };
-                let mut local = FixtureFolder {
-                    content: &device.content,
-                    staging: &device.staging,
-                    cancel_before_put: std::mem::take(&mut faults.cancel_upload)
-                        .then_some(&device.cancel),
-                    install_faults: &mut faults.local,
-                };
-                let mut adapter = Batch::new(&repository, &network, replay_config())?;
-                let before = device.state.snapshot()?;
-                let (prior_tip, tree_fault_pending) = {
-                    let remote = network
-                        .0
-                        .lock()
-                        .map_err(|_| io::Error::other("recorded state lock"))?;
-                    let tree_fault_pending = remote.fault.as_ref().is_some_and(|fault| {
-                        matches!(&fault.boundary, WireBoundary::ConflictTree(_))
-                            && fault.remaining != 0
-                    });
-                    (remote.tip.clone(), tree_fault_pending)
-                };
-                let options = SyncOptions {
-                    device: ConflictContext {
-                        device_label: &initial.label,
-                        now: clock.now(),
-                    },
-                    app: &profile,
-                    cancel: &device.cancel,
-                    budget: None,
-                };
-                let mut interrupted_after_publication = false;
-                let result = if let Some(remaining) = &mut faults.checkpoint {
-                    let mut run = device.status.start(&settings, options, |_| {});
-                    let result = async {
-                        let mut session = device.state.try_sync()?;
-                        let progress = run
-                            .prepare(&mut session, &mut local, &mut adapter, &settings)
-                            .await?;
-                        if *remaining > 0 {
-                            *remaining -= 1;
-                            if *remaining == 0 {
-                                interrupted_after_publication = true;
-                                return Err(AdapterError::Interrupted.into());
-                            }
-                        }
-                        run.check()?;
-                        session.commit_progress(&progress)?;
-                        Ok(())
-                    }
-                    .await;
-                    device.status.finish(run, &result, |_| {});
-                    result
-                } else {
-                    device
-                        .status
-                        .sync_now(
-                            &mut device.state,
-                            &mut local,
-                            &mut adapter,
-                            &settings,
-                            options,
-                            |_| {},
-                        )
-                        .await
-                        .map(|_| ())
-                };
-                device.cancel = CancellationToken::default();
-                let interrupted_at_tree = tree_fault_pending
-                    && result.as_ref().is_err_and(|error| {
-                        matches!(error, SyncError::Adapter(AdapterError::Storage))
-                            && network.0.lock().is_ok_and(|remote| {
-                                remote.fault.as_ref().is_some_and(|fault| {
-                                    matches!(&fault.boundary, WireBoundary::ConflictTree(_))
-                                        && fault.remaining == 0
-                                })
-                            })
-                    });
-                let interrupted = interrupted_at_tree
-                    || matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted)));
-                if interrupted {
-                    device.state = StateStore::open(
-                        &device.database,
-                        Scope {
-                            workspace_id: workspace_id(&fixture.initial_state),
-                            app_id: APP_ID,
-                        },
-                        &initial.device_id,
-                    )?;
-                }
-                let after = device.state.snapshot()?;
-                if result.is_ok() {
-                    let tip = network
-                        .0
-                        .lock()
-                        .map_err(|_| io::Error::other("recorded state lock"))?
-                        .tip
-                        .clone();
-                    assert_eq!(after.checkpoint.as_deref(), Some(tip.as_str()));
-                } else {
-                    assert_eq!(
-                        after, before,
-                        "{}: failed cycle committed local progress",
-                        fixture.id
-                    );
-                    if !interrupted_after_publication {
-                        let remote = network
-                            .0
-                            .lock()
-                            .map_err(|_| io::Error::other("recorded state lock"))?;
-                        assert_eq!(
-                            remote.tip, prior_tip,
-                            "{}: failed cycle published a commit",
-                            fixture.id
-                        );
-                    }
-                }
-                device.error = if interrupted {
-                    None
-                } else {
-                    sync_error(&device.status)?
-                };
-                assert_eq!(&device.error, expect_error, "{}", fixture.id);
-                assert!(
-                    result.is_ok() || expect_error.is_some() || interrupted,
-                    "{}: {result:?}",
-                    fixture.id
-                );
-                let report = device
-                    .status
-                    .last_report()
-                    .ok_or_else(|| io::Error::other("missing sync report"))?;
-                uploads += report.uploaded;
-                moves += report.renamed;
-            }
+        if let Operation::Sync { expect_error, .. } = &step {
+            return self.sync(name, expect_error).await;
+        }
+        device.apply(&step, &self.fixture.id)
+    }
+
+    async fn sync(
+        &mut self,
+        name: &str,
+        expect_error: &Option<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let device = self
+            .devices
+            .get_mut(name)
+            .ok_or_else(|| io::Error::other("unknown fixture device"))?;
+        let initial = &self.initial_devices[name];
+        let profile = AppProfile {
+            display_name: APP,
+            folder: APP,
+            app_format: NonZeroU32::MIN,
+            app_version: "1.0.0",
+            platform: &initial.platform,
+        };
+        let local = FixtureFolder {
+            content: &device.content,
+            staging: &device.staging,
+            cancel_before_put: std::mem::take(&mut self.faults.cancel_upload)
+                .then_some(&device.cancel),
+            install_faults: &mut self.faults.local,
+        };
+        let adapter = Batch::new(&self.repository, &self.network, replay_config())?;
+        let before = Before::capture(&mut device.state, &self.network)?;
+        let options = SyncOptions {
+            device: ConflictContext {
+                device_label: &initial.label,
+                now: self.clock.now(),
+            },
+            app: &profile,
+            cancel: &device.cancel,
+            budget: None,
+        };
+        let mut cycle = Cycle {
+            state: &mut device.state,
+            status: &mut device.status,
+            local,
+            adapter,
+            settings: &self.settings,
+        };
+        let (result, reached) = match &mut self.faults.checkpoint {
+            Some(remaining) => cycle.run_to_checkpoint(options, remaining).await,
+            None => (cycle.run(options).await, Reached::Usual),
+        };
+        device.cancel = CancellationToken::default();
+        self.settle(name, before, (result, reached), expect_error)
+    }
+
+    /// Checks what a finished cycle committed and reported.
+    fn settle(
+        &mut self,
+        name: &str,
+        before: Before,
+        (result, reached): (Result<(), SyncError>, Reached),
+        expect_error: &Option<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let device = self
+            .devices
+            .get_mut(name)
+            .ok_or_else(|| io::Error::other("unknown fixture device"))?;
+        let interrupted = before.interrupted_at_tree(&result, &self.network)
+            || matches!(result, Err(SyncError::Adapter(AdapterError::Interrupted)));
+        if interrupted {
+            let scope = Scope {
+                workspace_id: workspace_id(&self.fixture.initial_state),
+                app_id: APP_ID,
+            };
+            let device_id = &self.initial_devices[name].device_id;
+            device.state = StateStore::open(&device.database, scope, device_id)?;
+        }
+        let after = device.state.snapshot()?;
+        let ending = match (&result, reached) {
+            (Ok(()), _) => Ending::Succeeded,
+            (Err(_), Reached::Usual) => Ending::Failed,
+            (Err(_), Reached::Publication) => Ending::FailedAfterPublication,
+        };
+        before.assert_progress(ending, &after, &self.network, &self.fixture.id)?;
+        device.error = if interrupted {
+            None
+        } else {
+            sync_error(&device.status)?
+        };
+        assert_eq!(&device.error, expect_error, "{}", self.fixture.id);
+        assert!(
+            result.is_ok() || expect_error.is_some() || interrupted,
+            "{}: {result:?}",
+            self.fixture.id
+        );
+        let report = device
+            .status
+            .last_report()
+            .ok_or_else(|| io::Error::other("missing sync report"))?;
+        self.uploads += report.uploaded;
+        self.moves += report.renamed;
+        Ok(())
+    }
+
+    fn assert_faults_reached(&self) -> io::Result<()> {
+        let id = &self.fixture.id;
+        assert!(
+            self.faults
+                .checkpoint
+                .is_none_or(|remaining| remaining == 0),
+            "{id}: checkpoint fault was not reached"
+        );
+        assert!(
+            self.faults.local.iter().all(|fault| fault.remaining == 0),
+            "{id}: local fault was not reached"
+        );
+        assert!(
+            recorded(&self.network)?
+                .fault
+                .as_ref()
+                .is_none_or(|fault| fault.remaining == 0),
+            "{id}: wire fault was not reached"
+        );
+        Ok(())
+    }
+}
+
+impl Device {
+    fn apply(&mut self, step: &Operation, id: &str) -> Result<(), Box<dyn std::error::Error>> {
+        match step {
             Operation::LocalWrite { path, content, .. } => {
-                write_file(&device.content, path, content.as_bytes())?
+                write_file(&self.content, path, content.as_bytes())?
             }
             Operation::LocalDelete { path, .. } => {
-                fs::remove_file(fixture_path(&device.content, path)?)?
+                fs::remove_file(fixture_path(&self.content, path)?)?
             }
             Operation::LocalRename {
                 from_path, to_path, ..
             } => {
-                let destination = fixture_path(&device.content, to_path)?;
+                let destination = fixture_path(&self.content, to_path)?;
                 if let Some(parent) = destination.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                fs::rename(fixture_path(&device.content, from_path)?, destination)?;
+                fs::rename(fixture_path(&self.content, from_path)?, destination)?;
             }
             Operation::ConfirmPendingDeletions { .. } => {
-                device.state.try_sync()?.confirm_pending_deletions()?
+                self.state.try_sync()?.confirm_pending_deletions()?
             }
             Operation::ConnectRoute {
                 route,
                 expect_error,
                 ..
             } => {
-                let outcome = device.state.try_sync()?.bind_route(route);
-                device.error = outcome.err().map(|error| error.to_string());
-                assert_eq!(&device.error, expect_error, "{}", fixture.id);
+                let outcome = self.state.try_sync()?.bind_route(route);
+                self.error = outcome.err().map(|error| error.to_string());
+                assert_eq!(&self.error, expect_error, "{id}");
             }
-            Operation::CancelSync { .. } => device.cancel.cancel(),
-            Operation::AdvanceClock { .. } | Operation::RemoteWrite { .. } => {
+            Operation::CancelSync { .. } => self.cancel.cancel(),
+            Operation::Sync { .. }
+            | Operation::AdvanceClock { .. }
+            | Operation::RemoteWrite { .. } => {
                 return Err(io::Error::other("global step in device operations").into());
             }
         }
+        Ok(())
+    }
+}
+
+/// How far an interrupted checkpoint cycle got.
+enum Reached {
+    Usual,
+    Publication,
+}
+
+enum Ending {
+    Succeeded,
+    Failed,
+    FailedAfterPublication,
+}
+
+struct Cycle<'a, L, A> {
+    state: &'a mut StateStore,
+    status: &'a mut SyncStatus,
+    local: L,
+    adapter: A,
+    settings: &'a Settings,
+}
+
+impl<L: LocalFiles, A: StorageAdapter> Cycle<'_, L, A> {
+    async fn run(&mut self, options: SyncOptions<'_>) -> Result<(), SyncError> {
+        self.status
+            .sync_now(
+                self.state,
+                &mut self.local,
+                &mut self.adapter,
+                self.settings,
+                options,
+                |_| {},
+            )
+            .await
+            .map(|_| ())
     }
 
-    assert!(
-        faults.checkpoint.is_none_or(|remaining| remaining == 0),
-        "{}: checkpoint fault was not reached",
-        fixture.id
-    );
-    assert!(
-        faults.local.iter().all(|fault| fault.remaining == 0),
-        "{}: local fault was not reached",
-        fixture.id
-    );
-    let remote = network
-        .0
-        .lock()
-        .map_err(|_| io::Error::other("recorded state lock"))?;
-    assert!(
-        remote
-            .fault
-            .as_ref()
-            .is_none_or(|fault| fault.remaining == 0),
-        "{}: wire fault was not reached",
-        fixture.id
-    );
-    drop(remote);
+    /// Stops between publication and the local commit on the chosen attempt.
+    async fn run_to_checkpoint(
+        &mut self,
+        options: SyncOptions<'_>,
+        remaining: &mut u64,
+    ) -> (Result<(), SyncError>, Reached) {
+        let mut reached = Reached::Usual;
+        let mut run = self.status.start(self.settings, options, |_| {});
+        let result = async {
+            let mut session = self.state.try_sync()?;
+            let progress = run
+                .prepare(
+                    &mut session,
+                    &mut self.local,
+                    &mut self.adapter,
+                    self.settings,
+                )
+                .await?;
+            if counted_down(remaining) {
+                reached = Reached::Publication;
+                return Err(AdapterError::Interrupted.into());
+            }
+            run.check()?;
+            session.commit_progress(&progress)?;
+            Ok(())
+        }
+        .await;
+        self.status.finish(run, &result, |_| {});
+        (result, reached)
+    }
+}
 
-    assert_outcomes(fixture, &settings, &mut devices, &network, uploads, moves)
+fn counted_down(remaining: &mut u64) -> bool {
+    if *remaining == 0 {
+        return false;
+    }
+    *remaining -= 1;
+    *remaining == 0
+}
+
+/// Local and remote state before a cycle.
+struct Before {
+    snapshot: Snapshot,
+    tip: String,
+    tree_fault_pending: bool,
+}
+
+impl Before {
+    fn capture(
+        state: &mut StateStore,
+        network: &Recorded,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let snapshot = state.snapshot()?;
+        let remote = recorded(network)?;
+        let tree_fault_pending = remote.fault.as_ref().is_some_and(|fault| {
+            matches!(&fault.boundary, WireBoundary::ConflictTree(_)) && fault.remaining != 0
+        });
+        Ok(Self {
+            snapshot,
+            tip: remote.tip.clone(),
+            tree_fault_pending,
+        })
+    }
+
+    fn interrupted_at_tree(&self, result: &Result<(), SyncError>, network: &Recorded) -> bool {
+        self.tree_fault_pending
+            && result.as_ref().is_err_and(|error| {
+                matches!(error, SyncError::Adapter(AdapterError::Storage))
+                    && tree_fault_fired(network)
+            })
+    }
+
+    fn assert_progress(
+        &self,
+        ending: Ending,
+        after: &Snapshot,
+        network: &Recorded,
+        id: &str,
+    ) -> io::Result<()> {
+        if matches!(ending, Ending::Succeeded) {
+            let tip = recorded(network)?.tip.clone();
+            assert_eq!(after.checkpoint.as_deref(), Some(tip.as_str()));
+            return Ok(());
+        }
+        assert_eq!(
+            after, &self.snapshot,
+            "{id}: failed cycle committed local progress"
+        );
+        if matches!(ending, Ending::Failed) {
+            assert_eq!(
+                recorded(network)?.tip,
+                self.tip,
+                "{id}: failed cycle published a commit"
+            );
+        }
+        Ok(())
+    }
+}
+
+fn tree_fault_fired(network: &Recorded) -> bool {
+    network.0.lock().is_ok_and(|remote| {
+        remote.fault.as_ref().is_some_and(|fault| {
+            matches!(&fault.boundary, WireBoundary::ConflictTree(_)) && fault.remaining == 0
+        })
+    })
 }
 
 fn assert_outcomes(
@@ -650,10 +798,22 @@ fn assert_outcomes(
                 | "unknown_metadata_preserved"
         )
     }));
-    let network = network
-        .0
-        .lock()
-        .map_err(|_| io::Error::other("recorded state lock"))?;
+    let network = recorded(network)?;
+    assert_remote(&fixture.id, &expected, &network)?;
+    assert_action_counts(&fixture.id, &expected, &network, uploads, moves)?;
+    assert_metadata(&fixture.id, &expected, &network)?;
+
+    for (name, expected) in &expected.devices {
+        let device = devices
+            .get_mut(name)
+            .ok_or_else(|| io::Error::other("unknown expected device"))?;
+        assert_device(fixture, settings, name, device, expected)?;
+    }
+    Ok(())
+}
+
+/// Remote content files and the number of deletion records.
+fn assert_remote(id: &str, expected: &Expected, network: &Replies) -> io::Result<()> {
     let remote: BTreeMap<_, _> = network
         .files
         .iter()
@@ -667,7 +827,7 @@ fn assert_outcomes(
         .iter()
         .map(|(path, file)| (path.as_str(), file.content.as_bytes()))
         .collect();
-    assert_eq!(remote, expected_remote, "{}: remote files", fixture.id);
+    assert_eq!(remote, expected_remote, "{id}: remote files");
 
     if let Some(count) = expected.tombstones_count {
         let actual: usize = network
@@ -681,19 +841,36 @@ fn assert_outcomes(
                     .count()
             })
             .sum();
-        assert_eq!(actual, count, "{}: deletion records", fixture.id);
+        assert_eq!(actual, count, "{id}: deletion records");
     }
+    Ok(())
+}
+
+fn assert_action_counts(
+    id: &str,
+    expected: &Expected,
+    network: &Replies,
+    uploads: u64,
+    moves: u64,
+) -> io::Result<()> {
     for (action, count) in &expected.adapter_action_counts {
         let actual = match action.as_str() {
             "get" => u64::from(network.content_gets),
             "put" => uploads,
             "move" => moves,
             "delete" => u64::from(network.content_deletes) - moves,
-            _ => return Err(io::Error::other("unsupported fixture action assertion").into()),
+            _ => return Err(io::Error::other("unsupported fixture action assertion")),
         };
-        assert_eq!(actual, u64::from(*count), "{}: {action}", fixture.id);
+        assert_eq!(actual, u64::from(*count), "{id}: {action}");
     }
+    Ok(())
+}
 
+fn assert_metadata(
+    id: &str,
+    expected: &Expected,
+    network: &Replies,
+) -> Result<(), Box<dyn std::error::Error>> {
     for (path, expected) in &expected.remote_metadata {
         let bytes = network
             .files
@@ -702,37 +879,40 @@ fn assert_outcomes(
         assert_eq!(
             &serde_json::from_slice::<Value>(bytes)?,
             expected,
-            "{}: {path}",
-            fixture.id
+            "{id}: {path}"
         );
     }
+    Ok(())
+}
 
-    for (name, expected) in &expected.devices {
-        let device = devices
-            .get_mut(name)
-            .ok_or_else(|| io::Error::other("unknown expected device"))?;
-        let scan = scan_local(&device.content, &BTreeMap::new(), settings)?;
-        let actual = scan
-            .index
-            .into_keys()
-            .map(|path| Ok((path.clone(), fs::read(device.content.join(path))?)))
-            .collect::<io::Result<BTreeMap<_, _>>>()?;
-        if !expected.contains_key("local_files") {
-            return Err(io::Error::other("missing expected local files").into());
-        }
-        if !expected.contains_key("last_error") {
-            assert!(device.error.is_none(), "{}: {name}", fixture.id);
-        }
-        DeviceOutcome {
-            files: &actual,
-            store: &mut device.state,
-            status: &device.status,
-            error: &serde_json::json!(device.error),
-        }
-        .check(expected, |path, revision| {
-            translate_revision(&fixture.initial_state, path, revision)
-        })?;
+fn assert_device(
+    fixture: &Scenario,
+    settings: &Settings,
+    name: &str,
+    device: &mut Device,
+    expected: &serde_json::Map<String, Value>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let scan = scan_local(&device.content, &BTreeMap::new(), settings)?;
+    let actual = scan
+        .index
+        .into_keys()
+        .map(|path| Ok((path.clone(), fs::read(device.content.join(path))?)))
+        .collect::<io::Result<BTreeMap<_, _>>>()?;
+    if !expected.contains_key("local_files") {
+        return Err(io::Error::other("missing expected local files").into());
     }
+    if !expected.contains_key("last_error") {
+        assert!(device.error.is_none(), "{}: {name}", fixture.id);
+    }
+    DeviceOutcome {
+        files: &actual,
+        store: &mut device.state,
+        status: &device.status,
+        error: &serde_json::json!(device.error),
+    }
+    .check(expected, |path, revision| {
+        translate_revision(&fixture.initial_state, path, revision)
+    })?;
     Ok(())
 }
 

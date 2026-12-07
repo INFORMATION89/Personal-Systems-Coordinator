@@ -262,6 +262,34 @@ fn sync_refuses_a_folder_for_a_device_bound_to_github() -> io::Result<()> {
     Ok(())
 }
 
+/// Stops after the guarded move, before the deletion marker becomes visible.
+fn interrupt_removal(
+    mac: &mut Device,
+    remote: &mut FolderAdapter<IsolatedWriters>,
+    deleted: OffsetDateTime,
+) -> io::Result<()> {
+    let record = checked(checked(immediate(remote.get(NOTE)))?)?
+        .ok_or_else(|| io::Error::other("expected remote note"))?;
+    let stage_key = "interrupted folder removal";
+    let operation = PendingFileOperation::Deletion {
+        path: NOTE.into(),
+        expected_revision: record.revision.clone(),
+        content_hash: content_hash(&record.bytes),
+        staging_path: stage_key.into(),
+        deleted_at: checked(deleted.format(&Rfc3339))?,
+        publish_tombstone: true,
+        stage: DeletionStage::Planned,
+    };
+    checked(
+        mac.state
+            .try_sync()
+            .and_then(|mut session| session.record_pending(stage_key, &operation)),
+    )?;
+    let removal = Change::stage_removal(NOTE, &record.revision, stage_key);
+    checked(checked(immediate(remote.apply(removal)))?)?;
+    Ok(())
+}
+
 #[test]
 fn real_folders_create_update_and_recover_a_confirmed_deletion() -> io::Result<()> {
     let workspace = tempfile::tempdir()?;
@@ -302,26 +330,7 @@ fn real_folders_create_update_and_recover_a_confirmed_deletion() -> io::Result<(
 
     let deleted = edited + SignedDuration::seconds(1);
     fs::remove_file(mac.content.path.join(NOTE))?;
-    // Stop after the guarded move, before the deletion marker becomes visible.
-    let record = checked(checked(immediate(remote.get(NOTE)))?)?
-        .ok_or_else(|| io::Error::other("expected remote note"))?;
-    let stage_key = "interrupted folder removal";
-    let operation = PendingFileOperation::Deletion {
-        path: NOTE.into(),
-        expected_revision: record.revision.clone(),
-        content_hash: content_hash(&record.bytes),
-        staging_path: stage_key.into(),
-        deleted_at: checked(deleted.format(&Rfc3339))?,
-        publish_tombstone: true,
-        stage: DeletionStage::Planned,
-    };
-    checked(
-        mac.state
-            .try_sync()
-            .and_then(|mut session| session.record_pending(stage_key, &operation)),
-    )?;
-    let removal = Change::stage_removal(NOTE, &record.revision, stage_key);
-    checked(checked(immediate(remote.apply(removal)))?)?;
+    interrupt_removal(&mut mac, &mut remote, deleted)?;
     assert!(checked(checked(immediate(remote.tombstones()))?)?.is_empty());
 
     mac.state = checked(StateStore::open(

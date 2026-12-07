@@ -163,55 +163,12 @@ fn conflict_copy_migration_preserves_prior_state_and_reopens_staged_bytes()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempdir()?;
     let path = directory.path().join("state.sqlite");
-    {
-        let mut previous = Connection::open(&path)?;
-        Migrations::new(vec![M::up(INITIAL_SCHEMA)]).to_latest(&mut previous)?;
-        let scope = scope();
-        previous.execute(
-            "INSERT INTO scope (slot, workspace_id, app_id, device_id, checkpoint)
-             VALUES (1, ?1, ?2, ?3, ?4)",
-            params![scope.workspace_id, scope.app_id, DEVICE_ID, "previous"],
-        )?;
-        previous.execute(
-            "INSERT INTO common_base (path, content_hash, revision) VALUES (?1, ?2, ?3)",
-            params![PATH, "previous-hash", "previous-revision"],
-        )?;
-        previous.execute(
-            "INSERT INTO pending_operation (id, record) VALUES (?1, ?2)",
-            params![
-                OPERATION_ID,
-                serde_json::to_string(&deletion(DeletionStage::Staged))?,
-            ],
-        )?;
-    }
+    seed_previous_schema(&path)?;
 
     let first_name = "notes/a (conflict Mac 2026-01-01 1200).md";
     let next_name = "notes/a (conflict Mac 2026-01-01 1200 2).md";
     let bytes = b"private test bytes";
-    let id = {
-        let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
-        let mut session = state.try_sync()?;
-        let prior = session.snapshot()?;
-        assert_eq!(prior.checkpoint.as_deref(), Some("previous"));
-        assert_eq!(prior.bases[PATH].revision, "previous-revision");
-        assert_eq!(
-            session.pending_operations()?.get(OPERATION_ID),
-            Some(&deletion(DeletionStage::Staged))
-        );
-        let mut entry = session.stage_conflict_copy(
-            &NewConflictCopy {
-                path: PATH,
-                first_path: first_name,
-                copy_path: first_name,
-                suffix: 1,
-                content_hash: "staged-test-hash",
-                outgoing: true,
-            },
-            bytes,
-        )?;
-        session.rename_staged_conflict(&mut entry, next_name.into(), 2)?;
-        entry.id
-    };
+    let id = stage_over_previous_state(&path, [first_name, next_name], bytes)?;
     let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
     let mut session = state.try_sync()?;
     let entries = session.list_conflicts()?;
@@ -222,6 +179,68 @@ fn conflict_copy_migration_preserves_prior_state_and_reopens_staged_bytes()
     assert_eq!(entry.copy_path, next_name);
     assert!(entry.staged);
     assert_eq!(session.staged_conflict_bytes(entry)?, bytes);
+    assert_conflict_copy_finishes(&mut session, entry, next_name)
+}
+
+/// A database written by the first schema, with one record of each kind.
+fn seed_previous_schema(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut previous = Connection::open(path)?;
+    Migrations::new(vec![M::up(INITIAL_SCHEMA)]).to_latest(&mut previous)?;
+    let scope = scope();
+    previous.execute(
+        "INSERT INTO scope (slot, workspace_id, app_id, device_id, checkpoint)
+         VALUES (1, ?1, ?2, ?3, ?4)",
+        params![scope.workspace_id, scope.app_id, DEVICE_ID, "previous"],
+    )?;
+    previous.execute(
+        "INSERT INTO common_base (path, content_hash, revision) VALUES (?1, ?2, ?3)",
+        params![PATH, "previous-hash", "previous-revision"],
+    )?;
+    previous.execute(
+        "INSERT INTO pending_operation (id, record) VALUES (?1, ?2)",
+        params![
+            OPERATION_ID,
+            serde_json::to_string(&deletion(DeletionStage::Staged))?,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Checks the migrated records, then stages and renames a conflict copy.
+fn stage_over_previous_state(
+    path: &Path,
+    [first_name, next_name]: [&str; 2],
+    bytes: &[u8],
+) -> Result<i64, Box<dyn std::error::Error>> {
+    let mut state = StateStore::open(path, scope(), DEVICE_ID)?;
+    let mut session = state.try_sync()?;
+    let prior = session.snapshot()?;
+    assert_eq!(prior.checkpoint.as_deref(), Some("previous"));
+    assert_eq!(prior.bases[PATH].revision, "previous-revision");
+    assert_eq!(
+        session.pending_operations()?.get(OPERATION_ID),
+        Some(&deletion(DeletionStage::Staged))
+    );
+    let mut entry = session.stage_conflict_copy(
+        &NewConflictCopy {
+            path: PATH,
+            first_path: first_name,
+            copy_path: first_name,
+            suffix: 1,
+            content_hash: "staged-test-hash",
+            outgoing: true,
+        },
+        bytes,
+    )?;
+    session.rename_staged_conflict(&mut entry, next_name.into(), 2)?;
+    Ok(entry.id)
+}
+
+fn assert_conflict_copy_finishes(
+    session: &mut SyncSession<'_>,
+    entry: &ConflictCopy,
+    next_name: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     session.finish_conflict_copy(entry, Some("copy-revision"))?;
     let records = session.list_conflicts()?;
     assert!(!records[0].staged);

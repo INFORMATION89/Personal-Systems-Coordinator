@@ -111,23 +111,20 @@ impl Replies {
         {
             return failure;
         }
-        let mut status = StatusCode::OK;
-        let result = match (request.method(), path) {
-            (&Method::GET, "") => json!({"id":1700,"private":true,"permissions":{"push":true}}),
-            (&Method::GET, "/git/ref/heads/devices/sample") => ref_value(&self.tip),
+        let ok = |value| Ok((StatusCode::OK, value));
+        match (request.method(), path) {
+            (&Method::GET, "") => ok(json!({"id":1700,"private":true,"permissions":{"push":true}})),
+            (&Method::GET, "/git/ref/heads/devices/sample") => ok(ref_value(&self.tip)),
             (&Method::GET, path)
                 if path.strip_prefix("/git/commits/") == Some(self.tip.as_str()) =>
             {
-                json!({"sha":self.tip,"tree":{"sha":self.root}})
+                ok(json!({"sha":self.tip,"tree":{"sha":self.root}}))
             }
             (&Method::GET, path)
                 if path.strip_prefix("/git/trees/") == Some(self.root.as_str()) =>
             {
                 assert_eq!(request.url().query(), Some("recursive=1"));
-                let entries: Vec<_> = self.files.iter().map(|(path, bytes)| {
-                    json!({"path":path, "type":"blob", "mode":"100644", "sha":blob_id(bytes)})
-                }).collect();
-                json!({"sha":self.root,"truncated":false,"tree":entries})
+                ok(tree_listing(&self.root, &self.files))
             }
             (&Method::GET, path)
                 if path
@@ -136,109 +133,138 @@ impl Replies {
             {
                 let id = &path["/git/trees/".len()..];
                 assert_eq!(request.url().query(), Some("recursive=1"));
-                let entries: Vec<_> = self.built[id].iter().map(|(path, bytes)| {
-                    json!({"path":path, "type":"blob", "mode":"100644", "sha":blob_id(bytes)})
-                }).collect();
-                json!({"sha":id,"truncated":false,"tree":entries})
+                ok(tree_listing(id, &self.built[id]))
             }
             (&Method::GET, path) if path.starts_with("/git/blobs/") => {
-                let sha = &path["/git/blobs/".len()..];
-                let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
-                if self
-                    .files
-                    .iter()
-                    .any(|(path, file)| !path.starts_with("PSC/") && file == bytes)
-                {
-                    self.content_gets += 1;
-                }
-                json!({"sha":sha,"encoding":"base64","size":bytes.len(),"content":STANDARD.encode(bytes)})
+                ok(self.read_blob(&path["/git/blobs/".len()..])?)
             }
-            (&Method::POST, "/git/blobs") => {
-                self.uploaded_blobs += 1;
-                let encoded = body["content"]
-                    .as_str()
-                    .ok_or(RepositoryError::Incomplete)?;
-                let bytes = STANDARD
-                    .decode(encoded)
-                    .map_err(|_| RepositoryError::Incomplete)?;
-                let sha = blob_id(&bytes);
-                self.blobs.insert(sha.clone(), bytes);
-                status = StatusCode::CREATED;
-                json!({"sha":sha})
-            }
-            (&Method::POST, "/git/trees") => {
-                assert_eq!(body["base_tree"], self.root);
-                self.tree = body["tree"]
-                    .as_array()
-                    .cloned()
-                    .ok_or(RepositoryError::Incomplete)?;
-                let mut built = self.files.clone();
-                for edit in &mut self.tree {
-                    let path = edit["path"]
-                        .as_str()
-                        .ok_or(RepositoryError::Incomplete)?
-                        .to_owned();
-                    if let Some(content) = edit["content"].as_str() {
-                        // Like GitHub, a content entry creates the blob and takes its ID.
-                        assert!(edit.get("sha").is_none());
-                        let bytes = content.as_bytes().to_vec();
-                        self.inline_blobs += 1;
-                        edit["sha"] = json!(blob_id(&bytes));
-                        edit.as_object_mut().map(|entry| entry.remove("content"));
-                        self.blobs.insert(blob_id(&bytes), bytes.clone());
-                        built.insert(path, bytes);
-                    } else if let Some(sha) = edit["sha"].as_str() {
-                        let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
-                        built.insert(path, bytes.clone());
-                    } else {
-                        built.remove(&path);
-                    }
-                }
-                let id = candidate_id(self.commits + 1, NEW_TREE, 1000);
-                self.built.insert(id.clone(), built);
-                status = StatusCode::CREATED;
-                json!({"sha":id})
-            }
-            (&Method::POST, "/git/commits") => {
-                assert_eq!(body["tree"], candidate_id(self.commits + 1, NEW_TREE, 1000));
-                assert_eq!(body["parents"], json!([self.tip]));
-                self.commits += 1;
-                status = StatusCode::CREATED;
-                json!({"sha":candidate_id(self.commits, RESULT, 2000)})
-            }
-            (&Method::PATCH, "/git/refs/heads/devices/sample") => {
-                let candidate = candidate_id(self.commits, RESULT, 2000);
-                assert_eq!(body, json!({"sha":candidate,"force":false}));
-                self.ref_updates += 1;
-                if self.reject {
-                    status = StatusCode::UNPROCESSABLE_ENTITY;
-                    self.tip = WINNER.into();
-                    Value::Null
-                } else {
-                    for edit in &self.tree {
-                        let path = edit["path"].as_str().ok_or(RepositoryError::Incomplete)?;
-                        if let Some(sha) = edit["sha"].as_str() {
-                            let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
-                            self.files.insert(path.into(), bytes.clone());
-                        } else {
-                            self.files.remove(path);
-                            if !path.starts_with("PSC/") {
-                                self.content_deletes += 1;
-                            }
-                        }
-                    }
-                    self.tip = candidate;
-                    self.root = candidate_id(self.commits, NEW_TREE, 1000);
-                    if let Some(cancel) = &self.cancel_on_publish {
-                        cancel.cancel();
-                    }
-                    ref_value(&self.tip)
-                }
-            }
-            _ => return Err(RepositoryError::Incomplete),
-        };
-        Ok((status, result))
+            (&Method::POST, "/git/blobs") => created(self.create_blob(&body)?),
+            (&Method::POST, "/git/trees") => created(self.create_tree(&body)?),
+            (&Method::POST, "/git/commits") => created(self.create_commit(&body)),
+            (&Method::PATCH, "/git/refs/heads/devices/sample") => self.update_ref(&body),
+            _ => Err(RepositoryError::Incomplete),
+        }
     }
+
+    fn read_blob(&mut self, sha: &str) -> Result<Value, RepositoryError> {
+        let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
+        if self
+            .files
+            .iter()
+            .any(|(path, file)| !path.starts_with("PSC/") && file == bytes)
+        {
+            self.content_gets += 1;
+        }
+        Ok(
+            json!({"sha":sha,"encoding":"base64","size":bytes.len(),"content":STANDARD.encode(bytes)}),
+        )
+    }
+
+    fn create_blob(&mut self, body: &Value) -> Result<Value, RepositoryError> {
+        self.uploaded_blobs += 1;
+        let encoded = body["content"]
+            .as_str()
+            .ok_or(RepositoryError::Incomplete)?;
+        let bytes = STANDARD
+            .decode(encoded)
+            .map_err(|_| RepositoryError::Incomplete)?;
+        let sha = blob_id(&bytes);
+        self.blobs.insert(sha.clone(), bytes);
+        Ok(json!({"sha":sha}))
+    }
+
+    fn create_tree(&mut self, body: &Value) -> Result<Value, RepositoryError> {
+        assert_eq!(body["base_tree"], self.root);
+        self.tree = body["tree"]
+            .as_array()
+            .cloned()
+            .ok_or(RepositoryError::Incomplete)?;
+        let mut built = self.files.clone();
+        let mut tree = std::mem::take(&mut self.tree);
+        for edit in &mut tree {
+            self.build_entry(edit, &mut built)?;
+        }
+        self.tree = tree;
+        let id = candidate_id(self.commits + 1, NEW_TREE, 1000);
+        self.built.insert(id.clone(), built);
+        Ok(json!({"sha":id}))
+    }
+
+    fn build_entry(
+        &mut self,
+        edit: &mut Value,
+        built: &mut BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), RepositoryError> {
+        let path = edit["path"]
+            .as_str()
+            .ok_or(RepositoryError::Incomplete)?
+            .to_owned();
+        if let Some(content) = edit["content"].as_str() {
+            // Like GitHub, a content entry creates the blob and takes its ID.
+            assert!(edit.get("sha").is_none());
+            let bytes = content.as_bytes().to_vec();
+            self.inline_blobs += 1;
+            edit["sha"] = json!(blob_id(&bytes));
+            edit.as_object_mut().map(|entry| entry.remove("content"));
+            self.blobs.insert(blob_id(&bytes), bytes.clone());
+            built.insert(path, bytes);
+        } else if let Some(sha) = edit["sha"].as_str() {
+            let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
+            built.insert(path, bytes.clone());
+        } else {
+            built.remove(&path);
+        }
+        Ok(())
+    }
+
+    fn create_commit(&mut self, body: &Value) -> Value {
+        assert_eq!(body["tree"], candidate_id(self.commits + 1, NEW_TREE, 1000));
+        assert_eq!(body["parents"], json!([self.tip]));
+        self.commits += 1;
+        json!({"sha":candidate_id(self.commits, RESULT, 2000)})
+    }
+
+    fn update_ref(&mut self, body: &Value) -> Result<(StatusCode, Value), RepositoryError> {
+        let candidate = candidate_id(self.commits, RESULT, 2000);
+        assert_eq!(*body, json!({"sha":candidate,"force":false}));
+        self.ref_updates += 1;
+        if self.reject {
+            self.tip = WINNER.into();
+            return Ok((StatusCode::UNPROCESSABLE_ENTITY, Value::Null));
+        }
+        for edit in &self.tree {
+            let path = edit["path"].as_str().ok_or(RepositoryError::Incomplete)?;
+            if let Some(sha) = edit["sha"].as_str() {
+                let bytes = self.blobs.get(sha).ok_or(RepositoryError::Incomplete)?;
+                self.files.insert(path.into(), bytes.clone());
+            } else {
+                self.files.remove(path);
+                if !path.starts_with("PSC/") {
+                    self.content_deletes += 1;
+                }
+            }
+        }
+        self.tip = candidate;
+        self.root = candidate_id(self.commits, NEW_TREE, 1000);
+        if let Some(cancel) = &self.cancel_on_publish {
+            cancel.cancel();
+        }
+        Ok((StatusCode::OK, ref_value(&self.tip)))
+    }
+}
+
+fn created(value: Value) -> Result<(StatusCode, Value), RepositoryError> {
+    Ok((StatusCode::CREATED, value))
+}
+
+fn tree_listing(id: &str, files: &BTreeMap<String, Vec<u8>>) -> Value {
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(path, bytes)| {
+            json!({"path":path, "type":"blob", "mode":"100644", "sha":blob_id(bytes)})
+        })
+        .collect();
+    json!({"sha":id,"truncated":false,"tree":entries})
 }
 
 fn candidate_id(sequence: u32, first: &str, seed: u64) -> String {
@@ -397,136 +423,183 @@ fn config() -> AdapterConfig<'static> {
 #[tokio::test]
 async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances_checkpoint()
 -> Result<(), Box<dyn std::error::Error>> {
-    for (reject, cancel_on_publish) in [(false, false), (true, false), (false, true)] {
-        let scratch = tempfile::tempdir()?;
-        let local = scratch.path().join("local");
-        std::fs::create_dir(&local)?;
-        std::fs::write(local.join(NOTE), b"first note")?;
-        let mut local = FixtureFolder {
-            content: &local,
-            staging: scratch.path(),
-            cancel_before_put: None,
-            install_faults: &mut [],
-        };
-        let scope = Scope {
-            workspace_id: WORKSPACE,
-            app_id: "sample",
-        };
-        let mut device = StateStore::open(&scratch.path().join("device.sqlite"), scope, DEVICE)?;
-        device.try_sync()?.bind_route("github")?;
-        device.try_sync()?.commit_progress(&Progress {
-            index: vec![],
-            bases: cancel_on_publish
-                .then(|| PathChange::Set {
-                    path: NOTE.into(),
-                    entry: BaseEntry {
-                        content_hash: psc_core::sync::content_hash(b"common version"),
-                        revision: blob_id(b"common version"),
-                    },
-                })
-                .into_iter()
-                .collect(),
-            checkpoint: Some("prior-checkpoint".into()),
-            last_sync_at: None,
-        })?;
-        let repository = selected_with(10, 500_000)?;
-        let cancel = CancellationToken::default();
-        let mut replies = Replies::new(reject, cancel_on_publish);
-        replies.cancel_on_publish = cancel_on_publish.then(|| cancel.clone());
-        let network = Recorded(Mutex::new(replies));
-        let mut adapter = Batch::new(&repository, &network, config())?;
-        // A caller can drop its sync future before the normal cleanup runs.
-        // Seed an abandoned candidate and prove the next cycle never publishes it.
-        adapter
-            .apply(Change::put(
-                "abandoned.md",
-                b"unfinished attempt".to_vec(),
-                WriteGuard::Missing,
-            ))
-            .await
-            .map_err(io_adapter)?;
-        let mut status = SyncStatus::default();
-        let app = AppProfile {
-            display_name: "Sample",
-            folder: "Sample",
-            app_format: NonZeroU32::MIN,
-            app_version: "0.1.0",
-            platform: "macos",
-        };
-        let result = status
-            .sync_now(
-                &mut device,
-                &mut local,
-                &mut adapter,
-                &Settings::default(),
-                SyncOptions {
-                    device: ConflictContext {
-                        device_label: "Synthetic Mac",
-                        now: OffsetDateTime::UNIX_EPOCH,
-                    },
-                    app: &app,
-                    cancel: &cancel,
-                    budget: None,
-                },
-                |_| {},
-            )
-            .await;
-        let after = device.snapshot()?;
-        let replies = network
-            .0
-            .lock()
-            .map_err(|_| io::Error::other("recorded state lock"))?;
-        assert_eq!(replies.commits, 1);
-        assert_eq!(replies.ref_updates, 1);
-        assert!(!replies.files.contains_key("Sample/abandoned.md"));
-        assert!(
-            replies
-                .tree
-                .iter()
-                .all(|entry| entry["path"] != "Sample/abandoned.md")
-        );
-        if reject {
-            assert!(matches!(
-                result,
-                Err(SyncError::Adapter(AdapterError::PreconditionFailed))
-            ));
-            assert_eq!(after.checkpoint.as_deref(), Some("prior-checkpoint"));
-            assert!(after.bases.is_empty());
-            assert_eq!(replies.files.len(), 1);
-        } else {
-            assert!(result.is_ok());
-            assert_eq!(after.checkpoint.as_deref(), Some(RESULT));
-            let expected: &[u8] = if cancel_on_publish {
-                let copies = device.try_sync()?.list_conflicts()?;
-                assert_eq!(copies.len(), 1);
-                let copy = &copies[0];
-                assert!(!copy.staged);
-                assert_eq!(
-                    replies.files[&format!("Sample/{}", copy.copy_path)],
-                    b"first note"
-                );
-                assert_eq!(
-                    after.bases.get(&copy.copy_path).map(|base| &base.revision),
-                    Some(&blob_id(b"first note"))
-                );
-                b"original note"
-            } else {
-                b"first note"
-            };
-            assert_eq!(
-                after.bases.get(NOTE).map(|base| &base.revision),
-                Some(&blob_id(expected))
-            );
-            assert_eq!(replies.files[PROVIDER_NOTE], expected);
-            assert!(replies.files.contains_key("PSC/apps/sample.json"));
-            assert!(
-                replies
-                    .files
-                    .keys()
-                    .any(|path| path.starts_with("PSC/devices/"))
-            );
-        }
+    for race in [Race::None, Race::RejectedRef, Race::CancelOnPublish] {
+        publish_cycle(race).await?;
     }
+    Ok(())
+}
+
+/// What happens around the single ref update.
+#[derive(Clone, Copy, PartialEq)]
+enum Race {
+    None,
+    RejectedRef,
+    CancelOnPublish,
+}
+
+const SAMPLE_APP: AppProfile<'static> = AppProfile {
+    display_name: "Sample",
+    folder: "Sample",
+    app_format: NonZeroU32::MIN,
+    app_version: "0.1.0",
+    platform: "macos",
+};
+
+async fn publish_cycle(race: Race) -> Result<(), Box<dyn std::error::Error>> {
+    let scratch = tempfile::tempdir()?;
+    let local = scratch.path().join("local");
+    std::fs::create_dir(&local)?;
+    std::fs::write(local.join(NOTE), b"first note")?;
+    let mut local = FixtureFolder {
+        content: &local,
+        staging: scratch.path(),
+        cancel_before_put: None,
+        install_faults: &mut [],
+    };
+    let mut device = bound_device(&scratch.path().join("device.sqlite"), race)?;
+    let repository = selected_with(10, 500_000)?;
+    let cancel = CancellationToken::default();
+    let mut replies = Replies::new(race == Race::RejectedRef, race == Race::CancelOnPublish);
+    replies.cancel_on_publish = (race == Race::CancelOnPublish).then(|| cancel.clone());
+    let network = Recorded(Mutex::new(replies));
+    let mut adapter = Batch::new(&repository, &network, config())?;
+    seed_abandoned_attempt(&mut adapter).await?;
+    let options = SyncOptions {
+        device: ConflictContext {
+            device_label: "Synthetic Mac",
+            now: OffsetDateTime::UNIX_EPOCH,
+        },
+        app: &SAMPLE_APP,
+        cancel: &cancel,
+        budget: None,
+    };
+    let mut status = SyncStatus::default();
+    let result = status
+        .sync_now(
+            &mut device,
+            &mut local,
+            &mut adapter,
+            &Settings::default(),
+            options,
+            |_| {},
+        )
+        .await;
+    let replies = network
+        .0
+        .lock()
+        .map_err(|_| io::Error::other("recorded state lock"))?;
+    assert_abandoned_attempt_dropped(&replies);
+    if race != Race::RejectedRef {
+        assert!(result.is_ok());
+        return assert_published(&mut device, &replies, race);
+    }
+    assert!(matches!(
+        result,
+        Err(SyncError::Adapter(AdapterError::PreconditionFailed))
+    ));
+    assert_nothing_committed(&mut device, &replies)
+}
+
+fn assert_nothing_committed(
+    device: &mut StateStore,
+    replies: &Replies,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let after = device.snapshot()?;
+    assert_eq!(after.checkpoint.as_deref(), Some("prior-checkpoint"));
+    assert!(after.bases.is_empty());
+    assert_eq!(replies.files.len(), 1);
+    Ok(())
+}
+
+/// A caller can drop its sync future before the normal cleanup runs.
+/// Seed an abandoned candidate so the next cycle can prove it never publishes it.
+async fn seed_abandoned_attempt(adapter: &mut impl StorageAdapter) -> io::Result<()> {
+    adapter
+        .apply(Change::put(
+            "abandoned.md",
+            b"unfinished attempt".to_vec(),
+            WriteGuard::Missing,
+        ))
+        .await
+        .map(|_| ())
+        .map_err(io_adapter)
+}
+
+/// A device bound to GitHub with a prior checkpoint, and a shared base when
+/// the case needs a conflicting note.
+fn bound_device(database: &Path, race: Race) -> Result<StateStore, Box<dyn std::error::Error>> {
+    let scope = Scope {
+        workspace_id: WORKSPACE,
+        app_id: "sample",
+    };
+    let mut device = StateStore::open(database, scope, DEVICE)?;
+    device.try_sync()?.bind_route("github")?;
+    device.try_sync()?.commit_progress(&Progress {
+        index: vec![],
+        bases: (race == Race::CancelOnPublish)
+            .then(|| PathChange::Set {
+                path: NOTE.into(),
+                entry: BaseEntry {
+                    content_hash: psc_core::sync::content_hash(b"common version"),
+                    revision: blob_id(b"common version"),
+                },
+            })
+            .into_iter()
+            .collect(),
+        checkpoint: Some("prior-checkpoint".into()),
+        last_sync_at: None,
+    })?;
+    Ok(device)
+}
+
+fn assert_abandoned_attempt_dropped(replies: &Replies) {
+    assert_eq!(replies.commits, 1);
+    assert_eq!(replies.ref_updates, 1);
+    assert!(!replies.files.contains_key("Sample/abandoned.md"));
+    assert!(
+        replies
+            .tree
+            .iter()
+            .all(|entry| entry["path"] != "Sample/abandoned.md")
+    );
+}
+
+fn assert_published(
+    device: &mut StateStore,
+    replies: &Replies,
+    race: Race,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let after = device.snapshot()?;
+    assert_eq!(after.checkpoint.as_deref(), Some(RESULT));
+    let expected: &[u8] = if race == Race::CancelOnPublish {
+        let copies = device.try_sync()?.list_conflicts()?;
+        assert_eq!(copies.len(), 1);
+        let copy = &copies[0];
+        assert!(!copy.staged);
+        assert_eq!(
+            replies.files[&format!("Sample/{}", copy.copy_path)],
+            b"first note"
+        );
+        assert_eq!(
+            after.bases.get(&copy.copy_path).map(|base| &base.revision),
+            Some(&blob_id(b"first note"))
+        );
+        b"original note"
+    } else {
+        b"first note"
+    };
+    assert_eq!(
+        after.bases.get(NOTE).map(|base| &base.revision),
+        Some(&blob_id(expected))
+    );
+    assert_eq!(replies.files[PROVIDER_NOTE], expected);
+    assert!(replies.files.contains_key("PSC/apps/sample.json"));
+    assert!(
+        replies
+            .files
+            .keys()
+            .any(|path| path.starts_with("PSC/devices/"))
+    );
     Ok(())
 }
 
