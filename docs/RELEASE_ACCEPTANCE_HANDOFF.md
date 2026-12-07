@@ -47,9 +47,9 @@ Record commit IDs and approved non-sensitive evidence in the relevant B14/B23/B2
 
 Review the selected revision independently against [architecture](ARCHITECTURE.md), [rules](../RULES.md), [decisions](DECISIONS.md), the public contracts and actual implementations. Focus on authentication and revocation, Keychain/Keystore handling, redaction, least privilege, untrusted provider paths and metadata, guarded writes and conflict preservation, deletion/tombstone safety, crash recovery and checkpoint durability, bounds/retries, and dependency/license evidence. Review the B14/B23/B24 results when available; distinguish confirmed bugs from untested assumptions. Report severity, file/line evidence, reproducible failure, recommended fix and required regression test. Do not implement, approve the release, or mark R2 done on the basis of this brief.
 
-## Owner decision still required
+## Google verification timing
 
-The approved first release is GitHub and local folders on macOS and Android; Drive is 1.1 ([decision register](DECISIONS.md)). B26 still lists Google consent verification. Proposal: move that requirement to the Drive 1.1 release gate while retaining all GitHub 1.0 consent, provider terms and approval requirements. Alternative: retain it as a 1.0 prerequisite. The proposal does not change the plan or waive verification until the owner explicitly approves.
+Decided 2026-12-07 ([decision register](DECISIONS.md)): Google consent verification moves to the Drive 1.1 release gate. All GitHub 1.0 consent, provider-terms and approval requirements remain. Not waived.
 
 ## Client integration
 

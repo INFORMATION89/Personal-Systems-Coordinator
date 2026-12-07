@@ -130,7 +130,7 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | **B24** | Soak and crash tests (the process killed at random points), scale tests (large folders, many images), migration test from format 1 | B23 | No data loss across runs; limits documented |
 | **R2** | **Opus security and privacy review:** sign-in flows, token handling, logging, file safety, dependency licenses | Opus | Findings fixed (Sonnet) or accepted (owner) |
 | **B25** | Fix R2 findings | Sonnet | Re-checked |
-| **B26** | Release preparation: Google consent screen verification for "Personal Systems Coordinator" (owner submits; Sonnet prepares the material), public GitHub App, provider-terms check for a paid Commonplace, SBOM and notices, versioned packages, release notes | Owner and Sonnet | All items done or explicitly accepted |
+| **B26** | Release preparation: public GitHub App (Google consent screen verification moved to the Drive 1.1 gate, owner decision 2026-12-07), provider-terms check for a paid Commonplace, SBOM and notices, versioned packages, release notes | Owner and Sonnet | All items done or explicitly accepted |
 | **Release** | Owner approves PSC 1.0 | Consumer, beta, B14/B19/B23/B24, R2/B25/B26 | Stable API and package approval; accepted evidence and explicit publication approval |
 
 **Active delivery:** [#85 baseline/alpha](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/85), [#86 real Windows/Android consumer](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/86), [#87 beta and stable acceptance](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/87). Commonplace's [D-014/AL-1–AL-5 plan](https://github.com/INFORMATION89/Commonplace/pull/7) is the companion change. Keep all prior safety gates. No new speculative refactor track or scope expansion.
@@ -147,7 +147,7 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | B14 | A manual sync check using the dedicated GitHub test repository |
 | Checkpoints 1–3 | Running the demos with the written guides |
 | B20 | A phone (or approval to rely on the emulator plus one manual check) |
-| B26 | Submitting Google verification; making the GitHub App public |
+| B26 | Making the GitHub App public (Google verification: Drive 1.1 gate) |
 | Always | Reviewing and merging PRs; nobody else merges |
 
 ## 3a. ChatGPT/Codex's steps and reviews (tier C, one-month primary environment)

@@ -80,7 +80,7 @@
 
 **Simplification closed 2026-12-07.** S0–S6 (#79–#84) are integrated on top of #78 in one consolidation PR. S5 passed [independent review](REVIEW_S5_2026-12-07.md); S6 passed [review](REVIEW_S6_2026-12-07.md) with its splits kept because they are reviewed and behaviour-identical, and reverting them would add churn without benefit. S7 is closed without a gate change: the Clippy ratchet (no new warnings) and the safety lint denials remain mandatory; 106 existing Linux warnings are recorded as quality debt, not cleared by cosmetic splits or blanket suppressions. Any change to mandatory quality gates needs owner approval. The 50% line target is dropped.
 
-**Next work:** #85 — merge #78, then the consolidation PR; then B21-alpha (minimum Windows SDK) and private alpha artifacts. #86 — first real Commonplace Windows/Android alpha. #87 — physical-device/live provider, R2/B25, B26 and stable release. Google verification timing is unresolved and not waived. No merge or publication authorized by this documentation.
+**Next work:** #85 — merge #78, then the consolidation PR; then B21-alpha (minimum Windows SDK) and private alpha artifacts. #86 — first real Commonplace Windows/Android alpha. #87 — physical-device/live provider, R2/B25, B26 and stable release. Google verification moved to the Drive 1.1 gate (owner, 2026-12-07); not waived. No merge or publication authorized by this documentation.
 
 
 ### App integration
