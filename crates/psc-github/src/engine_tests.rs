@@ -397,7 +397,7 @@ impl LocalFiles for FixtureFolder<'_> {
         if !component(key) {
             return Err(AdapterError::PermissionDenied.into());
         }
-        let destination = self.staging.join(key);
+        let destination = self.staging.join(staged_name(key));
         if destination.exists() {
             return Err(SyncError::LocalChanged);
         }
@@ -408,12 +408,17 @@ impl LocalFiles for FixtureFolder<'_> {
         if !component(key) {
             return Err(AdapterError::PermissionDenied.into());
         }
-        match fs::read(self.staging.join(key)) {
+        match fs::read(self.staging.join(staged_name(key))) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(AdapterError::Storage.into()),
         }
     }
+}
+
+/// The engine's staging keys are opaque and can hold characters a filename cannot.
+fn staged_name(key: &str) -> String {
+    key.replace(':', "-")
 }
 
 fn config() -> AdapterConfig<'static> {

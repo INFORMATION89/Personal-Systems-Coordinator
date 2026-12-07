@@ -2,10 +2,20 @@
 
 uniffi::setup_scaffolding!();
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "windows"
+))]
 mod api;
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "windows"
+))]
 pub use api::*;
 
 /// Settings mappings shared with the developer command-line tool. Not part of the SDK.

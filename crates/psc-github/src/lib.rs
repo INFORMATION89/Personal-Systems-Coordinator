@@ -703,7 +703,7 @@ struct ComparedFile {
     previous_filename: Option<String>,
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
 mod tests;

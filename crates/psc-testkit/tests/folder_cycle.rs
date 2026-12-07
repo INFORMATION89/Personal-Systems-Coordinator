@@ -1,6 +1,11 @@
 //! Exercise the engine and its scanner against isolated real folders.
 
-#![cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#![cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "windows"
+))]
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
@@ -445,5 +450,59 @@ fn the_engine_defers_an_online_only_subtree_and_syncs_other_paths() -> io::Resul
     assert_eq!(report.downloaded, 1);
     assert_eq!(fs::read(mac.content.path.join(NOTE))?, b"base");
     assert_eq!(fs::read(mac.content.path.join("visible.md"))?, b"available");
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn names(directory: &Path) -> io::Result<Vec<String>> {
+    let mut names = fs::read_dir(directory)?
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect::<io::Result<Vec<_>>>()?;
+    names.sort_unstable();
+    Ok(names)
+}
+
+/// A known Windows limitation (docs/APP_INTEGRATION.md): a case-only rename stays on the
+/// device that made it. This records that neither side loses content in the meantime.
+#[cfg(target_os = "windows")]
+#[test]
+fn a_case_only_rename_stays_local_and_loses_nothing() -> io::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let local = tempfile::tempdir()?;
+    let settings = Settings::default();
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let mut remote = checked(FolderAdapter::open(
+        workspace.path(),
+        config(&settings),
+        IsolatedWriters::default(),
+    ))?;
+    checked(checked(immediate(open_workspace(
+        &mut remote,
+        &settings,
+        WORKSPACE,
+        APP_ID,
+        now,
+    )))?)?;
+    let mut device = Device::new(local.path(), MAC, "Laptop", &settings)?;
+    let notes = device.content.path.join("notes");
+    fs::create_dir_all(&notes)?;
+    // Enough other files that one missing name is not a mass deletion.
+    for index in 0..30 {
+        fs::write(notes.join(format!("{index}.md")), index.to_string())?;
+    }
+    fs::write(notes.join("a.md"), b"first")?;
+    device.sync(&mut remote, &settings, now)?;
+    let shared = workspace.path().join(APP).join("notes");
+
+    fs::rename(notes.join("a.md"), notes.join("A.md"))?;
+    let renamed = device.sync(&mut remote, &settings, now)?;
+    fs::write(notes.join("A.md"), b"edited after the rename")?;
+    let edited = device.sync(&mut remote, &settings, now)?;
+    println!("{renamed:?}\n{edited:?}");
+
+    assert!(names(&shared)?.contains(&"a.md".into()));
+    assert_eq!(fs::read(shared.join("a.md"))?, b"first");
+    assert_eq!(fs::read(notes.join("A.md"))?, b"edited after the rename");
+    assert_eq!((renamed.deleted, edited.deleted), (0, 0));
     Ok(())
 }

@@ -384,6 +384,10 @@ pub(crate) fn is_dataless(_: &Stat) -> bool {
     false
 }
 
+pub(crate) fn kind(stat: &Stat) -> FileType {
+    FileType::from_raw_mode(stat.st_mode)
+}
+
 pub(crate) fn regular_and_local(stat: &Stat) -> Result<(), AdapterError> {
     if !FileType::from_raw_mode(stat.st_mode).is_file() {
         return Err(AdapterError::PermissionDenied);

@@ -5,9 +5,9 @@
 pub mod config;
 pub mod error;
 pub mod metadata;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod scanner;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod sync;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod workspace;

@@ -29,7 +29,7 @@ fn loads_and_reports_every_checked_in_scenario() -> Result<(), Box<dyn std::erro
         .iter()
         .map(run_scenario)
         .collect::<io::Result<Vec<_>>>()?;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     assert!(outcomes.iter().all(|outcome| *outcome == Outcome::Passed));
 
     let output = Command::new(env!("CARGO_BIN_EXE_psc-testkit"))

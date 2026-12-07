@@ -3,10 +3,10 @@
 #![forbid(unsafe_code)]
 
 mod fixtures;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[doc(hidden)]
 pub mod model;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod runner;
 
 pub use fixtures::{FixtureFile, InitialState, Scenario, load_scenarios};
@@ -76,12 +76,12 @@ pub enum Outcome {
 /// Execute and check a scenario on the supported offline engine platforms.
 pub fn run_scenario(scenario: &Scenario) -> io::Result<Outcome> {
     let environment = scenario.prepare().map_err(io::Error::other)?;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         runner::run(scenario, environment)?;
         Ok(Outcome::Passed)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = environment;
         Ok(Outcome::NotImplemented)

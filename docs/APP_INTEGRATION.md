@@ -94,6 +94,22 @@ Use the typed variants and structured fields at the host boundary for
 localized messages. See the [error specification](../spec/ERRORS.md) and
 [exported errors](../crates/psc-ffi/src/api/error.rs).
 
+## Windows file behaviour (alpha)
+
+PSC refuses symbolic links, junctions and other reparse points inside the app and
+workspace folders, replaces files atomically and keeps removed files in private
+staging until the removal is settled. Known limitations of this alpha:
+
+- **Renaming a file by changing only its letter case does not sync.** The shared
+  folder and other devices keep the old name, and later edits to the renamed file
+  stay on the device that renamed it. The sync report shows no error. Nothing is
+  deleted. Until this is fixed, apps should not offer case-only renames.
+  Two files whose names differ only by case cannot both exist in a Windows folder.
+- **A shared name that Windows cannot hold stops the sync.** Names such as
+  `a?b.md` or `con.md`, created on another platform, fail the sync with
+  `permission_denied` until the file is renamed there. Apps that sync to Windows
+  should refuse these names on every platform.
+
 ## Version and compatibility
 
 - **Package version.** The workspace currently declares version 0.1.0 in

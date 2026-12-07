@@ -8,10 +8,9 @@ use psc_adapter::{
     AdapterError, Applied, Capabilities, Change, DeletionRecord, ListedFile, Listing,
     MetadataSnapshot, RemovalChange, StorageAdapter, StoredFile, WriteGuard,
 };
-use rustix::fs::FileType;
 use sha2::{Digest, Sha256};
 
-use crate::rooted::{Rooted, component, is_dataless, regular_and_local, revision};
+use crate::rooted::{Rooted, component, is_dataless, kind, regular_and_local, revision};
 
 const STAGING_DIRECTORY: &str = "staging";
 const SCRATCH_DIRECTORY: &str = "incoming";
@@ -205,7 +204,7 @@ impl<P: FolderPlatform> FolderAdapter<P> {
             if self.online_only(&entry.path) || is_dataless(&entry.stat) {
                 return Err(AdapterError::Unavailable);
             }
-            let kind = FileType::from_raw_mode(entry.stat.st_mode);
+            let kind = kind(&entry.stat);
             if kind.is_dir() {
                 return Ok(true);
             }
@@ -322,7 +321,7 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
                 .path
                 .strip_prefix(&prefix)
                 .ok_or(AdapterError::Storage)?;
-            let kind = FileType::from_raw_mode(entry.stat.st_mode);
+            let kind = kind(&entry.stat);
             if self.online_only(&entry.path) || is_dataless(&entry.stat) {
                 unavailable.push(path.into());
                 return Ok(false);

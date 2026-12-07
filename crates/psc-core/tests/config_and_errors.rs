@@ -2,13 +2,13 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use psc_adapter::AdapterError;
 use psc_core::config::{HostConfig, Settings};
 use psc_core::error::PscError;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use psc_core::sync::SyncError;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use psc_state::StateError;
 use serde_json::json;
 
@@ -105,7 +105,7 @@ fn errors_use_stable_codes_and_machine_readable_fields() -> Result<(), serde_jso
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn sync_errors_preserve_actionable_safety_codes() -> Result<(), serde_json::Error> {
     for (internal, expected, code) in [
@@ -133,7 +133,7 @@ fn sync_errors_preserve_actionable_safety_codes() -> Result<(), serde_json::Erro
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn sync_errors_preserve_retry_details_and_hide_internal_failures() {
     assert_eq!(

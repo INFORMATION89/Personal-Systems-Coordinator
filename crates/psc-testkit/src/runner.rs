@@ -30,7 +30,12 @@ use crate::{FakeClock, Scenario, ScenarioEnvironment};
 
 #[cfg(all(
     test,
-    any(target_os = "macos", target_os = "linux", target_os = "android")
+    any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "windows"
+    )
 ))]
 mod folder;
 
