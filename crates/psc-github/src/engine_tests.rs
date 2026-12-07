@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::{fs, io};
 
-use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
+use psc_adapter::{AdapterError, Change, RemovalChange, StorageAdapter, WriteGuard};
 use psc_core::config::Settings;
 use psc_core::scanner::{ScanResult, scan_local};
 use psc_core::sync::{
@@ -438,11 +438,11 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
         // A caller can drop its sync future before the normal cleanup runs.
         // Seed an abandoned candidate and prove the next cycle never publishes it.
         adapter
-            .put(
+            .apply(Change::put(
                 "abandoned.md",
                 b"unfinished attempt".to_vec(),
                 WriteGuard::Missing,
-            )
+            ))
             .await
             .map_err(io_adapter)?;
         let mut status = SyncStatus::default();
@@ -570,7 +570,10 @@ async fn the_adapter_publishes_a_deleted_file_and_its_tombstone_together()
     };
     let revision = blob_id(b"original note");
     adapter
-        .delete_with_tombstone(&revision, record.clone())
+        .apply(Change::Remove(RemovalChange::Atomic {
+            expected: &revision,
+            record: record.clone(),
+        }))
         .await
         .map_err(io_adapter)?;
     assert_eq!(adapter.tombstones().await.map_err(io_adapter)?, [record]);
@@ -613,8 +616,14 @@ async fn a_move_reuses_the_existing_blob_and_publishes_the_deletion_record_in_th
     let revision = blob_id(b"original note");
     assert_eq!(
         adapter
-            .move_with_tombstone("renamed.md", &revision, record)
+            .apply(Change::Move {
+                to: "renamed.md",
+                expected: &revision,
+                record
+            })
             .await
+            .map_err(io_adapter)?
+            .revision()
             .map_err(io_adapter)?,
         revision,
     );

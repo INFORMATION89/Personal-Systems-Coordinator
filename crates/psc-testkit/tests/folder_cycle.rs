@@ -13,7 +13,7 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
+use psc_adapter::{AdapterError, Change, RemovalChange, StorageAdapter, WriteGuard};
 use psc_core::config::Settings;
 use psc_core::scanner::{ScanResult, scan_local};
 use psc_core::sync::{
@@ -120,7 +120,7 @@ impl LocalFiles for LocalFolder {
         let guard = prior.as_ref().map_or(WriteGuard::Missing, |file| {
             WriteGuard::Match(&file.revision)
         });
-        immediate(self.files.put(path, bytes.to_vec(), guard))??;
+        immediate(self.files.apply(Change::put(path, bytes.to_vec(), guard)))??;
         scan_local(&self.path, &BTreeMap::new(), &self.settings)?
             .index
             .remove(path)
@@ -132,7 +132,11 @@ impl LocalFiles for LocalFolder {
         if content_hash(&observed.bytes) != expected {
             return Err(SyncError::LocalChanged);
         }
-        immediate(self.files.stage_removal(path, &observed.revision, key))??;
+        immediate(self.files.apply(Change::Remove(RemovalChange::Stage {
+            path,
+            expected: &observed.revision,
+            key,
+        })))??;
         Ok(())
     }
 
@@ -317,11 +321,13 @@ fn real_folders_create_update_and_recover_a_confirmed_deletion() -> io::Result<(
             .try_sync()
             .and_then(|mut session| session.record_pending(stage_key, &operation)),
     )?;
-    checked(checked(immediate(remote.stage_removal(
-        NOTE,
-        &record.revision,
-        stage_key,
-    )))?)?;
+    checked(checked(immediate(remote.apply(Change::Remove(
+        RemovalChange::Stage {
+            path: NOTE,
+            expected: &record.revision,
+            key: stage_key,
+        },
+    ))))?)?;
     assert!(checked(checked(immediate(remote.tombstones()))?)?.is_empty());
 
     mac.state = checked(StateStore::open(
@@ -412,19 +418,19 @@ fn the_engine_defers_an_online_only_subtree_and_syncs_other_paths() -> io::Resul
         APP_ID,
         now,
     )))?)?;
-    checked(checked(immediate(remote.put(
+    checked(checked(immediate(remote.apply(Change::put(
         NOTE,
         b"base".to_vec(),
         WriteGuard::Missing,
-    )))?)?;
+    ))))?)?;
 
     let mut mac = Device::new(mac_dir.path(), MAC, "Mac", &settings)?;
     mac.sync(&mut remote, &settings, now)?;
-    checked(checked(immediate(remote.put(
+    checked(checked(immediate(remote.apply(Change::put(
         "visible.md",
         b"available".to_vec(),
         WriteGuard::Missing,
-    )))?)?;
+    ))))?)?;
     access.offline = Some("Commonplace/notes");
     let mut placeholder_view = checked(FolderAdapter::open(
         workspace.path(),

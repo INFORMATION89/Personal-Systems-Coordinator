@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-use psc_adapter::{AdapterError, MetadataSnapshot, StorageAdapter};
+use psc_adapter::{AdapterError, Change, MetadataSnapshot, StorageAdapter};
 use psc_state::Snapshot;
 use serde::{Serialize, de::DeserializeOwned};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -460,10 +460,10 @@ async fn update<T>(
                 result,
             } if attempts <= u64::from(settings.max_retries) => {
                 match remote
-                    .write_metadata(&path, bytes, &snapshot.revision)
+                    .apply(Change::write_metadata(&path, bytes, &snapshot.revision))
                     .await
                 {
-                    Ok(()) => return Ok(result),
+                    Ok(_) => return Ok(result),
                     Err(AdapterError::PreconditionFailed) => attempts += 1,
                     Err(error) => return Err(error.into()),
                 }

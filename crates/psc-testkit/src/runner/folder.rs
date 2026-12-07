@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::Path;
 
-use psc_adapter::{Capabilities, Listing, MetadataSnapshot, WriteGuard};
+use psc_adapter::{
+    Applied, Capabilities, Change, Listing, MetadataSnapshot, RemovalChange, WriteGuard,
+};
 use psc_folder::{FolderAdapter, FolderConfig, FolderPlatform};
 use tempfile::TempDir;
 
@@ -64,13 +66,19 @@ impl<'a> FolderReplay<'a> {
         let mut adapter = Self::open(root.path(), settings).map_err(adapter_io)?;
         let mut revisions = BTreeMap::new();
         for (path, file) in faults.files() {
-            let revision = complete(adapter.put(path, file.bytes.clone(), WriteGuard::Missing))?
-                .map_err(adapter_io)?;
+            let revision = complete(adapter.apply(Change::put(
+                path,
+                file.bytes.clone(),
+                WriteGuard::Missing,
+            )))?
+            .map_err(adapter_io)?
+            .revision()
+            .map_err(adapter_io)?;
             revisions.insert((path.clone(), file.revision.clone()), revision);
         }
         for (path, bytes) in seed_metadata(scenario)? {
             let snapshot = complete(adapter.metadata())?.map_err(adapter_io)?;
-            complete(adapter.write_metadata(&path, bytes, &snapshot.revision))?
+            complete(adapter.apply(Change::write_metadata(&path, bytes, &snapshot.revision)))?
                 .map_err(adapter_io)?;
         }
         let records = seed_tombstones(scenario)?;
@@ -117,7 +125,10 @@ impl<'a> FolderReplay<'a> {
         let guard = observed.as_ref().map_or(WriteGuard::Missing, |file| {
             WriteGuard::Match(&file.revision)
         });
-        self.adapter.put(path, bytes, guard).await.map(|_| ())
+        self.adapter
+            .apply(Change::put(path, bytes, guard))
+            .await
+            .map(|_| ())
     }
 
     async fn check_fault(&mut self, action: Action, path: &str) -> Result<(), AdapterError> {
@@ -185,91 +196,34 @@ impl StorageAdapter for FolderReplay<'_> {
         self.adapter.get(path).await
     }
 
-    async fn put(
-        &mut self,
-        path: &str,
-        bytes: Vec<u8>,
-        guard: WriteGuard<'_>,
-    ) -> Result<String, AdapterError> {
-        self.check_fault(Action::Put, path).await?;
-        self.adapter.put(path, bytes, guard).await
-    }
-
-    async fn delete(&mut self, path: &str, expected: &str) -> Result<(), AdapterError> {
-        self.check_fault(Action::Delete, path).await?;
-        self.adapter.delete(path, expected).await
-    }
-
     async fn metadata(&mut self) -> Result<MetadataSnapshot, AdapterError> {
         self.adapter.metadata().await
-    }
-
-    async fn write_metadata(
-        &mut self,
-        path: &str,
-        bytes: Vec<u8>,
-        expected: &str,
-    ) -> Result<(), AdapterError> {
-        self.adapter.write_metadata(path, bytes, expected).await
     }
 
     async fn tombstones(&mut self) -> Result<Vec<DeletionRecord>, AdapterError> {
         self.adapter.tombstones().await
     }
 
-    async fn delete_with_tombstone(
-        &mut self,
-        expected: &str,
-        record: DeletionRecord,
-    ) -> Result<(), AdapterError> {
-        self.adapter.delete_with_tombstone(expected, record).await
-    }
-
-    async fn move_with_tombstone(
-        &mut self,
-        to: &str,
-        expected: &str,
-        record: DeletionRecord,
-    ) -> Result<String, AdapterError> {
-        self.adapter.move_with_tombstone(to, expected, record).await
-    }
-
-    async fn stage_removal(
-        &mut self,
-        path: &str,
-        expected: &str,
-        key: &str,
-    ) -> Result<(), AdapterError> {
-        self.check_fault(Action::StageDelete, path).await?;
-        self.adapter.stage_removal(path, expected, key).await
-    }
-
     async fn staged_removal(&mut self, key: &str) -> Result<Option<StoredFile>, AdapterError> {
         self.adapter.staged_removal(key).await
     }
 
-    async fn publish_staged_removal(
-        &mut self,
-        key: &str,
-        record: DeletionRecord,
-    ) -> Result<(), AdapterError> {
-        self.check_fault(Action::PublishTombstone, &record.path)
-            .await?;
-        self.adapter.publish_staged_removal(key, record).await
-    }
-
-    async fn forget_tombstone(&mut self, record: &DeletionRecord) -> Result<(), AdapterError> {
-        self.adapter.forget_tombstone(record).await
-    }
-
-    async fn move_file(
-        &mut self,
-        from: &str,
-        to: &str,
-        expected: &str,
-    ) -> Result<(), AdapterError> {
-        self.check_fault(Action::Move, from).await?;
-        self.adapter.move_file(from, to, expected).await
+    async fn apply(&mut self, change: Change<'_>) -> Result<Applied, AdapterError> {
+        let fault = match &change {
+            Change::Put { path, .. } => Some((Action::Put, *path)),
+            Change::Remove(RemovalChange::Stage { path, .. }) => Some((Action::StageDelete, *path)),
+            Change::Remove(RemovalChange::Publish { record, .. }) => {
+                Some((Action::PublishTombstone, record.path.as_str()))
+            }
+            Change::Move { .. }
+            | Change::WriteMetadata { .. }
+            | Change::ForgetTombstone(_)
+            | Change::Remove(RemovalChange::Atomic { .. }) => None,
+        };
+        if let Some((action, path)) = fault {
+            self.check_fault(action, path).await?;
+        }
+        self.adapter.apply(change).await
     }
 }
 

@@ -264,7 +264,7 @@ A Cargo workspace:
 |---|---|---|
 | `psc-core` | Domain types, sync engine (§5), conflict and deletion rules, format handling. **No network or provider code.** | `psc-state`, adapter trait |
 | `psc-state` | Device-local state in SQLite: index, bases, checkpoints, pending file operations, lock, route, device ID | `rusqlite` |
-| `psc-adapter` | The `StorageAdapter` trait and capability flags; a fault-injecting in-memory adapter for tests | — |
+| `psc-adapter` | The `StorageAdapter` interface, route strategies, and a fault-injecting in-memory adapter for tests | — |
 | `psc-folder` | Local folder adapter | `psc-adapter` |
 | `psc-webdav` | WebDAV adapter (thin client: PROPFIND, GET, PUT, DELETE, MKCOL, MOVE). Version 1.1; crate created when B15/B16 start | `psc-transport` |
 | `psc-gdrive` | Google Drive adapter (thin REST client for the endpoints used). Version 1.1; crate created when B15/B16 start | `psc-transport` |
@@ -284,6 +284,8 @@ A Cargo workspace:
 | Server-side move | Yes | `MOVE` | Yes (change the parent) | Within a commit |
 | Content hash from provider | Computed locally | No (ETag only) | `sha256Checksum` matched the A5 fixture when present; otherwise download and hash | Git blob hash, computed locally to compare |
 | Batch commit | n/a | No | No | Yes: one commit per cycle |
+
+All guarded storage mutations go through `StorageAdapter::apply(Change)`. Each route declares one supported strategy: create-only, journaled, atomic, or batched. A GitHub mutation remains provisional until the guarded batch commits. Folder staging and publication are separate removal phases through the same entry point. The coordinator keeps the durable deletion journal, verifies the staged bytes, and retires the journal only after publication. Inspection of staged bytes is a read operation.
 
 ## 7. Providers and sign-in
 

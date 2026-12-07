@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use psc_adapter::{AdapterError, DeletionRecord, StorageAdapter};
+use psc_adapter::{AdapterError, Change, DeletionRecord, RemovalChange, StorageAdapter};
 use psc_state::{
     BaseEntry, DeletionStage, IndexEntry, PathChange, PendingFileOperation, Progress, StateError,
 };
@@ -59,7 +59,7 @@ impl DeletionHistory {
     ) -> Result<(), SyncError> {
         for record in self.expired {
             check()?;
-            remote.forget_tombstone(&record).await?;
+            remote.apply(Change::ForgetTombstone(&record)).await?;
         }
         Ok(())
     }
@@ -170,9 +170,12 @@ pub(super) async fn apply_removals(
                 let result = if cycle.remote.capabilities().removes_atomically() {
                     cycle
                         .remote
-                        .delete_with_tombstone(&current.revision, record)
+                        .apply(Change::Remove(RemovalChange::Atomic {
+                            expected: &current.revision,
+                            record,
+                        }))
                         .await
-                        .map(|()| JournalOutcome::Complete)
+                        .map(|_| JournalOutcome::Complete)
                         .map_err(SyncError::from)
                 } else {
                     journal_outgoing(cycle, &current.revision, record).await
@@ -389,10 +392,14 @@ async fn finish_journaled(
         cycle.check()?;
         match cycle
             .remote
-            .stage_removal(path, expected_revision, staging_path)
+            .apply(Change::Remove(RemovalChange::Stage {
+                path,
+                expected: expected_revision,
+                key: staging_path,
+            }))
             .await
         {
-            Ok(()) => staged = cycle.remote.staged_removal(staging_path).await?,
+            Ok(_) => staged = cycle.remote.staged_removal(staging_path).await?,
             Err(AdapterError::PreconditionFailed) => {
                 if cycle.remote.get(path).await?.is_some() {
                     cycle.session.retire_pending(id, operation)?;
@@ -429,10 +436,13 @@ async fn finish_journaled(
     cycle.check()?;
     match cycle
         .remote
-        .publish_staged_removal(staging_path, record)
+        .apply(Change::Remove(RemovalChange::Publish {
+            key: staging_path,
+            record,
+        }))
         .await
     {
-        Ok(()) => {
+        Ok(_) => {
             cycle.session.retire_pending(id, &verified)?;
             Ok(JournalOutcome::Complete)
         }

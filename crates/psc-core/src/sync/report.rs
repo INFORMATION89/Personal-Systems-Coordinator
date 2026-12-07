@@ -6,7 +6,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use psc_adapter::{AdapterError, Commit, Removal, StorageAdapter};
+use psc_adapter::{AdapterError, Capabilities, StorageAdapter};
 use psc_state::{PendingFileOperation, StateError, StateStore, SyncSession};
 use serde::Serialize;
 use time::{SignedDuration, UtcOffset, format_description::well_known::Rfc3339};
@@ -207,10 +207,8 @@ impl SyncRun<'_> {
         remote: &mut impl StorageAdapter,
         settings: &Settings,
     ) -> Result<psc_state::Progress, SyncError> {
-        let mut batch = match remote.capabilities().commit {
-            Commit::Batched => Some(BatchProgress::default()),
-            Commit::Immediate(Removal::Atomic | Removal::Journaled) => None,
-        };
+        let mut batch =
+            (remote.capabilities() == Capabilities::Batched).then(BatchProgress::default);
         if batch.is_some() {
             remote.start_batch();
         }

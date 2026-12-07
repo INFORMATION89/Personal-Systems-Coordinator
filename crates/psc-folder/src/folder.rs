@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use psc_adapter::{
-    AdapterError, Capabilities, Commit, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
-    Removal, StorageAdapter, StoredFile, WriteGuard, Writes,
+    AdapterError, Applied, Capabilities, Change, DeletionRecord, ListedFile, Listing,
+    MetadataSnapshot, RemovalChange, StorageAdapter, StoredFile, WriteGuard,
 };
 use rustix::fs::FileType;
 use sha2::{Digest, Sha256};
@@ -291,13 +291,10 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            writes: if self.platform.coordinates_all_writers() {
-                Writes::Guarded
-            } else {
-                Writes::CreateOnly
-            },
-            commit: Commit::Immediate(Removal::Journaled),
+        if self.platform.coordinates_all_writers() {
+            Capabilities::Journaled
+        } else {
+            Capabilities::CreateOnly
         }
     }
 
@@ -353,7 +350,47 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
         self.read_content(path)
     }
 
-    async fn put(
+    async fn metadata(&mut self) -> Result<MetadataSnapshot, AdapterError> {
+        self.guarded(|| self.metadata_view())
+    }
+
+    async fn tombstones(&mut self) -> Result<Vec<DeletionRecord>, AdapterError> {
+        let mut tombstones = Vec::new();
+        self.available_directory(&self.tombstones)?;
+        self.root.walk(&self.tombstones, |entry| {
+            let Some(name) = entry
+                .path
+                .rsplit('/')
+                .next()
+                .and_then(|name| name.strip_suffix(".jsonl"))
+            else {
+                return Ok(false);
+            };
+            let (entries, _) = self.read_records(&entry.path)?;
+            tombstones.extend(entries.into_iter().map(|entry| entry.from_device(name)));
+            Ok(false)
+        })?;
+        Ok(tombstones)
+    }
+
+    async fn staged_removal(
+        &mut self,
+        staging_key: &str,
+    ) -> Result<Option<StoredFile>, AdapterError> {
+        self.read_path(&self.staged_path(staging_key))
+    }
+
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "synchronous storage changes still execute when the shared async operation is polled"
+    )]
+    async fn apply(&mut self, change: Change<'_>) -> Result<Applied, AdapterError> {
+        self.apply_now(change)
+    }
+}
+
+impl<P: FolderPlatform> FolderAdapter<P> {
+    fn put(
         &mut self,
         path: &str,
         bytes: Vec<u8>,
@@ -386,15 +423,7 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
         }
     }
 
-    async fn delete(&mut self, _path: &str, _expected: &str) -> Result<(), AdapterError> {
-        Err(AdapterError::GuardUnavailable)
-    }
-
-    async fn metadata(&mut self) -> Result<MetadataSnapshot, AdapterError> {
-        self.guarded(|| self.metadata_view())
-    }
-
-    async fn write_metadata(
+    fn write_metadata(
         &mut self,
         path: &str,
         bytes: Vec<u8>,
@@ -419,34 +448,7 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
         })
     }
 
-    async fn tombstones(&mut self) -> Result<Vec<DeletionRecord>, AdapterError> {
-        let mut tombstones = Vec::new();
-        self.available_directory(&self.tombstones)?;
-        self.root.walk(&self.tombstones, |entry| {
-            let Some(name) = entry
-                .path
-                .rsplit('/')
-                .next()
-                .and_then(|name| name.strip_suffix(".jsonl"))
-            else {
-                return Ok(false);
-            };
-            let (entries, _) = self.read_records(&entry.path)?;
-            tombstones.extend(entries.into_iter().map(|entry| entry.from_device(name)));
-            Ok(false)
-        })?;
-        Ok(tombstones)
-    }
-
-    async fn delete_with_tombstone(
-        &mut self,
-        _: &str,
-        _: DeletionRecord,
-    ) -> Result<(), AdapterError> {
-        Err(AdapterError::GuardUnavailable)
-    }
-
-    async fn stage_removal(
+    fn stage_removal(
         &mut self,
         path: &str,
         expected_revision: &str,
@@ -462,14 +464,7 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
         })
     }
 
-    async fn staged_removal(
-        &mut self,
-        staging_key: &str,
-    ) -> Result<Option<StoredFile>, AdapterError> {
-        self.read_path(&self.staged_path(staging_key))
-    }
-
-    async fn publish_staged_removal(
+    fn publish_staged_removal(
         &mut self,
         staging_key: &str,
         record: DeletionRecord,
@@ -495,7 +490,7 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
         })
     }
 
-    async fn forget_tombstone(&mut self, record: &DeletionRecord) -> Result<(), AdapterError> {
+    fn forget_tombstone(&mut self, record: &DeletionRecord) -> Result<(), AdapterError> {
         let path = self.tombstone_path(&record.device_id)?;
         self.guarded(|| {
             let (mut entries, revision) = self.read_records(&path)?;
@@ -513,29 +508,35 @@ impl<P: FolderPlatform> StorageAdapter for FolderAdapter<P> {
         })
     }
 
-    async fn move_with_tombstone(
-        &mut self,
-        _: &str,
-        _: &str,
-        _: DeletionRecord,
-    ) -> Result<String, AdapterError> {
-        Err(AdapterError::GuardUnavailable)
-    }
-
-    async fn move_file(
-        &mut self,
-        from: &str,
-        to: &str,
-        expected: &str,
-    ) -> Result<(), AdapterError> {
-        let from = self.content_path(from)?;
-        let to = self.content_path(to)?;
-        self.guarded(|| {
-            if self.online_only(&from) {
-                return Err(AdapterError::Unavailable);
+    fn apply_now(&mut self, change: Change<'_>) -> Result<Applied, AdapterError> {
+        match change {
+            Change::Put { path, bytes, guard } => {
+                self.put(path, bytes, guard).map(Applied::Revision)
             }
-            self.root.move_guarded(&from, &to, expected)
-        })
+            Change::WriteMetadata {
+                path,
+                bytes,
+                expected,
+            } => self
+                .write_metadata(path, bytes, expected)
+                .map(|()| Applied::Done),
+            Change::Remove(RemovalChange::Stage {
+                path,
+                expected,
+                key,
+            }) => self
+                .stage_removal(path, expected, key)
+                .map(|()| Applied::Done),
+            Change::Remove(RemovalChange::Publish { key, record }) => self
+                .publish_staged_removal(key, record)
+                .map(|()| Applied::Done),
+            Change::ForgetTombstone(record) => {
+                self.forget_tombstone(record).map(|()| Applied::Done)
+            }
+            Change::Move { .. } | Change::Remove(RemovalChange::Atomic { .. }) => {
+                Err(AdapterError::GuardUnavailable)
+            }
+        }
     }
 }
 

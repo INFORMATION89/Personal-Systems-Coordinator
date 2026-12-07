@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
+use psc_adapter::{AdapterError, Change, StorageAdapter, WriteGuard};
 use psc_state::{BaseEntry, ConflictCopy, IndexEntry, NewConflictCopy, SyncSession};
 use time::{OffsetDateTime, UtcOffset};
 
@@ -191,12 +191,16 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                     self.check()?;
                     match self
                         .remote
-                        .put(&entry.copy_path, bytes.to_vec(), WriteGuard::Missing)
+                        .apply(Change::put(
+                            &entry.copy_path,
+                            bytes.to_vec(),
+                            WriteGuard::Missing,
+                        ))
                         .await
                     {
-                        Ok(revision) => {
+                        Ok(applied) => {
                             self.report.uploaded += 1;
-                            revision
+                            applied.revision()?
                         }
                         Err(AdapterError::PreconditionFailed) => {
                             match self.remote.get(&entry.copy_path).await? {

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
-use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
+use psc_adapter::{AdapterError, Change, RemovalChange, StorageAdapter, WriteGuard};
 use psc_core::config::Settings;
 use psc_core::scanner::{ScanResult, scan_local};
 use psc_core::sync::{
@@ -112,7 +112,7 @@ impl LocalFiles for SampleFiles {
         let guard = prior.as_ref().map_or(WriteGuard::Missing, |file| {
             WriteGuard::Match(&file.revision)
         });
-        ready(self.disk.put(path, bytes.to_vec(), guard))??;
+        ready(self.disk.apply(Change::put(path, bytes.to_vec(), guard)))??;
         scan_local(&self.content, &BTreeMap::new(), &self.settings)?
             .index
             .remove(path)
@@ -124,7 +124,11 @@ impl LocalFiles for SampleFiles {
         if content_hash(&file.bytes) != hash {
             return Err(SyncError::LocalChanged);
         }
-        ready(self.disk.stage_removal(path, &file.revision, key))??;
+        ready(self.disk.apply(Change::Remove(RemovalChange::Stage {
+            path,
+            expected: &file.revision,
+            key,
+        })))??;
         Ok(())
     }
 

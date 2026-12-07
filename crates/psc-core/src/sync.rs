@@ -17,7 +17,9 @@ use deletion::{
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-use psc_adapter::{AdapterError, DeletionRecord, StorageAdapter, StoredFile, WriteGuard, Writes};
+use psc_adapter::{
+    AdapterError, Capabilities, Change, DeletionRecord, StorageAdapter, StoredFile, WriteGuard,
+};
 use psc_state::{
     BaseEntry, ConflictCopy, IndexEntry, PathChange, Progress, StateError, SyncSession,
 };
@@ -245,7 +247,7 @@ async fn reconcile(
     let capabilities = cycle.remote.capabilities();
     let mut moved_paths = BTreeSet::new();
     let mut moves = Vec::new();
-    if capabilities.moves_atomically() && !history.stale {
+    if capabilities.removes_atomically() && !history.stale {
         for rename in &observed.renames {
             let (from, to) = (rename.from.as_str(), rename.to.as_str());
             if paths.contains(from)
@@ -395,18 +397,19 @@ async fn reconcile(
         }
         let revision = cycle
             .remote
-            .move_with_tombstone(
+            .apply(Change::Move {
                 to,
-                &base.revision,
-                DeletionRecord {
+                expected: &base.revision,
+                record: DeletionRecord {
                     path: from.into(),
                     content_hash: base.content_hash.clone(),
                     deleted_at: now.clone(),
                     device_id: previous.device_id.clone(),
                     ..Default::default()
                 },
-            )
-            .await?;
+            })
+            .await?
+            .revision()?;
         cycle.report.renamed += 1;
         forget_path(&mut progress, from);
         record(
@@ -566,10 +569,7 @@ async fn upload(
         mut revision,
         base,
     } = pending;
-    let guards_replacement = match cycle.remote.capabilities().writes {
-        Writes::Guarded => true,
-        Writes::CreateOnly => false,
-    };
+    let guards_replacement = cycle.remote.capabilities() != Capabilities::CreateOnly;
     let mut retries = cycle.settings.max_retries;
     loop {
         cycle.check()?;
@@ -588,8 +588,9 @@ async fn upload(
             .as_deref()
             .map_or(WriteGuard::Missing, WriteGuard::Match);
         cycle.check()?;
-        match cycle.remote.put(path, bytes, guard).await {
-            Ok(revision) => {
+        match cycle.remote.apply(Change::put(path, bytes, guard)).await {
+            Ok(applied) => {
+                let revision = applied.revision()?;
                 cycle.report.uploaded += 1;
                 record(
                     progress,

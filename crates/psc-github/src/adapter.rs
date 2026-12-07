@@ -1,8 +1,8 @@
 //! A transaction-scoped storage view backed by the Git data API.
 
 use psc_adapter::{
-    AdapterError, Capabilities, Commit, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
-    StorageAdapter, StoredFile, WriteGuard, Writes,
+    AdapterError, Applied, Capabilities, Change as StorageChange, DeletionRecord, ListedFile,
+    Listing, MetadataSnapshot, RemovalChange, StorageAdapter, StoredFile, WriteGuard,
 };
 use sha1::{Digest, Sha1};
 
@@ -161,7 +161,7 @@ impl<'a, T: Transport> Batch<'a, T> {
         from: &str,
         to: &str,
         expected: &str,
-    ) -> Result<(String, String, StagedFile), AdapterError> {
+    ) -> Result<(String, StagedFile), AdapterError> {
         self.observe().await?;
         let from = self.content_path(from)?;
         let to = self.content_path(to)?;
@@ -177,7 +177,7 @@ impl<'a, T: Transport> Batch<'a, T> {
             .get(&from)
             .and_then(Option::as_ref)
             .is_none_or(|entry| entry.reuse);
-        Ok((from, to, StagedFile { file, reuse }))
+        Ok((to, StagedFile { file, reuse }))
     }
 
     fn paths(&self) -> Result<BTreeSet<String>, AdapterError> {
@@ -292,10 +292,7 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            writes: Writes::Guarded,
-            commit: Commit::Batched,
-        }
+        Capabilities::Batched
     }
 
     async fn commit_batch(&mut self) -> Result<String, AdapterError> {
@@ -375,27 +372,6 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
         self.read(&self.content_path(path)?).await
     }
 
-    async fn put(
-        &mut self,
-        path: &str,
-        bytes: Vec<u8>,
-        guard: WriteGuard<'_>,
-    ) -> Result<String, AdapterError> {
-        self.observe().await?;
-        let full = self.content_path(path)?;
-        self.check_size(path, &bytes)?;
-        self.guard(&full, guard)?;
-        Ok(self.stage(full, bytes))
-    }
-
-    async fn delete(&mut self, path: &str, expected: &str) -> Result<(), AdapterError> {
-        self.observe().await?;
-        let path = self.content_path(path)?;
-        self.guard(&path, WriteGuard::Match(expected))?;
-        self.changes.insert(path, None);
-        Ok(())
-    }
-
     async fn metadata(&mut self) -> Result<MetadataSnapshot, AdapterError> {
         self.observe().await?;
         let snapshot = self.snapshot()?;
@@ -421,32 +397,6 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
             files,
             revision: self.metadata_revision()?,
         })
-    }
-
-    async fn write_metadata(
-        &mut self,
-        path: &str,
-        bytes: Vec<u8>,
-        expected: &str,
-    ) -> Result<(), AdapterError> {
-        self.observe().await?;
-        if !self.metadata_path(path) {
-            return Err(AdapterError::PermissionDenied);
-        }
-        if self.metadata_revision()? != expected {
-            return Err(AdapterError::PreconditionFailed);
-        }
-        self.check_size(path, &bytes)?;
-        let guard = self
-            .revision(path)?
-            .map_or(WriteGuard::Missing, WriteGuard::Match);
-        self.guard(path, guard)?;
-        self.metadata_generation = self
-            .metadata_generation
-            .checked_add(1)
-            .ok_or(AdapterError::Storage)?;
-        self.stage(path.into(), bytes);
-        Ok(())
     }
 
     async fn tombstones(&mut self) -> Result<Vec<DeletionRecord>, AdapterError> {
@@ -476,6 +426,81 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
             }
         }
         Ok(records)
+    }
+
+    async fn apply(&mut self, change: StorageChange<'_>) -> Result<Applied, AdapterError> {
+        match change {
+            StorageChange::Put { path, bytes, guard } => {
+                self.put(path, bytes, guard).await.map(Applied::Revision)
+            }
+            StorageChange::WriteMetadata {
+                path,
+                bytes,
+                expected,
+            } => self
+                .write_metadata(path, bytes, expected)
+                .await
+                .map(|()| Applied::Done),
+            StorageChange::Remove(RemovalChange::Atomic { expected, record }) => self
+                .delete_with_tombstone(expected, record)
+                .await
+                .map(|()| Applied::Done),
+            StorageChange::Remove(RemovalChange::Stage { .. } | RemovalChange::Publish { .. }) => {
+                Err(AdapterError::GuardUnavailable)
+            }
+            StorageChange::Move {
+                to,
+                expected,
+                record,
+            } => self
+                .move_with_tombstone(to, expected, record)
+                .await
+                .map(Applied::Revision),
+            StorageChange::ForgetTombstone(record) => {
+                self.forget_tombstone(record).await.map(|()| Applied::Done)
+            }
+        }
+    }
+}
+
+impl<T: Transport + Sync> Batch<'_, T> {
+    async fn put(
+        &mut self,
+        path: &str,
+        bytes: Vec<u8>,
+        guard: WriteGuard<'_>,
+    ) -> Result<String, AdapterError> {
+        self.observe().await?;
+        let full = self.content_path(path)?;
+        self.check_size(path, &bytes)?;
+        self.guard(&full, guard)?;
+        Ok(self.stage(full, bytes))
+    }
+
+    async fn write_metadata(
+        &mut self,
+        path: &str,
+        bytes: Vec<u8>,
+        expected: &str,
+    ) -> Result<(), AdapterError> {
+        self.observe().await?;
+        if !self.metadata_path(path) {
+            return Err(AdapterError::PermissionDenied);
+        }
+        if self.metadata_revision()? != expected {
+            return Err(AdapterError::PreconditionFailed);
+        }
+        self.check_size(path, &bytes)?;
+        let guard = self
+            .revision(path)?
+            .map_or(WriteGuard::Missing, WriteGuard::Match);
+        self.guard(path, guard)?;
+        self.metadata_generation = self
+            .metadata_generation
+            .checked_add(1)
+            .ok_or(AdapterError::Storage)?;
+        self.stage(path.into(), bytes);
+        Ok(())
     }
 
     async fn delete_with_tombstone(
@@ -512,45 +537,17 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
         Ok(())
     }
 
-    async fn stage_removal(&mut self, _: &str, _: &str, _: &str) -> Result<(), AdapterError> {
-        Err(AdapterError::GuardUnavailable)
-    }
-
-    async fn staged_removal(&mut self, _: &str) -> Result<Option<StoredFile>, AdapterError> {
-        Err(AdapterError::GuardUnavailable)
-    }
-
-    async fn publish_staged_removal(
-        &mut self,
-        _: &str,
-        _: DeletionRecord,
-    ) -> Result<(), AdapterError> {
-        Err(AdapterError::GuardUnavailable)
-    }
-
     async fn move_with_tombstone(
         &mut self,
         to: &str,
         expected: &str,
         record: DeletionRecord,
     ) -> Result<String, AdapterError> {
-        let (_, to, file) = self.prepare_move(&record.path, to, expected).await?;
+        let (to, file) = self.prepare_move(&record.path, to, expected).await?;
         self.delete_with_tombstone(expected, record).await?;
         let revision = file.file.revision.clone();
         self.changes.insert(to, Some(file));
         Ok(revision)
-    }
-
-    async fn move_file(
-        &mut self,
-        from: &str,
-        to: &str,
-        expected: &str,
-    ) -> Result<(), AdapterError> {
-        let (from, to, file) = self.prepare_move(from, to, expected).await?;
-        self.changes.insert(from, None);
-        self.changes.insert(to, Some(file));
-        Ok(())
     }
 }
 

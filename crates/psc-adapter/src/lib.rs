@@ -10,62 +10,24 @@ use std::future::Future;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// How a route accepts writes.
+/// A storage route's supported write, removal, and publication strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Writes {
-    /// Replacement or creation is guarded by an observed revision or absence, and files can be
-    /// moved inside the store.
-    Guarded,
-    /// Files can only be created when absent. Replacement and moves are unavailable.
+pub enum Capabilities {
+    /// Only guarded creation of absent files is available.
     CreateOnly,
-}
-
-/// How a route removes one observed revision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Removal {
-    /// Atomically removes the revision and publishes its tombstone.
-    Atomic,
-    /// Journals a staged removal, then publishes it in separate steps.
+    /// Guarded replacements and recoverable staged removals take effect immediately.
     Journaled,
-}
-
-/// When a route makes its changes durable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Commit {
-    /// Each change takes effect at once, removed as described.
-    Immediate(Removal),
-    /// Changes are staged and published together. Removal is always atomic.
+    /// Guarded writes, moves and removals with tombstones take effect immediately.
+    Atomic,
+    /// Guarded writes, moves and removals with tombstones publish in one batch.
     Batched,
 }
 
-/// Storage capabilities used to select an engine strategy.
-///
-/// Every route walks a complete listing when the walk succeeds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Capabilities {
-    /// How writes are accepted.
-    pub writes: Writes,
-    /// When changes become durable.
-    pub commit: Commit,
-}
-
 impl Capabilities {
-    /// Whether one observed revision is removed together with its tombstone.
+    /// Whether a removal with its tombstone or a rename can be applied atomically.
     #[must_use]
     pub const fn removes_atomically(self) -> bool {
-        match self.commit {
-            Commit::Batched | Commit::Immediate(Removal::Atomic) => true,
-            Commit::Immediate(Removal::Journaled) => false,
-        }
-    }
-
-    /// Whether a rename can be applied as one atomic move.
-    #[must_use]
-    pub const fn moves_atomically(self) -> bool {
-        match self.writes {
-            Writes::Guarded => self.removes_atomically(),
-            Writes::CreateOnly => false,
-        }
+        matches!(self, Self::Atomic | Self::Batched)
     }
 }
 
@@ -156,6 +118,105 @@ pub enum WriteGuard<'a> {
     Match(&'a str),
 }
 
+/// A guarded mutation of adapter content or metadata.
+pub enum Change<'a> {
+    /// Create or replace an application file.
+    Put {
+        /// App-relative name.
+        path: &'a str,
+        /// Exact file bytes.
+        bytes: Vec<u8>,
+        /// Required destination state.
+        guard: WriteGuard<'a>,
+    },
+    /// Write metadata under a guard covering the complete metadata view.
+    WriteMetadata {
+        /// Workspace-relative metadata name.
+        path: &'a str,
+        /// Exact record bytes.
+        bytes: Vec<u8>,
+        /// Revision of the observed metadata view.
+        expected: &'a str,
+    },
+    /// Apply one step in removal and tombstone publication.
+    Remove(RemovalChange<'a>),
+    /// Move an observed revision to an absent destination and record its source removal.
+    Move {
+        /// Absent app-relative destination.
+        to: &'a str,
+        /// Required source revision.
+        expected: &'a str,
+        /// Tombstone of the source.
+        record: DeletionRecord,
+    },
+    /// Forget the exact expired deletion record.
+    ForgetTombstone(&'a DeletionRecord),
+}
+
+impl<'a> Change<'a> {
+    /// Create or replace a file using the required destination state.
+    #[must_use]
+    pub const fn put(path: &'a str, bytes: Vec<u8>, guard: WriteGuard<'a>) -> Self {
+        Self::Put { path, bytes, guard }
+    }
+
+    /// Update one file using the observed revision of the complete metadata view.
+    #[must_use]
+    pub const fn write_metadata(path: &'a str, bytes: Vec<u8>, expected: &'a str) -> Self {
+        Self::WriteMetadata {
+            path,
+            bytes,
+            expected,
+        }
+    }
+}
+
+/// Removal phases supported by atomic and journaled routes.
+pub enum RemovalChange<'a> {
+    /// Remove the observed file and publish its tombstone atomically.
+    Atomic {
+        /// Required source revision.
+        expected: &'a str,
+        /// Tombstone of the removed file.
+        record: DeletionRecord,
+    },
+    /// Stage one guarded revision after the caller durably records the plan.
+    Stage {
+        /// App-relative source path.
+        path: &'a str,
+        /// Required source revision.
+        expected: &'a str,
+        /// Unique backup location recorded by the caller.
+        key: &'a str,
+    },
+    /// Publish once the caller verified staging and durably recorded that evidence.
+    Publish {
+        /// Location of the durable staged bytes.
+        key: &'a str,
+        /// Original tombstone. The adapter rechecks staging and source absence.
+        record: DeletionRecord,
+    },
+}
+
+/// What a successful mutation returns to the caller.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Applied {
+    /// New file revision, returned by a put or move.
+    Revision(String),
+    /// Metadata or removal completed without a new file revision.
+    Done,
+}
+
+impl Applied {
+    /// Extract the revision required after a put or move.
+    pub fn revision(self) -> Result<String, AdapterError> {
+        match self {
+            Self::Revision(value) => Ok(value),
+            Self::Done => Err(AdapterError::Storage),
+        }
+    }
+}
+
 /// Storage outcomes used to plan safe retries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdapterError {
@@ -235,86 +296,25 @@ pub trait StorageAdapter {
         path: &str,
     ) -> impl Future<Output = Result<Option<StoredFile>, AdapterError>> + Send;
 
-    /// Create or replace a file under the supplied guard and return its new revision.
-    fn put(
+    /// Apply one guarded change. Batch routes return a provisional result until commit.
+    fn apply(
         &mut self,
-        path: &str,
-        bytes: Vec<u8>,
-        guard: WriteGuard<'_>,
-    ) -> impl Future<Output = Result<String, AdapterError>> + Send;
-
-    /// Remove the specified revision of a file.
-    fn delete(
-        &mut self,
-        path: &str,
-        expected_revision: &str,
-    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
+        change: Change<'_>,
+    ) -> impl Future<Output = Result<Applied, AdapterError>> + Send;
 
     /// Read a complete, consistent metadata view for reader and registration checks.
     fn metadata(&mut self) -> impl Future<Output = Result<MetadataSnapshot, AdapterError>> + Send;
-
-    /// Write one metadata file under a guard covering the complete metadata view.
-    ///
-    /// An adapter must reject a stale or unavailable guard without writing.
-    fn write_metadata(
-        &mut self,
-        path: &str,
-        bytes: Vec<u8>,
-        expected_revision: &str,
-    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
 
     /// Read explicit deletion records for the selected app.
     fn tombstones(
         &mut self,
     ) -> impl Future<Output = Result<Vec<DeletionRecord>, AdapterError>> + Send;
 
-    /// Remove an observed revision and durably publish its tombstone as one operation.
-    fn delete_with_tombstone(
-        &mut self,
-        expected_revision: &str,
-        record: DeletionRecord,
-    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
-
-    /// Move the observed remote revision to a new recoverable staging location.
-    fn stage_removal(
-        &mut self,
-        path: &str,
-        expected_revision: &str,
-        staging_key: &str,
-    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
-
-    /// Read durable bytes that remain immutable at the exact staging location.
+    /// Read immutable recovery bytes at a previously recorded staging location.
     fn staged_removal(
         &mut self,
-        staging_key: &str,
-    ) -> impl Future<Output = Result<Option<StoredFile>, AdapterError>> + Send;
-
-    /// Publish a tombstone only while the verified staging exists and the original is absent.
-    fn publish_staged_removal(
-        &mut self,
-        staging_key: &str,
-        record: DeletionRecord,
-    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
-
-    /// Remove this exact tombstone after its retention window expires.
-    fn forget_tombstone(
-        &mut self,
-        record: &DeletionRecord,
-    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
-
-    /// Atomically move an observed revision and publish the source's tombstone.
-    fn move_with_tombstone(
-        &mut self,
-        to: &str,
-        expected_revision: &str,
-        record: DeletionRecord,
-    ) -> impl Future<Output = Result<String, AdapterError>> + Send;
-
-    /// Move the specified revision to an absent destination.
-    fn move_file(
-        &mut self,
-        from: &str,
-        to: &str,
-        expected_revision: &str,
-    ) -> impl Future<Output = Result<(), AdapterError>> + Send;
+        _staging_key: &str,
+    ) -> impl Future<Output = Result<Option<StoredFile>, AdapterError>> + Send {
+        async { Err(AdapterError::GuardUnavailable) }
+    }
 }

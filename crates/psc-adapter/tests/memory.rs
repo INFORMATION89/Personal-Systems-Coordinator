@@ -10,7 +10,9 @@ use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
 use psc_adapter::memory::{Action, FaultKind, FaultRule, MemoryAdapter};
-use psc_adapter::{AdapterError, StorageAdapter, StoredFile, WriteGuard};
+use psc_adapter::{
+    AdapterError, Change, DeletionRecord, RemovalChange, StorageAdapter, StoredFile, WriteGuard,
+};
 
 fn complete<T>(future: impl Future<Output = T>) -> io::Result<T> {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
@@ -54,23 +56,45 @@ fn rule(
     }
 }
 
+fn tombstone(path: &str) -> DeletionRecord {
+    DeletionRecord {
+        path: path.into(),
+        ..DeletionRecord::default()
+    }
+}
+
 #[test]
 fn guarded_operations_preserve_files_on_a_stale_or_occupied_destination() -> io::Result<()> {
     let mut store = MemoryAdapter::new(remote_files(), vec![]);
     assert_eq!(
-        complete(store.put("a.md", b"new".to_vec(), WriteGuard::Missing))?,
+        complete(store.apply(Change::put("a.md", b"new".to_vec(), WriteGuard::Missing)))?,
         Err(AdapterError::PreconditionFailed)
     );
     assert_eq!(
-        complete(store.delete("a.md", "stale"))?,
+        complete(store.apply(Change::Remove(RemovalChange::Atomic {
+            expected: "stale",
+            record: tombstone("a.md")
+        })))?,
         Err(AdapterError::PreconditionFailed)
     );
     assert_eq!(
-        complete(store.move_file("a.md", "b.md", "r1"))?,
+        complete(store.apply(Change::Move {
+            to: "b.md",
+            expected: "r1",
+            record: tombstone("a.md")
+        }))?,
         Err(AdapterError::PreconditionFailed)
     );
     assert_eq!(store.files(), &remote_files());
-    assert_eq!(complete(store.move_file("a.md", "c.md", "r1"))?, Ok(()));
+    assert!(
+        complete(store.apply(Change::Move {
+            to: "c.md",
+            expected: "r1",
+            record: tombstone("a.md")
+        }))?
+        .is_ok()
+    );
+    assert_eq!(complete(store.tombstones())?, Ok(vec![tombstone("a.md")]));
     assert!(!store.files().contains_key("a.md"));
     assert_eq!(store.files()["c.md"].bytes, b"original");
     Ok(())
@@ -100,19 +124,36 @@ fn faults_count_matching_attempts_and_preserve_concurrent_edits() -> io::Result<
             ),
         ],
     );
-    assert!(complete(store.put("c.md", b"third".to_vec(), WriteGuard::Missing))?.is_ok());
+    assert!(
+        complete(store.apply(Change::put("c.md", b"third".to_vec(), WriteGuard::Missing)))?.is_ok()
+    );
     assert_eq!(
-        complete(store.put("a.md", b"new".to_vec(), WriteGuard::Match("r1")))?,
+        complete(store.apply(Change::put(
+            "a.md",
+            b"new".to_vec(),
+            WriteGuard::Match("r1")
+        )))?,
         Err(AdapterError::Offline)
     );
     assert_eq!(
-        complete(store.put("a.md", b"new".to_vec(), WriteGuard::Match("r1")))?,
+        complete(store.apply(Change::put(
+            "a.md",
+            b"new".to_vec(),
+            WriteGuard::Match("r1")
+        )))?,
         Err(AdapterError::PreconditionFailed)
     );
     assert_eq!(store.files()["a.md"].bytes, b"external");
     assert_ne!(store.files()["a.md"].revision, "r1");
     let fresh = store.files()["a.md"].revision.clone();
-    assert!(complete(store.put("a.md", b"preserved".to_vec(), WriteGuard::Match(&fresh)))?.is_ok());
+    assert!(
+        complete(store.apply(Change::put(
+            "a.md",
+            b"preserved".to_vec(),
+            WriteGuard::Match(&fresh)
+        )))?
+        .is_ok()
+    );
     assert_eq!(store.attempts(Action::Put), 4);
     Ok(())
 }

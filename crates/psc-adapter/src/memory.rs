@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use crate::{
-    AdapterError, Capabilities, Commit, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
-    Removal, StorageAdapter, StoredFile, WriteGuard, Writes,
+    AdapterError, Applied, Capabilities, Change, DeletionRecord, ListedFile, Listing,
+    MetadataSnapshot, RemovalChange, StorageAdapter, StoredFile, WriteGuard,
 };
 
 /// Adapter and runner boundaries that can be faulted.
@@ -312,16 +312,12 @@ impl StorageAdapter for MemoryAdapter {
     }
 
     fn capabilities(&self) -> Capabilities {
-        let commit = if self.batch.is_some() {
-            Commit::Batched
+        if self.batch.is_some() {
+            Capabilities::Batched
         } else if self.journaled_removals {
-            Commit::Immediate(Removal::Journaled)
+            Capabilities::Journaled
         } else {
-            Commit::Immediate(Removal::Atomic)
-        };
-        Capabilities {
-            writes: Writes::Guarded,
-            commit,
+            Capabilities::Atomic
         }
     }
 
@@ -382,7 +378,36 @@ impl StorageAdapter for MemoryAdapter {
         Ok(self.files.get(path).cloned())
     }
 
-    async fn put(
+    async fn metadata(&mut self) -> Result<MetadataSnapshot, AdapterError> {
+        Ok(MetadataSnapshot {
+            files: self.metadata.clone(),
+            revision: self.metadata_revision.to_string(),
+        })
+    }
+
+    async fn tombstones(&mut self) -> Result<Vec<DeletionRecord>, AdapterError> {
+        Ok(self.tombstones.clone())
+    }
+
+    async fn staged_removal(
+        &mut self,
+        staging_key: &str,
+    ) -> Result<Option<StoredFile>, AdapterError> {
+        Ok(self.staged_removals.get(staging_key).cloned())
+    }
+
+    // Prepare the operation when the caller polls it, like the other adapters.
+    #[expect(
+        clippy::unused_async_trait_impl,
+        reason = "synchronous storage changes still execute when the shared async operation is polled"
+    )]
+    async fn apply(&mut self, change: Change<'_>) -> Result<Applied, AdapterError> {
+        self.apply_now(change)
+    }
+}
+
+impl MemoryAdapter {
+    fn put(
         &mut self,
         path: &str,
         bytes: Vec<u8>,
@@ -393,21 +418,7 @@ impl StorageAdapter for MemoryAdapter {
         self.external_write(path, bytes)
     }
 
-    async fn delete(&mut self, path: &str, expected_revision: &str) -> Result<(), AdapterError> {
-        self.check_fault(Action::Delete, path)?;
-        self.check_guard(path, WriteGuard::Match(expected_revision))?;
-        self.files.remove(path);
-        Ok(())
-    }
-
-    async fn metadata(&mut self) -> Result<MetadataSnapshot, AdapterError> {
-        Ok(MetadataSnapshot {
-            files: self.metadata.clone(),
-            revision: self.metadata_revision.to_string(),
-        })
-    }
-
-    async fn write_metadata(
+    fn write_metadata(
         &mut self,
         path: &str,
         bytes: Vec<u8>,
@@ -431,11 +442,7 @@ impl StorageAdapter for MemoryAdapter {
         Ok(())
     }
 
-    async fn tombstones(&mut self) -> Result<Vec<DeletionRecord>, AdapterError> {
-        Ok(self.tombstones.clone())
-    }
-
-    async fn delete_with_tombstone(
+    fn delete_with_tombstone(
         &mut self,
         expected_revision: &str,
         record: DeletionRecord,
@@ -449,7 +456,7 @@ impl StorageAdapter for MemoryAdapter {
         Ok(())
     }
 
-    async fn stage_removal(
+    fn stage_removal(
         &mut self,
         path: &str,
         expected_revision: &str,
@@ -468,14 +475,7 @@ impl StorageAdapter for MemoryAdapter {
         Ok(())
     }
 
-    async fn staged_removal(
-        &mut self,
-        staging_key: &str,
-    ) -> Result<Option<StoredFile>, AdapterError> {
-        Ok(self.staged_removals.get(staging_key).cloned())
-    }
-
-    async fn publish_staged_removal(
+    fn publish_staged_removal(
         &mut self,
         staging_key: &str,
         record: DeletionRecord,
@@ -491,36 +491,13 @@ impl StorageAdapter for MemoryAdapter {
         Ok(())
     }
 
-    async fn forget_tombstone(&mut self, record: &DeletionRecord) -> Result<(), AdapterError> {
-        self.tombstones.retain(|entry| entry != record);
-        Ok(())
-    }
-
-    async fn move_with_tombstone(
+    fn move_with_tombstone(
         &mut self,
         to: &str,
         expected_revision: &str,
         record: DeletionRecord,
     ) -> Result<String, AdapterError> {
-        self.move_file(&record.path, to, expected_revision).await?;
-        let revision = self
-            .files
-            .get(to)
-            .ok_or(AdapterError::Storage)?
-            .revision
-            .clone();
-        if !self.tombstones.contains(&record) {
-            self.tombstones.push(record);
-        }
-        Ok(revision)
-    }
-
-    async fn move_file(
-        &mut self,
-        from: &str,
-        to: &str,
-        expected_revision: &str,
-    ) -> Result<(), AdapterError> {
+        let from = &record.path;
         self.check_fault(Action::Move, from)?;
         self.check_guard(from, WriteGuard::Match(expected_revision))?;
         self.check_guard(to, WriteGuard::Missing)?;
@@ -529,8 +506,60 @@ impl StorageAdapter for MemoryAdapter {
             .files
             .remove(from)
             .ok_or(AdapterError::PreconditionFailed)?;
-        file.revision = revision;
+        file.revision = revision.clone();
         self.files.insert(to.into(), file);
-        Ok(())
+        if !self.tombstones.contains(&record) {
+            self.tombstones.push(record);
+        }
+        Ok(revision)
+    }
+
+    fn apply_now(&mut self, change: Change<'_>) -> Result<Applied, AdapterError> {
+        match change {
+            Change::Put { path, bytes, guard } => {
+                self.put(path, bytes, guard).map(Applied::Revision)
+            }
+            Change::WriteMetadata {
+                path,
+                bytes,
+                expected,
+            } => self
+                .write_metadata(path, bytes, expected)
+                .map(|()| Applied::Done),
+            Change::Remove(removal) => self.remove(removal).map(|()| Applied::Done),
+            Change::Move {
+                to,
+                expected,
+                record,
+            } if self.capabilities().removes_atomically() => self
+                .move_with_tombstone(to, expected, record)
+                .map(Applied::Revision),
+            Change::Move { .. } => Err(AdapterError::GuardUnavailable),
+            Change::ForgetTombstone(record) => {
+                self.tombstones.retain(|entry| entry != record);
+                Ok(Applied::Done)
+            }
+        }
+    }
+
+    fn remove(&mut self, removal: RemovalChange<'_>) -> Result<(), AdapterError> {
+        match (self.capabilities(), removal) {
+            (
+                Capabilities::Atomic | Capabilities::Batched,
+                RemovalChange::Atomic { expected, record },
+            ) => self.delete_with_tombstone(expected, record),
+            (
+                Capabilities::Journaled,
+                RemovalChange::Stage {
+                    path,
+                    expected,
+                    key,
+                },
+            ) => self.stage_removal(path, expected, key),
+            (Capabilities::Journaled, RemovalChange::Publish { key, record }) => {
+                self.publish_staged_removal(key, record)
+            }
+            _ => Err(AdapterError::GuardUnavailable),
+        }
     }
 }
