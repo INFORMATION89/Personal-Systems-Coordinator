@@ -36,6 +36,7 @@ These rules govern research, design, prototyping and (later) implementation of P
 4. No hard-coded limits, intervals, names, file types or user-facing text. Use the configuration module and error codes.
 5. Follow each platform's guidelines (sign-in in the system browser, platform schedulers, platform pickers).
 6. Code must pass the guardrails in `docs/ARCHITECTURE.md` §9.3 before review.
+7. Refactors must improve product behavior, safety, compatibility or maintenance burden. Line count, function length and warning counts are diagnostics, not product goals. Preserve tests and original safety lint denials; no cosmetic splitting or blanket suppressions.
 
 ## 4. Architecture boundaries (for design and prototypes)
 

@@ -1,6 +1,6 @@
 # PSC Implementation Plan: Start to First Release
 
-**Status:** Design Freeze approved on 2026-11-30. Phase B starts with B0.
+**Status:** Design Freeze approved 2026-11-30; delivery revised by owner 2026-12-07. Integrate the baseline, then private alpha and real Commonplace Windows/Android integration, private beta and stable release.
 **Prepared with:** Claude Code, tier O (planning only; no code). Owner review pending.
 **Design:** [Architecture and design decisions](ARCHITECTURE.md). This plan builds exactly that design.
 
@@ -22,7 +22,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 | **Opus** | Two reviews only: R1 at Design Freeze (optional) and R2 before release (security). Nothing else, to save plan usage |
 
 **Efficiency on the Claude Pro plan**
-- One step = one Sonnet session = one PR. Steps are sized to fit one session.
+- Prefer one focused implementation PR and at most one truly independent task; integrate reviewed changes frequently. Avoid new stacked refactors and administrative-only PRs.
 - Start each session with the prompt in §5. Sonnet reads `AGENTS.md`, the step and only the files it names.
 - Don't repeat research. If a question isn't answered by `ARCHITECTURE.md`, Sonnet stops and asks instead of exploring.
 - No parallel sessions unless two steps are independent and the plan allows it.
@@ -60,7 +60,7 @@ A1–A5 are throwaway experiments that settle decisions. They are not product co
 
 ## 3. Phase B — Build
 
-**First release (owner decision, 2026-11-28): GitHub and local-folder routes, on macOS and Android.** WebDAV (B15), Google Drive (B16) and Windows (B21) move to version 1.1, built right after the release. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
+**First release (owner decision, 2026-11-28): GitHub and local-folder routes, on macOS and Android.** WebDAV (B15), Google Drive (B16) and broad Windows distribution remain planned for 1.1. The minimum Windows B21 SDK/host and package for Commonplace alpha are brought forward; existing macOS and Android release acceptance remains required. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
 
 Each step lists what it depends on and when it is done. Per the owner's decisions: **desktop #1 = macOS (Swift)**, **phone = Android (Kotlin)**, **desktop #2 = Windows (C#)**. GitHub is the first online route (D5).
 
@@ -113,7 +113,8 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | **B18** | `psc-ffi`: the public API from architecture §8.1, exported through UniFFI; async and callbacks; error codes | B17 | API tests pass through the Rust API |
 | **B19** | macOS binding and package (Swift package with an XCFramework), Keychain credential store, `ASWebAuthenticationSession` hand-off, a minimal SwiftUI sample app | B18 | The sample app syncs through every route on macOS |
 | **B20** | Android binding and package (AAR with `cargo-ndk`, Keystore-backed credentials, Custom Tabs hand-off, WorkManager example), and a sample app; emulator tests in CI | B18 | The sample syncs on the emulator; the owner confirms on a real phone |
-| **B21** | *Version 1.1:* Windows binding and package (C# with `uniffi-bindgen-cs`, or `csbindgen` per A2), Credential Manager store, a minimal sample app | B19 | Same as B19, on Windows |
+| **B21-alpha** | Minimal Windows SDK (C# binding per A2, secure credential storage, native host coordination, pinned package and basic sample); bring forward only the scope needed for real GitHub alpha | Integrated baseline, A2 evidence | Actual Windows build and test; safe local save, connection/restart, opt-in GitHub and two-device consumer validation; no unsupported capability advertised |
+| **B21** | Broader Windows distribution and remaining host/package support | After alpha, planned 1.1 unless separately approved | Full Windows release evidence and owner approval |
 | **B22** | Integration guide for app developers (setup, routes, status, conflicts, errors, what the host must provide), and version and compatibility policy | B19 | Guide reviewed against the API |
 
 **Checkpoint 3 (owner):** Android phone ↔ Mac sync with the sample apps through GitHub.
@@ -122,14 +123,19 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 
 | Step | What | Depends | Done when |
 |---|---|---|---|
-| **B23** | Commonplace-shaped acceptance test: a sample workspace with notes, images and layout JSON; two devices edit offline and converge without silently losing a note | B20 | Passes on desktop and phone |
+| **Alpha** | Build matched private prerelease SDKs and smoke-test disposable data; macOS/Android baseline plus minimal Windows | Reviewed integration baseline; B21-alpha for Windows | Versioned artifacts, checksums, native smoke tests and recorded limitations; private distribution needs owner approval |
+| **Consumer** | Minimal real Commonplace in its own repo: native Windows note list/editor, Android companion, local Markdown, manual opt-in GitHub sync and conflict choices | Pinned private alpha | PC and phone create/edit/rename/delete, preserve both offline edits, recover after restart, converge without redundant transfers and retain files on disconnect |
+| **B23** | Commonplace-shaped acceptance test: sample workspace with notes, images and layout JSON; two devices edit offline and converge without silently losing a note | B20, Consumer | Existing Mac/Android native acceptance plus real Windows/Android consumer evidence |
+| **Beta** | Private validation of pinned candidate in Commonplace | B23; live auth and preliminary safety checks | Real device evidence, no unresolved known data-loss risk; publication needs approval |
 | **B24** | Soak and crash tests (the process killed at random points), scale tests (large folders, many images), migration test from format 1 | B23 | No data loss across runs; limits documented |
 | **R2** | **Opus security and privacy review:** sign-in flows, token handling, logging, file safety, dependency licenses | Opus | Findings fixed (Sonnet) or accepted (owner) |
 | **B25** | Fix R2 findings | Sonnet | Re-checked |
 | **B26** | Release preparation: Google consent screen verification for "Personal Systems Coordinator" (owner submits; Sonnet prepares the material), public GitHub App, provider-terms check for a paid Commonplace, SBOM and notices, versioned packages, release notes | Owner and Sonnet | All items done or explicitly accepted |
-| **Release** | Owner approves PSC 1.0 | Owner | Commonplace switches from its mock adapter to PSC (in the Commonplace repository) |
+| **Release** | Owner approves PSC 1.0 | Consumer, beta, B14/B19/B23/B24, R2/B25/B26 | Stable API and package approval; accepted evidence and explicit publication approval |
 
-**Rough size (estimate):** about 10 sessions in Phase A and about 25–30 in Phase B for the first release (version 1.1 adds about 6–8), plus 1–2 review sessions. Fix-up sessions after failed CI or review are extra.
+**Active delivery:** [#85 baseline/alpha](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/85), [#86 real Windows/Android consumer](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/86), [#87 beta and stable acceptance](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/87). Commonplace's [D-014/AL-1–AL-5 plan](https://github.com/INFORMATION89/Commonplace/pull/7) is the companion change. Keep all prior safety gates. No new speculative refactor track or scope expansion.
+
+**Rough size (historical estimate):** about 10 sessions in Phase A and about 25–30 in Phase B for the first release (version 1.1 adds about 6–8), plus 1–2 review sessions. Fix-up sessions after failed CI or review are extra.
 
 ## 4. What is needed from the owner, and when
 
@@ -237,8 +243,7 @@ Every PR ends with:
 - **A7 — specification files:** [PR #5](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/5), merged 2026-11-28.
 - **A3 — Nextcloud WebDAV probe:** [PR #8](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8) merged 2026-11-29. GitHub Actions run [#46205677790](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46205677790) against Nextcloud **34.0.6.2** passed **21 checks**. It observed HTTP 401 for unauthenticated access, 404 for a missing file, 409 when creating below a missing parent, 412 for stale If-Match and MOVE with `Overwrite: F`, and 201 for MOVE to an absent destination. Parent collection ETags changed after child creation and content update. Stale writes and rejected MOVE preserved newer content. This confirms tested behavior on this Nextcloud version; other servers remain untested.
 
-- When a step's PR merges, mark it here with the PR link and date.
-- At the end of a major batch (for example a Phase A milestone, Design Freeze, a working sync route, or a release), refresh the root `README.md` with what landed, what was verified, and what comes next. Use the milestone's closing PR or the next docs PR. Keep individual task updates in `docs/TASK_BOARD.md`.
+- Track actionable work in GitHub issues and evidence in implementing PRs. Update README and the historical task board at meaningful milestones, preferably in the same PR. Do not create routine status-only PRs.
 - If an experiment or review changes the design, update `ARCHITECTURE.md` first (in its own PR), then continue.
 - New work becomes a new step with dependencies and a "done when". It is never added silently to another step.
 

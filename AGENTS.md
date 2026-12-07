@@ -23,13 +23,13 @@ If two documents disagree, do not silently pick one. Report the conflict. `docs/
 
 ## Task routing
 
-Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). **Who does what next, and each task's status, is on `docs/TASK_BOARD.md`;** take the first `Ready` task for your tier unless the owner names another, and update the board in your PR. Use the session prompt in its §5. During the one-month ChatGPT Plus period (2026-11-29 to 2026-12-29), ChatGPT/Codex is the primary contributor for CI-verifiable coding and documentation assigned tier C. Claude Code Sonnet is recommended for an independent review of risk-sensitive ChatGPT PRs and handles work needing owner devices, credentials, test accounts, or live-provider checks; it may take implementation overflow if ChatGPT usage is constrained. ChatGPT works through the GitHub connection or an authorized checkout, according to the session. The plan's §3a lists the assignments. Opus is used only for review R2 or when the owner asks. For remaining research, see `docs/RESEARCH_PLAN.md` §7. Check the tier: O (Opus), S (Sonnet or a balanced coding model), C (ChatGPT) or H (Haiku). If your tool does not match the tier, stop and tell the owner instead of doing the task. Open every PR with `.github/pull_request_template.md`; `.github/workflows/pr-hygiene.yml` checks it.
+Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). **Use GitHub issues #85–#87 for active delivery;** `docs/TASK_BOARD.md` is the milestone evidence index. Update the issue and PR, not duplicate live status tables. Use the session prompt in its §5. During the one-month ChatGPT Plus period (2026-11-29 to 2026-12-29), ChatGPT/Codex is the primary contributor for CI-verifiable coding and documentation assigned tier C. Claude Code Sonnet is recommended for an independent review of risk-sensitive ChatGPT PRs and handles work needing owner devices, credentials, test accounts, or live-provider checks; it may take implementation overflow if ChatGPT usage is constrained. ChatGPT works through the GitHub connection or an authorized checkout, according to the session. The plan's §3a lists the assignments. Opus is used only for review R2 or when the owner asks. For remaining research, see `docs/RESEARCH_PLAN.md` §7. Check the tier: O (Opus), S (Sonnet or a balanced coding model), C (ChatGPT) or H (Haiku). If your tool does not match the tier, stop and tell the owner instead of doing the task. Open every PR with `.github/pull_request_template.md`; `.github/workflows/pr-hygiene.yml` checks it.
 
 ## Product boundaries
 
 - PSC never operates a backend, relay, managed storage or account system. Its code runs on the user's devices inside the apps. See `docs/PRINCIPLES.md` §8.
 - Sync covers one person's own devices. Synced content is Markdown, images and JSON. Commonplace is the lead client; Solstice follows. See `docs/DECISIONS.md`.
-- PSC is independent of its consumers. Never make a PSC task depend on checking out Commonplace, Solstice or another app. Prove compatibility with a minimal standalone sample.
+- PSC builds and tests independently. Stable release additionally requires real Commonplace Windows/Android consumer evidence from a pinned private alpha; never add a build dependency on a consuming app.
 - PSC provides no UI and prescribes no UI framework.
 
 ## Current phase
@@ -47,7 +47,7 @@ Follow `docs/ARCHITECTURE.md` §6. Keep provider and network code out of `psc-co
 ## Working method
 
 1. Inspect the repository state and active branch before changing anything.
-2. Define one objective and its acceptance criteria. One work package task or PR at a time.
+2. Define one product behavior and acceptance criteria. Prefer one active implementation PR plus at most one genuinely independent task; integrate reviewed changes frequently. No more speculative stacked refactor branches.
 3. Work on a focused branch. Never push ordinary work to `main`.
 4. Make the smallest coherent change. Do not repeat research already recorded for the same question; reuse its findings and verify only what changed.
 5. Label every research claim as official documentation, community source, inference or untested, with the date checked (`RULES.md` §6).

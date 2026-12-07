@@ -1,5 +1,7 @@
 # Task Board
 
+**Delivery revision 2026-12-07:** this is the historical milestone/evidence index. Actionable work lives in [#85](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/85), [#86](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/86) and [#87](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/87); use the implementing PR for checks and status. Do not duplicate the live backlog here.
+
 **What this is:** the live list of who does what next. Agents read it to find their next task; the owner reads it to see progress. The steps themselves are defined in [Implementation plan](IMPLEMENTATION_PLAN.md); this board only tracks status.
 
 **How to use it**
@@ -58,7 +60,8 @@
 | B18 | Public Rust API and UniFFI bindings | S (Codex, owner-authorized) | Done | Connections, guarded workspace initialization and sync, cancellation, budgets, callbacks, and structured reports have offline tests. Native hosts are implemented in B19/B20. Live validation remains under B14/B23. | #48 |
 | B19 | macOS Swift package, native host services and sample | S (Codex, owner-authorized) | Done | Mac host integration reached main in #51. Universal packaging and XCTest passed. Signed Keychain and live GitHub checks remain open. | #50, #51 |
 | B20 | Android AAR, native host services and sample | S (Codex, owner-authorized) | Done | The package and native sample merged in #52. The three tests passed on arm64 and x86_64 emulators. Physical phone acceptance remains open. | #52 |
-| B21 | Windows binding and package | S | Waiting | Version 1.1, after the first release | — |
+| B21-alpha | Minimal Windows binding, secure host and SDK package for Commonplace | S/C | Ready after reviewed baseline | Reuse A2 evidence, verify real Windows build, host and test GitHub | #85, #86 |
+| B21 | Broader Windows distribution | S | Waiting | 1.1 unless separately approved; alpha is not public support | — |
 | B23 | Two-device Commonplace-shaped acceptance | C (automated portion); Owner (device check) | Waiting | Automated folder convergence and [physical-device protocol](B23_ACCEPTANCE.md) are on main. Mac and Android phone acceptance through the dedicated GitHub repository remains open; depends on live authorization and test resources. | #52, #54 |
 | B24 | Process restart, bounded scale and version 1 upgrades | C (automated portion); Owner/S (device and provider checks) | In progress | [Recovery coverage](B24_RECOVERY_TESTS.md) includes host kills, a 512-file workload, migration with pending deletions and timed interruption stress (72 local trials reported in #59). #59 is on main. Physical phone and live GitHub measurements remain open. Folder timing report (#68) and environment-sized soak runs (#70) are on main; Linux soaks of 128 and 512 notes passed. | #55, #57, #58, #59, #68, #70 |
 
@@ -73,9 +76,10 @@
 | B25 | Fix R2 findings and re-check | S | Waiting | R2 findings; unresolved risk acceptance belongs to the owner. | — |
 | Release | Owner approves PSC 1.0 | Owner | Waiting | Applicable acceptance evidence, R2/B25, B26 and package/publication approval. | — |
 
-**Reconciled 2026-12-07:** main at `7ebd897` contains #77 and all independent implementation work through #76. [Rust workspace run 47577830402](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed on Ubuntu and macOS. No open PRs or issues at inspection. B11 was closed as is by the owner; #61 notice tooling was carried to main in #63. Merged implementation and prior experiments are not final acceptance.
+**Reconciled 2026-12-07:** main at `7ebd897` contains #77 and all independent implementation work through #76. [Rust workspace run 47577830402](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed on Ubuntu and macOS. Subsequent inspection found #78–#84 open and issues #85–#87 created. B11 was closed as is by the owner; #61 notice tooling was carried to main in #63. Merged implementation and prior experiments are not final acceptance.
 
-**Next work:** reuse the dedicated test resources and follow the [release acceptance handoff](RELEASE_ACCEPTANCE_HANDOFF.md) for B14, B19, B23 and B24. Preserve tier assignments and owner approval gates in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a. The B26 Google verification requirement conflicts with the approved Drive deferral to 1.1; owner clarification is still required, and this board does not waive it. No additional standalone implementation is authorized by this reconciliation.
+**Next work:** #85 — integrate #78–#84 in order; #83 passed automated checks, independent S5 safety review still needed; #84 passed Linux and native packages, macOS workspace cancelled. Review S6 for value rather than size and preserve regression coverage. No further speculative stacked refactors. #86 — first real Commonplace Windows/Android alpha; minimum Windows SDK before integration. #87 — physical-device/live provider, R2/B25, B26 and stable release. Google verification timing is unresolved. No merge or publication authorized by this documentation.
+
 
 ### App integration
 

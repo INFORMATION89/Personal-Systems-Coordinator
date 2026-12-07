@@ -4,7 +4,9 @@
 **Prepared with:** ChatGPT, tier C documentation; human review pending.  
 **Baseline:** main `7ebd8977f684d1a5baf8d07c2b32978a8ae08938`; [Rust workspace CI](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed Ubuntu and macOS. Use a single selected source revision for the native packages and evidence; this baseline is not an approved release.
 
-## Before testing (owner or Sonnet on owner Mac)
+## Before testing (owner or Sonnet on owner devices)
+
+Owner-approved 2026-12-07 staged path: integrate reviewed baseline, private alpha, Windows/Android Commonplace consumer, private beta, then stable approval. Bring forward the minimal Windows package/credential host (B21-alpha) and retain existing signed Mac and Android acceptance. Use synthetic notes and record source revision; early evidence is not final candidate certification.
 
 - Reuse the owner-reported private test repository, test GitHub App, dedicated test GitHub account and existing Google test resources. Confirm only missing items in [A0b](agent-guides/TEST_RESOURCES_FOR_OWNER.md); do not recreate accounts or ask for credentials in chat. A1/A4/A5 experiment evidence is already on main ([handoff](../continue.md)).
 - Choose and record a candidate source revision, obtain matching macOS and Android review bundles or build them locally per [release procedure](../release/README.md), verify SHA-256 checksums and use a signed Mac host with the required Keychain entitlement. Install the debug Android sample on a physical arm64 phone. Never treat emulator results as physical acceptance.
@@ -49,6 +51,6 @@ The approved first release is GitHub and local folders on macOS and Android; Dri
 
 ## Client integration
 
-Commonplace is the lead client. After PSC 1.0 is approved, switch the mock adapter in the Commonplace repository under its own work package using [integration guide](APP_INTEGRATION.md) and [Commonplace integration contract](INTEGRATION_COMMONPLACE.md). No consumer code is changed here.
+Commonplace is the lead client. Before PSC 1.0, use a pinned private alpha SDK in [Commonplace AL-1–AL-5](https://github.com/INFORMATION89/Commonplace/pull/7) on Windows and Android. Use [integration guide](APP_INTEGRATION.md) and [Commonplace integration contract](INTEGRATION_COMMONPLACE.md). Test local create/edit/rename/delete, offline autosave, opt-in GitHub, manual sync/status, both offline versions recoverable, guarded deletion, restart recovery, zero redundant content transfers after convergence, and safe disconnect. Existing Mac/Android acceptance remains required. No consumer code is changed here.
 
 Sources: repository documents linked above and main CI, checked 2026-12-07; owner-reported resources are not independently inspected. No new device/provider experiments were performed for this handoff.
