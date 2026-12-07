@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
-use psc_adapter::{AdapterError, StorageAdapter, WriteGuard};
+use psc_adapter::{AdapterError, Change, StorageAdapter, WriteGuard};
 use psc_core::config::Settings;
 use psc_core::scanner::{ScanResult, scan_local};
 use psc_core::sync::{
@@ -112,7 +112,7 @@ impl LocalFiles for SampleFiles {
         let guard = prior.as_ref().map_or(WriteGuard::Missing, |file| {
             WriteGuard::Match(&file.revision)
         });
-        ready(self.disk.put(path, bytes.to_vec(), guard))??;
+        ready(self.disk.apply(Change::put(path, bytes.to_vec(), guard)))??;
         scan_local(&self.content, &BTreeMap::new(), &self.settings)?
             .index
             .remove(path)
@@ -124,7 +124,10 @@ impl LocalFiles for SampleFiles {
         if content_hash(&file.bytes) != hash {
             return Err(SyncError::LocalChanged);
         }
-        ready(self.disk.stage_removal(path, &file.revision, key))??;
+        ready(
+            self.disk
+                .apply(Change::stage_removal(path, &file.revision, key)),
+        )??;
         Ok(())
     }
 
@@ -221,8 +224,104 @@ fn checked_error(error: impl std::fmt::Debug) -> io::Error {
     io::Error::other(format!("{error:?}"))
 }
 
-fn sync_error(error: SyncError) -> io::Error {
-    checked_error(error.public_error())
+fn sync_error(error: impl std::borrow::Borrow<SyncError>) -> io::Error {
+    checked_error(psc_core::error::PscError::from(error.borrow()))
+}
+
+const INITIAL: &[u8] = b"# Standalone PSC sample\n";
+const EDITED: &[u8] = b"# Standalone PSC sample\nEdited on the second device.\n";
+const FIRST_EDIT: &[u8] = b"# Edited independently on the first device\n";
+const SECOND_EDIT: &[u8] = b"# Edited independently on the second device\n";
+
+// The shared workspace and both devices, with the clock the sample controls.
+struct Sample {
+    remote: FolderAdapter<SampleWriters>,
+    first: Device,
+    second: Device,
+    settings: Settings,
+    start: OffsetDateTime,
+}
+
+impl Sample {
+    fn open(workspace: &Path, first: &Path, second: &Path) -> io::Result<Self> {
+        let settings = Settings::default();
+        let start = OffsetDateTime::now_utc();
+        let mut remote = folder(workspace, &settings).map_err(sync_error)?;
+        let workspace = ready(open_workspace(
+            &mut remote,
+            &settings,
+            WORKSPACE_ID,
+            APP_ID,
+            start,
+        ))
+        .and_then(|result| result)
+        .map_err(sync_error)?;
+        let device =
+            |root, id, label| Device::open(root, &workspace.workspace_id, id, label, &settings);
+        Ok(Self {
+            first: device(first, FIRST_ID, "First")?,
+            second: device(second, SECOND_ID, "Second")?,
+            remote,
+            settings,
+            start,
+        })
+    }
+
+    // Send the note out, then bring an edit back. Returns the transfer counts.
+    fn exchange(&mut self) -> io::Result<(u64, u64, u64)> {
+        let Self {
+            remote,
+            first,
+            second,
+            settings,
+            start,
+        } = self;
+        let first_note = first.files.content.join(NOTE);
+        let second_note = second.files.content.join(NOTE);
+        fs::write(&first_note, INITIAL)?;
+        let uploads = first.sync(remote, settings, *start)?.uploaded;
+        let downloads = second.sync(remote, settings, *start)?.downloaded;
+        if fs::read(&second_note)? != INITIAL {
+            return Err(io::Error::other("initial files did not converge"));
+        }
+
+        let next = *start + SignedDuration::seconds(1);
+        fs::write(&second_note, EDITED)?;
+        second.sync(remote, settings, next)?;
+        let returned = first.sync(remote, settings, next)?.downloaded;
+        if fs::read(&first_note)? != EDITED {
+            return Err(io::Error::other("the return edit did not converge"));
+        }
+        Ok((uploads, downloads, returned))
+    }
+
+    fn diverge(&mut self) -> io::Result<()> {
+        let latest = self.start + SignedDuration::seconds(2);
+        fs::write(self.first.files.content.join(NOTE), FIRST_EDIT)?;
+        fs::write(self.second.files.content.join(NOTE), SECOND_EDIT)?;
+        self.second.sync(&mut self.remote, &self.settings, latest)?;
+        self.first.sync(&mut self.remote, &self.settings, latest)?;
+        self.second.sync(&mut self.remote, &self.settings, latest)?;
+        Ok(())
+    }
+}
+
+// Confirm the conflict survives closing and reopening the first device's state.
+fn verify_conflict(first_root: &Path, second_content: &Path) -> io::Result<usize> {
+    let conflicts = StateInspection::open(&first_root.join(STATE_FILE))
+        .and_then(|mut database| database.conflicts())
+        .map_err(checked_error)?;
+    let [conflict] = conflicts.as_slice() else {
+        return Err(io::Error::other("expected one persisted conflict"));
+    };
+    for root in [first_root.join(APP_NAME).as_path(), second_content] {
+        if fs::read(root.join(NOTE))? != SECOND_EDIT
+            || fs::read(root.join(&conflict.copy_path))? != FIRST_EDIT
+        {
+            return Err(io::Error::other("the conflict did not preserve both edits"));
+        }
+    }
+    Ok(conflicts.len())
 }
 
 /// Sync a sample Markdown note in both directions and verify conflict preservation.
@@ -230,78 +329,15 @@ pub fn run() -> io::Result<DemoResult> {
     let workspace_root = tempfile::tempdir()?;
     let first_root = tempfile::tempdir()?;
     let second_root = tempfile::tempdir()?;
-    let settings = Settings::default();
-    let start = OffsetDateTime::now_utc();
-    let mut remote = folder(workspace_root.path(), &settings).map_err(sync_error)?;
-    let workspace = ready(open_workspace(
-        &mut remote,
-        &settings,
-        WORKSPACE_ID,
-        APP_ID,
-        start,
-    ))
-    .and_then(|result| result)
-    .map_err(sync_error)?;
-    let mut first = Device::open(
-        first_root.path(),
-        &workspace.workspace_id,
-        FIRST_ID,
-        "First",
-        &settings,
-    )?;
-    let mut second = Device::open(
-        second_root.path(),
-        &workspace.workspace_id,
-        SECOND_ID,
-        "Second",
-        &settings,
-    )?;
-    let initial = b"# Standalone PSC sample\n";
-    let edited = b"# Standalone PSC sample\nEdited on the second device.\n";
-    let first_note = first.files.content.join(NOTE);
-    let second_note = second.files.content.join(NOTE);
-    fs::write(&first_note, initial)?;
-    let initial_uploads = first.sync(&mut remote, &settings, start)?.uploaded;
-    let initial_downloads = second.sync(&mut remote, &settings, start)?.downloaded;
-    if fs::read(&second_note)? != initial {
-        return Err(io::Error::other("initial files did not converge"));
-    }
-
-    let next = start + SignedDuration::seconds(1);
-    fs::write(&second_note, edited)?;
-    second.sync(&mut remote, &settings, next)?;
-    let returned_edits = first.sync(&mut remote, &settings, next)?.downloaded;
-    if fs::read(&first_note)? != edited {
-        return Err(io::Error::other("the return edit did not converge"));
-    }
-    let latest = next + SignedDuration::seconds(1);
-    let first_edit = b"# Edited independently on the first device\n";
-    let second_edit = b"# Edited independently on the second device\n";
-    fs::write(&first_note, first_edit)?;
-    fs::write(&second_note, second_edit)?;
-    second.sync(&mut remote, &settings, latest)?;
-    first.sync(&mut remote, &settings, latest)?;
-    second.sync(&mut remote, &settings, latest)?;
-
-    // Confirm the conflict survives closing and reopening the device's state.
-    drop(first);
-    let conflicts = StateInspection::open(&first_root.path().join(STATE_FILE))
-        .and_then(|mut database| database.conflicts())
-        .map_err(checked_error)?;
-    let [conflict] = conflicts.as_slice() else {
-        return Err(io::Error::other("expected one persisted conflict"));
-    };
-    for root in [first_root.path().join(APP_NAME), second.files.content] {
-        if fs::read(root.join(NOTE))? != second_edit
-            || fs::read(root.join(&conflict.copy_path))? != first_edit
-        {
-            return Err(io::Error::other("the conflict did not preserve both edits"));
-        }
-    }
+    let mut sample = Sample::open(workspace_root.path(), first_root.path(), second_root.path())?;
+    let (initial_uploads, initial_downloads, returned_edits) = sample.exchange()?;
+    sample.diverge()?;
+    drop(sample.first);
+    let preserved_conflicts = verify_conflict(first_root.path(), &sample.second.files.content)?;
     Ok(DemoResult {
         initial_uploads,
         initial_downloads,
         returned_edits,
-        preserved_conflicts: conflicts.len(),
+        preserved_conflicts,
     })
 }

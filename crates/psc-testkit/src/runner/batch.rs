@@ -53,25 +53,13 @@ fn start(root: &std::path::Path, faults: Vec<FaultRule>) -> io::Result<(Device, 
         })
         .map_err(io::Error::other)?;
 
-    Ok((
-        Device {
-            files: FixtureLocal {
-                files: BTreeMap::from([(NOTE.into(), LOCAL.to_vec())]),
-                faults: MemoryAdapter::new(BTreeMap::new(), Vec::new()),
-                staged_removals: BTreeMap::new(),
-            },
-            store,
-            database,
-            label: "Mac".into(),
-            platform: "macos".into(),
-            last_error: Value::Null,
-            failed_sync: false,
-            status: SyncStatus::default(),
-            cancel: CancellationToken::default(),
-            events: Vec::new(),
-        },
-        remote,
-    ))
+    let files = FixtureLocal {
+        files: BTreeMap::from([(NOTE.into(), LOCAL.to_vec())]),
+        faults: MemoryAdapter::new(BTreeMap::new(), Vec::new()),
+        staged_removals: BTreeMap::new(),
+    };
+    let device = Device::new(files, store, database).named("Mac".into(), "macos".into());
+    Ok((device, remote))
 }
 
 #[test]
@@ -103,8 +91,23 @@ fn rejected_batch_keeps_staged_bytes_and_successful_retry_commits_its_checkpoint
     assert_eq!(remote.files().len(), 1);
     assert_eq!(remote.metadata_files(), &metadata);
 
-    // Simulate closing and reopening the database and losing the local copy.
-    // The only remaining bytes of the displaced edit are in durable staging.
+    let copy_path = lose_all_but_staged_copy(&mut device)?;
+
+    remote.begin_batch(None).map_err(adapter_io)?;
+    complete(sync_once(
+        &mut device,
+        &mut remote,
+        &Settings::default(),
+        OffsetDateTime::UNIX_EPOCH,
+        false,
+    ))?
+    .map_err(|error| io::Error::other(format!("{error:?}")))?;
+    assert_published_copy(&mut device, &remote, &copy_path)
+}
+
+/// Simulates closing and reopening the database and losing the local copy, so
+/// the only remaining bytes of the displaced edit are in durable staging.
+fn lose_all_but_staged_copy(device: &mut Device) -> io::Result<String> {
     device.store = StateStore::open(&device.database, scope(WORKSPACE_ID), DEVICE)
         .map_err(io::Error::other)?;
     let copy_path = {
@@ -130,34 +133,32 @@ fn rejected_batch_keeps_staged_bytes_and_successful_retry_commits_its_checkpoint
         device.files.files.remove(&copy_path).as_deref(),
         Some(LOCAL)
     );
+    Ok(copy_path)
+}
 
-    remote.begin_batch(None).map_err(adapter_io)?;
-    complete(sync_once(
-        &mut device,
-        &mut remote,
-        &Settings::default(),
-        OffsetDateTime::UNIX_EPOCH,
-        false,
-    ))?
-    .map_err(|error| io::Error::other(format!("{error:?}")))?;
+fn assert_published_copy(
+    device: &mut Device,
+    remote: &MemoryAdapter,
+    copy_path: &str,
+) -> io::Result<()> {
     let after = device.store.snapshot().map_err(io::Error::other)?;
     assert_eq!(after.checkpoint.as_deref(), Some("memory-batch:2"));
     assert_eq!(
         after
             .bases
-            .get(&copy_path)
+            .get(copy_path)
             .map(|base| base.content_hash.as_str()),
         Some(content_hash(LOCAL).as_str())
     );
     assert_eq!(
         remote
             .files()
-            .get(&copy_path)
+            .get(copy_path)
             .map(|file| file.bytes.as_slice()),
         Some(LOCAL)
     );
     assert_eq!(
-        device.files.files.get(&copy_path).map(Vec::as_slice),
+        device.files.files.get(copy_path).map(Vec::as_slice),
         Some(LOCAL)
     );
     let copies = device

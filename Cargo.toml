@@ -6,12 +6,10 @@ members = [
     "crates/psc-core",
     "crates/psc-ffi",
     "crates/psc-folder",
-    "crates/psc-gdrive",
     "crates/psc-github",
     "crates/psc-state",
     "crates/psc-testkit",
     "crates/psc-transport",
-    "crates/psc-webdav",
 ]
 
 [workspace.package]
@@ -22,8 +20,23 @@ publish = false
 
 [workspace.lints.rust]
 missing_docs = "warn"
+unsafe_code = "forbid"
 
 [workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+# AI-code guards. "warn" while the warning ratchet runs (task S0); S7 flips them to "deny".
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+wildcard_enum_match_arm = "warn"
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+excessive_nesting = "warn"
+too_many_arguments = "warn"
+struct_excessive_bools = "warn"
+fn_params_excessive_bools = "warn"
+# Already enforced
 dbg_macro = "deny"
 expect_used = "deny"
 panic = "deny"

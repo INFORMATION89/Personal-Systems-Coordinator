@@ -2,8 +2,14 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(unix)]
+use psc_adapter::AdapterError;
 use psc_core::config::{HostConfig, Settings};
 use psc_core::error::PscError;
+#[cfg(unix)]
+use psc_core::sync::SyncError;
+#[cfg(unix)]
+use psc_state::StateError;
 use serde_json::json;
 
 fn host_config() -> HostConfig {
@@ -33,7 +39,15 @@ fn validates_required_host_fields() {
         })
     );
     config.app_id = "commonplace".into();
-    for invalid in ["PSC", "", "..", "other/file", "other\\file", "C:other"] {
+    for invalid in [
+        "PSC",
+        "pSc",
+        "",
+        "..",
+        "other/file",
+        "other\\file",
+        "C:other",
+    ] {
         config.app_folder_name = invalid.into();
         assert_eq!(
             config.validate(),
@@ -42,6 +56,22 @@ fn validates_required_host_fields() {
             })
         );
     }
+}
+
+#[test]
+fn host_limits_reject_zero_bytes_with_stable_field_names() {
+    let mut config = host_config();
+    config.settings.github_max_file_size_bytes = 0;
+    assert_eq!(
+        config.validate(),
+        Err(PscError::invalid("github_max_file_size_bytes"))
+    );
+
+    config.settings.max_file_size_bytes = 0;
+    assert_eq!(
+        config.validate(),
+        Err(PscError::invalid("max_file_size_bytes"))
+    );
 }
 
 #[test]
@@ -73,4 +103,52 @@ fn errors_use_stable_codes_and_machine_readable_fields() -> Result<(), serde_jso
         json!({"code": "cancelled"})
     );
     Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_errors_preserve_actionable_safety_codes() -> Result<(), serde_json::Error> {
+    for (internal, expected, code) in [
+        (
+            SyncError::Adapter(AdapterError::GuardUnavailable),
+            PscError::GuardUnavailable,
+            "guard_unavailable",
+        ),
+        (
+            SyncError::State(StateError::WrongScope),
+            PscError::WrongScope,
+            "wrong_scope",
+        ),
+        (
+            SyncError::State(StateError::PendingRecovery),
+            PscError::PendingRecovery,
+            "pending_recovery",
+        ),
+    ] {
+        let public = PscError::from(&internal);
+        assert_eq!(public, expected);
+        assert_eq!(public.to_string(), code);
+        assert_eq!(serde_json::to_value(public)?, json!({ "code": code }));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_errors_preserve_retry_details_and_hide_internal_failures() {
+    assert_eq!(
+        PscError::from(&SyncError::Adapter(AdapterError::RateLimited {
+            retry_after_seconds: Some(15),
+        })),
+        PscError::RateLimited {
+            retry_after_seconds: Some(15),
+        }
+    );
+    for internal in [
+        SyncError::Adapter(AdapterError::PreconditionFailed),
+        SyncError::State(StateError::PendingOperationChanged),
+        SyncError::ContentMismatch,
+    ] {
+        assert_eq!(PscError::from(&internal), PscError::StorageError);
+    }
 }

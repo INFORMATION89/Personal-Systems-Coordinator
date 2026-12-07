@@ -66,6 +66,40 @@ enum TreeObject<'a> {
     Content { content: &'a str },
 }
 
+struct TreeEdits<'a> {
+    edits: Vec<TreeEdit<'a>>,
+    /// Expected blob IDs of the inline contents, to verify after the tree exists.
+    inline: BTreeMap<&'a str, String>,
+}
+
+impl<'a> TreeEdits<'a> {
+    /// Add changed text to the tree request and return the budget it used.
+    ///
+    /// One tree request creates the blob, which saves a request per file. The new
+    /// tree is read back before any commit refers to it.
+    fn inline(
+        &mut self,
+        snapshot: &Snapshot,
+        path: &'a str,
+        mode: &'a str,
+        bytes: &'a [u8],
+    ) -> Result<u64, RepositoryError> {
+        let expected = super::adapter::blob_id(bytes);
+        if snapshot.files.get(path).map(|entry| &entry.sha) == Some(&expected) {
+            return Ok(0);
+        }
+        let content = std::str::from_utf8(bytes).map_err(|_| RepositoryError::Incomplete)?;
+        self.inline.insert(path, expected);
+        self.edits.push(TreeEdit {
+            path,
+            mode,
+            kind: "blob",
+            object: TreeObject::Content { content },
+        });
+        Ok(bytes.len() as u64)
+    }
+}
+
 #[derive(Deserialize)]
 struct FirstContent {
     commit: FirstCommit,
@@ -119,7 +153,7 @@ impl Repository {
         {
             return Err(RepositoryError::StaleObservation);
         }
-        Ok(sha)
+        Ok(sha.0)
     }
 
     pub(super) async fn publish(
@@ -132,6 +166,22 @@ impl Repository {
         if snapshot.branch != self.branch || message.trim().is_empty() {
             return Err(RepositoryError::Configuration);
         }
+        let changes = self.checked_changes(transport, snapshot, changes).await?;
+        let planned = self.tree_edits(transport, snapshot, changes).await?;
+        if planned.edits.is_empty() {
+            return Ok(snapshot.commit.clone());
+        }
+        let tree = self.create_tree(transport, snapshot, &planned).await?;
+        self.advance(transport, snapshot, &tree, message).await
+    }
+
+    /// Refuse unusable changes and a moved branch before anything is uploaded.
+    async fn checked_changes<'a>(
+        &self,
+        transport: &impl Transport,
+        snapshot: &Snapshot,
+        changes: &'a [Change<'a>],
+    ) -> Result<BTreeMap<&'a str, &'a Change<'a>>, RepositoryError> {
         let changes = guarded_changes(snapshot, changes)?;
         if changes.values().any(|change| {
             matches!(change, Change::Put { bytes, .. } if bytes.len() as u64 > self.max_file_bytes)
@@ -139,7 +189,7 @@ impl Repository {
             return Err(RepositoryError::BlobTooLarge);
         }
         if self.repository_id(transport).await? != snapshot.repository_id
-            || self.tip(transport).await? != snapshot.commit
+            || self.tip(transport).await?.0 != snapshot.commit
         {
             return Err(RepositoryError::StaleObservation);
         }
@@ -153,8 +203,20 @@ impl Repository {
         }) {
             return Err(RepositoryError::StaleObservation);
         }
-        let mut edits = Vec::new();
-        let mut inline = BTreeMap::new();
+        Ok(changes)
+    }
+
+    /// Turn the changes into tree edits, uploading a blob for any that cannot go inline.
+    async fn tree_edits<'a>(
+        &self,
+        transport: &impl Transport,
+        snapshot: &'a Snapshot,
+        changes: BTreeMap<&'a str, &'a Change<'a>>,
+    ) -> Result<TreeEdits<'a>, RepositoryError> {
+        let mut planned = TreeEdits {
+            edits: Vec::new(),
+            inline: BTreeMap::new(),
+        };
         let mut inline_budget = self.max_inline_bytes;
         for (path, change) in changes {
             let mode = snapshot
@@ -166,44 +228,15 @@ impl Repository {
                     if bytes.len() as u64 <= inline_budget
                         && std::str::from_utf8(bytes).is_ok() =>
                 {
-                    // One tree request creates the blob, which saves a request per file.
-                    // The new tree is read back below before any commit refers to it.
-                    let expected = super::adapter::blob_id(bytes);
-                    if snapshot.files.get(path).map(|entry| &entry.sha) != Some(&expected) {
-                        let content =
-                            std::str::from_utf8(bytes).map_err(|_| RepositoryError::Incomplete)?;
-                        inline_budget -= bytes.len() as u64;
-                        inline.insert(path, expected.clone());
-                        edits.push(TreeEdit {
-                            path,
-                            mode,
-                            kind: "blob",
-                            object: TreeObject::Content { content },
-                        });
-                    }
+                    inline_budget -= planned.inline(snapshot, path, mode, bytes)?;
                     continue;
                 }
-                Change::Put { bytes, .. } => {
-                    let expected = super::adapter::blob_id(bytes);
-                    let response: GitId = self
-                        .write(
-                            transport,
-                            Method::POST,
-                            ["git", "blobs"],
-                            json!({"content": STANDARD.encode(bytes), "encoding": "base64"}),
-                            StatusCode::CREATED,
-                        )
-                        .await?;
-                    if response.sha != expected {
-                        return Err(RepositoryError::Incomplete);
-                    }
-                    Some(expected)
-                }
+                Change::Put { bytes, .. } => Some(self.upload_blob(transport, bytes).await?),
                 Change::Reuse { source_sha, .. } => Some((*source_sha).into()),
                 Change::Remove { .. } => None,
             };
             if sha.as_ref() != snapshot.files.get(path).map(|entry| &entry.sha) {
-                edits.push(TreeEdit {
+                planned.edits.push(TreeEdit {
                     path,
                     mode,
                     kind: "blob",
@@ -211,44 +244,83 @@ impl Repository {
                 });
             }
         }
-        if edits.is_empty() {
-            return Ok(snapshot.commit.clone());
+        Ok(planned)
+    }
+
+    async fn upload_blob(
+        &self,
+        transport: &impl Transport,
+        bytes: &[u8],
+    ) -> Result<String, RepositoryError> {
+        let expected = super::adapter::blob_id(bytes);
+        let response: GitId = self
+            .write(
+                transport,
+                Method::POST,
+                ["git", "blobs"],
+                json!({"content": STANDARD.encode(bytes), "encoding": "base64"}),
+                StatusCode::CREATED,
+            )
+            .await?;
+        if response.sha != expected {
+            return Err(RepositoryError::Incomplete);
         }
+        Ok(expected)
+    }
+
+    /// Create the tree and verify the inline blobs by reading it back.
+    async fn create_tree(
+        &self,
+        transport: &impl Transport,
+        snapshot: &Snapshot,
+        planned: &TreeEdits<'_>,
+    ) -> Result<GitObjectId, RepositoryError> {
         let tree: GitId = self
             .write(
                 transport,
                 Method::POST,
                 ["git", "trees"],
-                json!({"base_tree": snapshot.tree, "tree": edits}),
+                json!({"base_tree": snapshot.tree, "tree": planned.edits}),
                 StatusCode::CREATED,
             )
             .await?;
         let tree = checked_sha(tree.sha)?;
-        if tree == snapshot.tree {
+        if tree.0 == snapshot.tree {
             return Err(RepositoryError::Incomplete);
         }
-        if !inline.is_empty() {
+        if !planned.inline.is_empty() {
             let mut created = Snapshot {
                 repository_id: snapshot.repository_id,
                 branch: snapshot.branch.clone(),
                 commit: snapshot.commit.clone(),
-                tree: tree.clone(),
+                tree: tree.0.clone(),
                 files: BTreeMap::new(),
                 unavailable: BTreeSet::new(),
             };
             self.read_files(transport, &tree, &mut created).await?;
-            if inline.iter().any(|(path, expected)| {
+            if planned.inline.iter().any(|(path, expected)| {
                 created.files.get(*path).map(|entry| &entry.sha) != Some(expected)
             }) {
                 return Err(RepositoryError::Incomplete);
             }
         }
+        Ok(tree)
+    }
+
+    /// Commit the tree on the observed tip and move the branch without force.
+    async fn advance(
+        &self,
+        transport: &impl Transport,
+        snapshot: &Snapshot,
+        tree: &GitObjectId,
+        message: &str,
+    ) -> Result<String, RepositoryError> {
         let commit: GitId = self
             .write(
                 transport,
                 Method::POST,
                 ["git", "commits"],
-                json!({"message": message, "tree":tree, "parents":[snapshot.commit]}),
+                json!({"message": message, "tree":tree.0, "parents":[snapshot.commit]}),
                 StatusCode::CREATED,
             )
             .await?;
@@ -256,7 +328,7 @@ impl Repository {
 
         // Check again after preparing the commit. The provider still has to reject
         // a divergent concurrent update to the reference.
-        if self.tip(transport).await? != snapshot.commit {
+        if self.tip(transport).await?.0 != snapshot.commit {
             return Err(RepositoryError::StaleObservation);
         }
         let published: Reference = match self
@@ -266,24 +338,24 @@ impl Repository {
                 ["git", "refs", "heads"]
                     .into_iter()
                     .chain(self.branch.split('/')),
-                json!({"sha":commit, "force":false}),
+                json!({"sha":commit.0, "force":false}),
                 StatusCode::OK,
             )
             .await
         {
             Err(RepositoryError::Http(409 | 422))
-                if self.tip(transport).await? != snapshot.commit =>
+                if self.tip(transport).await?.0 != snapshot.commit =>
             {
                 return Err(RepositoryError::StaleObservation);
             }
             result => result?,
         };
         if published.reference != format!("refs/heads/{}", self.branch)
-            || published.object.sha != commit
+            || published.object.sha != commit.0
         {
             return Err(RepositoryError::Incomplete);
         }
-        Ok(commit)
+        Ok(commit.0)
     }
 
     async fn write<'a, T: DeserializeOwned>(

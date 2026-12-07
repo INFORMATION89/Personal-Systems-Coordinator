@@ -142,16 +142,8 @@ pub fn scan_local(
         let stat = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
         let kind = FileType::from_raw_mode(stat.st_mode);
         if kind.is_dir() {
-            let child = openat(
-                parent,
-                name,
-                DIRECTORY_FLAGS | OFlags::NOFOLLOW,
-                Mode::empty(),
-            )?;
-            directories.push(Directory {
-                path,
-                entries: Dir::new(child)?,
-            });
+            let entries = open_child(parent, name)?;
+            directories.push(Directory { path, entries });
         } else if !kind.is_file() {
             excluded.insert(path);
             result.skipped_entries += 1;
@@ -159,33 +151,59 @@ pub fn scan_local(
             excluded.insert(path.clone());
             result.unsupported.push(path);
         } else {
-            let observed = index_file(parent, name, stat, previous.get(&path))?;
-            if let Some(prior) = previous.get(&path) {
-                if prior.content_hash != observed.content_hash {
-                    result.modified.push(path.clone());
-                }
-            } else {
-                result.added.push(path.clone());
-            }
-            result.index.insert(path, observed);
+            let prior = previous.get(&path);
+            let observed = index_file(parent, name, stat, prior)?;
+            record_file(&mut result, path, prior, observed);
         }
     }
 
-    for path in previous
-        .keys()
-        .filter(|path| !result.index.contains_key(*path))
-    {
-        if policy.accepts(path) && !is_excluded(path, &excluded) {
-            result.missing.push(path.clone());
-        } else {
-            result.deferred.push(path.clone());
-        }
-    }
+    classify_absent(&mut result, previous, &policy, &excluded);
     result.added.sort_unstable();
     result.modified.sort_unstable();
     result.unsupported.sort_unstable();
     result.renames = rename_candidates(&result.added, &result.missing, &result.index, previous);
     Ok(result)
+}
+
+fn open_child(parent: impl std::os::fd::AsFd, name: &str) -> Result<Dir, ScanError> {
+    let flags = DIRECTORY_FLAGS | OFlags::NOFOLLOW;
+    let child = openat(parent, name, flags, Mode::empty())?;
+    Ok(Dir::new(child)?)
+}
+
+fn record_file(
+    result: &mut ScanResult,
+    path: String,
+    prior: Option<&IndexEntry>,
+    observed: IndexEntry,
+) {
+    if let Some(prior) = prior {
+        if prior.content_hash != observed.content_hash {
+            result.modified.push(path.clone());
+        }
+    } else {
+        result.added.push(path.clone());
+    }
+    result.index.insert(path, observed);
+}
+
+/// Separate previously indexed paths that disappeared from those merely excluded now.
+fn classify_absent(
+    result: &mut ScanResult,
+    previous: &BTreeMap<String, IndexEntry>,
+    policy: &ScanPolicy<'_>,
+    excluded: &BTreeSet<String>,
+) {
+    for path in previous
+        .keys()
+        .filter(|path| !result.index.contains_key(*path))
+    {
+        if policy.accepts(path) && !is_excluded(path, excluded) {
+            result.missing.push(path.clone());
+        } else {
+            result.deferred.push(path.clone());
+        }
+    }
 }
 
 struct Directory {
@@ -349,17 +367,35 @@ fn index_file(
     Ok(IndexEntry {
         size_bytes: observed.size,
         modified_at_ns: observed.modified_at_ns,
-        content_hash: format_hash(hasher),
+        content_hash: ContentHash::from_hasher(hasher).into_string(),
     })
 }
 
-pub(crate) fn format_hash(hasher: Sha256) -> String {
-    let mut hash = format!("{SHA256_ALGORITHM}:");
-    for byte in hasher.finalize().as_slice() {
-        // Formatting into a String cannot fail.
-        let _ = write!(hash, "{byte:02x}");
+pub(crate) struct ContentHash(String);
+
+impl ContentHash {
+    pub(crate) fn from_hasher(hasher: Sha256) -> Self {
+        let mut hash = format!("{SHA256_ALGORITHM}:");
+        for byte in hasher.finalize().as_slice() {
+            // Formatting into a String cannot fail.
+            let _ = write!(hash, "{byte:02x}");
+        }
+        Self(hash)
     }
-    hash
+
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(bytes);
+        Self::from_hasher(hasher)
+    }
+
+    pub(crate) fn matches(&self, expected: &str) -> bool {
+        self.0 == expected
+    }
+
+    pub(crate) fn into_string(self) -> String {
+        self.0
+    }
 }
 
 /// Match one new path to one missing path only when the observed hash is unique.

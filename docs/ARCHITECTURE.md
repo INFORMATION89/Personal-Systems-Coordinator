@@ -264,14 +264,14 @@ A Cargo workspace:
 |---|---|---|
 | `psc-core` | Domain types, sync engine (§5), conflict and deletion rules, format handling. **No network or provider code.** | `psc-state`, adapter trait |
 | `psc-state` | Device-local state in SQLite: index, bases, checkpoints, pending file operations, lock, route, device ID | `rusqlite` |
-| `psc-adapter` | The `StorageAdapter` trait and capability flags; a fault-injecting in-memory adapter for tests | — |
+| `psc-adapter` | The `StorageAdapter` interface, route strategies, and a fault-injecting in-memory adapter for tests | — |
 | `psc-folder` | Local folder adapter | `psc-adapter` |
-| `psc-webdav` | WebDAV adapter (thin client: PROPFIND, GET, PUT, DELETE, MKCOL, MOVE) | `psc-transport` |
-| `psc-gdrive` | Google Drive adapter (thin REST client for the endpoints used) | `psc-transport` |
+| `psc-webdav` | WebDAV adapter (thin client: PROPFIND, GET, PUT, DELETE, MKCOL, MOVE). Version 1.1; crate created when B15/B16 start | `psc-transport` |
+| `psc-gdrive` | Google Drive adapter (thin REST client for the endpoints used). Version 1.1; crate created when B15/B16 start | `psc-transport` |
 | `psc-github` | GitHub adapter (Git data API for batched commits; contents and trees for reading) | `psc-transport` |
 | `psc-transport` | HTTP client, retries and backoff, OAuth flows, credential handling | `reqwest`, `oauth2` |
 | `psc-ffi` | The public API exported through UniFFI (§8) | all of the above |
-| `psc-cli` | Developer and sample command-line tool; also the standalone sample consumer | `psc-ffi` API |
+| `psc-cli` | Developer and sample command-line tool; also the standalone sample consumer. Owns the developer-only demo, connection and state-inspection commands | `psc-ffi` (shared settings mappings), `psc-core`, `psc-state`, adapters, `psc-transport` |
 | `psc-testkit` | Fixture runner, fake clock, fake adapter, test helpers | — |
 
 **Adapter capabilities** (each adapter declares which it has; the engine chooses a strategy from them):
@@ -284,6 +284,8 @@ A Cargo workspace:
 | Server-side move | Yes | `MOVE` | Yes (change the parent) | Within a commit |
 | Content hash from provider | Computed locally | No (ETag only) | `sha256Checksum` matched the A5 fixture when present; otherwise download and hash | Git blob hash, computed locally to compare |
 | Batch commit | n/a | No | No | Yes: one commit per cycle |
+
+All guarded storage mutations go through `StorageAdapter::apply(Change)`. Each route declares one of four strategies. Create-only and journaled routes use folder safeguards. Atomic and batched routes can publish file changes and deletion records together. A GitHub mutation remains provisional until the guarded batch commits. Folder staging and publication are separate removal phases through the same entry point. The coordinator keeps the durable deletion journal, verifies the staged bytes, and retires the journal only after publication. Inspection of staged bytes is a read operation.
 
 ## 7. Providers and sign-in
 

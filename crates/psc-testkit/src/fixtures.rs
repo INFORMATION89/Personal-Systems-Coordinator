@@ -50,7 +50,8 @@ pub struct InitialState {
     /// Route named by the scenario. Absence selects the memory route.
     pub route: Option<String>,
     #[serde(default)]
-    remote_files: BTreeMap<String, FixtureFile>,
+    /// Starting content and fixture revisions by app-relative path.
+    pub remote_files: BTreeMap<String, FixtureFile>,
     /// Starting metadata objects by workspace path.
     #[serde(default)]
     pub remote_metadata: Map<String, Value>,
@@ -61,11 +62,14 @@ pub struct InitialState {
     pub devices: Map<String, Value>,
 }
 
+/// File content and its provider-independent fixture revision.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FixtureFile {
-    content: String,
-    revision: String,
+pub struct FixtureFile {
+    /// Exact file contents.
+    pub content: String,
+    /// Revision used in the shared scenario.
+    pub revision: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -168,9 +172,30 @@ impl Scenario {
             .collect()
     }
 
+    /// Start a clock at the fixture's timestamp.
+    pub fn clock(&self) -> Result<FakeClock, Parse> {
+        FakeClock::from_rfc3339(&self.initial_state.clock)
+    }
+
+    /// Decode the faults for replay at the appropriate provider boundaries.
+    #[must_use]
+    pub fn fault_rules(&self) -> Vec<FaultRule> {
+        self.faults.iter().map(FaultRule::from).collect()
+    }
+
+    /// Decode initial device data for an engine replay.
+    #[cfg(unix)]
+    pub fn devices(&self) -> serde_json::Result<BTreeMap<String, crate::model::InitialDevice>> {
+        self.initial_state
+            .devices
+            .iter()
+            .map(|(name, device)| Ok((name.clone(), serde_json::from_value(device.clone())?)))
+            .collect()
+    }
+
     /// Seed a fresh clock and remote adapter without mutating the fixture.
     pub fn prepare(&self) -> Result<ScenarioEnvironment, Parse> {
-        let clock = FakeClock::from_rfc3339(&self.initial_state.clock)?;
+        let clock = self.clock()?;
         let files = self
             .initial_state
             .remote_files
@@ -183,7 +208,7 @@ impl Scenario {
                 (path.clone(), stored)
             })
             .collect();
-        let faults = self.faults.iter().map(FaultRule::from).collect();
+        let faults = self.fault_rules();
         Ok(ScenarioEnvironment {
             clock,
             remote: MemoryAdapter::new(files, faults),

@@ -48,17 +48,35 @@ impl Rooted {
         path: &str,
         create: bool,
     ) -> Result<Option<OwnedFd>, AdapterError> {
+        let path = if path.is_empty() {
+            None
+        } else {
+            Some(RelativePath::parse(path)?)
+        };
+        let access = if create {
+            DirectoryAccess::Create
+        } else {
+            DirectoryAccess::Existing
+        };
+        self.open_directory(path, access)
+    }
+
+    fn open_directory(
+        &self,
+        path: Option<RelativePath<'_>>,
+        access: DirectoryAccess,
+    ) -> Result<Option<OwnedFd>, AdapterError> {
         let mut parent = openat(&self.root, ".", DIRECTORY, Mode::empty()).map_err(errno)?;
-        if path.is_empty() {
+        let Some(path) = path else {
             return Ok(Some(parent));
-        }
-        for name in components(path)? {
+        };
+        for name in path.0.split('/') {
             if stat(&parent, name)?.is_some_and(|entry| is_dataless(&entry)) {
                 return Err(AdapterError::Unavailable);
             }
             parent = match openat(&parent, name, DIRECTORY, Mode::empty()) {
                 Ok(child) => child,
-                Err(Errno::NOENT) if create => {
+                Err(Errno::NOENT) if matches!(access, DirectoryAccess::Create) => {
                     match mkdirat(&parent, name, PRIVATE_DIRECTORY) {
                         Ok(()) => fsync(&parent).map_err(errno)?,
                         Err(Errno::EXIST) => {}
@@ -74,8 +92,8 @@ impl Rooted {
     }
 
     pub(crate) fn lookup(&self, path: &str) -> Result<Option<Stat>, AdapterError> {
-        let (directory, name) = split_path(path)?;
-        let Some(parent) = self.directory(directory, false)? else {
+        let (directory, name) = RelativePath::parse(path)?.split();
+        let Some(parent) = self.open_directory(directory, DirectoryAccess::Existing)? else {
             return Ok(None);
         };
         stat(&parent, name)
@@ -86,8 +104,8 @@ impl Rooted {
         path: &str,
         max_bytes: u64,
     ) -> Result<Option<StoredFile>, AdapterError> {
-        let (directory, name) = split_path(path)?;
-        let Some(parent) = self.directory(directory, false)? else {
+        let (directory, name) = RelativePath::parse(path)?.split();
+        let Some(parent) = self.open_directory(directory, DirectoryAccess::Existing)? else {
             return Ok(None);
         };
         let Some(initial) = stat(&parent, name)? else {
@@ -202,9 +220,9 @@ impl Rooted {
         bytes: &[u8],
         replace: bool,
     ) -> Result<String, AdapterError> {
-        let (directory, name) = split_path(path)?;
+        let (directory, name) = RelativePath::parse(path)?.split();
         let dest = self
-            .directory(directory, true)?
+            .open_directory(directory, DirectoryAccess::Create)?
             .ok_or(AdapterError::Storage)?;
         let scratch = staging
             .directory(scratch, true)?
@@ -250,13 +268,13 @@ impl Rooted {
         to: &str,
         expected: &str,
     ) -> Result<(), AdapterError> {
-        let (source_dir, source_name) = split_path(from)?;
-        let (destination_dir, destination_name) = split_path(to)?;
+        let (source_dir, source_name) = RelativePath::parse(from)?.split();
+        let (destination_dir, destination_name) = RelativePath::parse(to)?.split();
         let source = self
-            .directory(source_dir, false)?
+            .open_directory(source_dir, DirectoryAccess::Existing)?
             .ok_or(AdapterError::PreconditionFailed)?;
         let destination = staging
-            .directory(destination_dir, true)?
+            .open_directory(destination_dir, DirectoryAccess::Create)?
             .ok_or(AdapterError::Storage)?;
         let current = stat(&source, source_name)?.ok_or(AdapterError::PreconditionFailed)?;
         regular_and_local(&current)?;
@@ -290,9 +308,9 @@ impl Rooted {
     }
 
     pub(crate) fn remove_guarded(&self, path: &str, expected: &str) -> Result<(), AdapterError> {
-        let (directory, name) = split_path(path)?;
+        let (directory, name) = RelativePath::parse(path)?.split();
         let parent = self
-            .directory(directory, false)?
+            .open_directory(directory, DirectoryAccess::Existing)?
             .ok_or(AdapterError::PreconditionFailed)?;
         let current = stat(&parent, name)?.ok_or(AdapterError::PreconditionFailed)?;
         regular_and_local(&current)?;
@@ -308,17 +326,29 @@ pub(crate) fn component(name: &str) -> bool {
     !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
 }
 
-fn components(path: &str) -> Result<impl Iterator<Item = &str>, AdapterError> {
-    if path.split('/').all(component) {
-        Ok(path.split('/'))
-    } else {
-        Err(AdapterError::PermissionDenied)
-    }
+#[derive(Clone, Copy)]
+enum DirectoryAccess {
+    Existing,
+    Create,
 }
 
-fn split_path(path: &str) -> Result<(&str, &str), AdapterError> {
-    let _ = components(path)?;
-    Ok(path.rsplit_once('/').unwrap_or(("", path)))
+#[derive(Clone, Copy)]
+struct RelativePath<'a>(&'a str);
+
+impl<'a> RelativePath<'a> {
+    fn parse(path: &'a str) -> Result<Self, AdapterError> {
+        if path.split('/').all(component) {
+            Ok(Self(path))
+        } else {
+            Err(AdapterError::PermissionDenied)
+        }
+    }
+
+    fn split(self) -> (Option<Self>, &'a str) {
+        self.0
+            .rsplit_once('/')
+            .map_or((None, self.0), |(parent, name)| (Some(Self(parent)), name))
+    }
 }
 
 fn stat(parent: &impl rustix::fd::AsFd, path: &str) -> Result<Option<Stat>, AdapterError> {

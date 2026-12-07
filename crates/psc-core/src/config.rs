@@ -59,13 +59,19 @@ impl HostConfig {
                 "mass_delete_percent_threshold",
                 (1..=100).contains(&self.settings.mass_delete_percent_threshold),
             ),
+            ("max_file_size_bytes", self.settings.max_file_size_bytes > 0),
+            (
+                "github_max_file_size_bytes",
+                self.settings.github_max_file_size_bytes > 0,
+            ),
+            (
+                "app_folder_name",
+                !folder.eq_ignore_ascii_case(&self.settings.psc_metadata_dir_name),
+            ),
         ];
-
         for (field, valid) in checks {
             if !valid {
-                return Err(PscError::InvalidConfig {
-                    field: field.into(),
-                });
+                return Err(PscError::invalid(field));
             }
         }
         Ok(())

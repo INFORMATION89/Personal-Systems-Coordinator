@@ -10,12 +10,14 @@ use psc_core::{
     workspace::{connect_workspace, initial_workspace_marker, validate_connection},
 };
 use psc_folder::{FolderAdapter, FolderConfig, Uncoordinated};
-use psc_github::{AdapterConfig, GitHubRepository, RepositoryConfig, RepositoryError};
+use psc_github::{AdapterConfig, GitHubRepository, RepositoryError};
 use psc_state::{Scope, StateError, StateStore};
 use psc_transport::{
-    HttpClient, HttpSettings, Url,
+    HttpClient, Url,
     auth::{AuthClient, DeviceSignIn},
 };
+
+use psc_ffi::developer::{http_settings, repository_config};
 
 /// Device-local state and the app identity supplied by the CLI.
 pub struct Connection<'a> {
@@ -69,24 +71,27 @@ pub enum GitHubAuthorization<'a> {
     },
 }
 
+/// Repository selection for one GitHub connection.
+pub struct GitHubTarget<'a> {
+    /// Repository owner.
+    pub owner: &'a str,
+    /// Repository name.
+    pub repository: &'a str,
+    /// Branch to bind, or the configured default.
+    pub branch: Option<&'a str>,
+    /// Workspace UUID that permits a first commit to an empty repository.
+    pub bootstrap: Option<&'a str>,
+}
+
 /// Bind a private GitHub workspace. An explicit workspace UUID permits a first commit
 /// when the selected repository is empty and the state path is unused.
 pub fn connect_github(
     connection: &Connection<'_>,
-    owner: &str,
-    repository: &str,
-    branch: Option<&str>,
-    bootstrap: Option<&str>,
+    target: &GitHubTarget<'_>,
     authorization: GitHubAuthorization<'_>,
 ) -> Result<(), String> {
     let settings = Settings::default();
-    let client = HttpClient::new(HttpSettings {
-        timeout: Duration::from_millis(settings.request_timeout_ms),
-        max_retries: settings.max_retries,
-        initial_backoff: Duration::from_millis(settings.initial_backoff_ms),
-        max_backoff: Duration::from_millis(settings.max_backoff_ms),
-    })
-    .map_err(|error| error.to_string())?;
+    let client = HttpClient::new(http_settings(&settings)).map_err(|error| error.to_string())?;
     let path = local_path(connection.state)?;
     validate_connection(
         &settings,
@@ -97,44 +102,19 @@ pub fn connect_github(
     .map_err(sync_error)?;
     runtime()?.block_on(async {
         verify_bound_route(&path, "github")?;
-        let credentials;
-        let token = match authorization {
-            GitHubAuthorization::AccessToken(token) => token,
-            GitHubAuthorization::Device {
-                client_id,
-                show_code,
-            } => {
-                let parse = |url| Url::parse(url).map_err(|_| "invalid_auth_configuration");
-                let auth = AuthClient::new(client.clone(), settings.max_file_size_bytes);
-                let sign_in = DeviceSignIn::begin(
-                    client_id.into(),
-                    parse("https://github.com/login/device/code")?,
-                    parse("https://github.com/login/oauth/access_token")?,
-                    Duration::MAX,
-                    &auth,
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-                show_code(sign_in.verification_url().as_str(), sign_in.user_code());
-                credentials = sign_in
-                    .complete(&auth)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                credentials.access_token()
-            }
-        };
+        let token = access_token(authorization, &client, &settings).await?;
         let repository = GitHubRepository::new(
-            RepositoryConfig {
-                owner: owner.into(),
-                name: repository.into(),
-                branch: branch.unwrap_or(&settings.github_default_branch).into(),
-                user_agent: concat!("psc-cli/", env!("CARGO_PKG_VERSION")).into(),
-                max_response_bytes: settings.max_file_size_bytes,
-                max_file_bytes: settings.github_file_size_limit_bytes(),
-                max_tree_requests: settings.github_max_tree_requests,
-                max_inline_bytes: settings.github_inline_content_max_bytes,
-            },
-            token,
+            repository_config(
+                target.owner.into(),
+                target.repository.into(),
+                target
+                    .branch
+                    .unwrap_or(&settings.github_default_branch)
+                    .into(),
+                concat!("psc-cli/", env!("CARGO_PKG_VERSION")).into(),
+                &settings,
+            ),
+            &token,
             client,
         )
         .map_err(|error| error.to_string())?;
@@ -147,35 +127,10 @@ pub fn connect_github(
             })
             .map_err(|error| error.to_string())?;
         let route = adapter.route_id().ok_or("invalid_route")?.to_owned();
-        if let Some(workspace_id) = bootstrap
+        if let Some(workspace_id) = target.bootstrap
             && !path.exists()
         {
-            match repository.snapshot().await {
-                Ok(_) => {}
-                Err(RepositoryError::BranchMissing | RepositoryError::GitDatabaseConflict) => {
-                    let (marker_path, bytes) = initial_workspace_marker(
-                        &settings,
-                        workspace_id,
-                        connection.app_id,
-                        time::OffsetDateTime::now_utc(),
-                    )
-                    .map_err(sync_error)?;
-                    match repository
-                        .bootstrap(&marker_path, &bytes, "Initialize PSC workspace")
-                        .await
-                    {
-                        Ok(_)
-                        | Err(
-                            RepositoryError::StaleObservation | RepositoryError::Http(409 | 422),
-                        ) => {
-                            // Another device may have initialized it. Re-read and
-                            // validate the winner rather than attempting a second write.
-                        }
-                        Err(error) => return Err(error.to_string()),
-                    }
-                }
-                Err(error) => return Err(error.to_string()),
-            }
+            initialize_empty(&repository, &settings, workspace_id, connection.app_id).await?;
         }
         let metadata = adapter
             .metadata()
@@ -183,6 +138,67 @@ pub fn connect_github(
             .map_err(|error| sync_error(error.into()))?;
         bind(connection, &path, &settings, &route, &metadata)
     })
+}
+
+async fn access_token(
+    authorization: GitHubAuthorization<'_>,
+    client: &HttpClient,
+    settings: &Settings,
+) -> Result<String, String> {
+    let (client_id, show_code) = match authorization {
+        GitHubAuthorization::AccessToken(token) => return Ok(token.to_owned()),
+        GitHubAuthorization::Device {
+            client_id,
+            show_code,
+        } => (client_id, show_code),
+    };
+    let parse = |url| Url::parse(url).map_err(|_| "invalid_auth_configuration");
+    let auth = AuthClient::new(client.clone(), settings.max_file_size_bytes);
+    let sign_in = DeviceSignIn::begin(
+        client_id.into(),
+        parse("https://github.com/login/device/code")?,
+        parse("https://github.com/login/oauth/access_token")?,
+        Duration::MAX,
+        &auth,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    show_code(sign_in.verification_url().as_str(), sign_in.user_code());
+    let credentials = sign_in
+        .complete(&auth)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(credentials.access_token().to_owned())
+}
+
+/// Write the first commit when the selected repository has no branch yet.
+async fn initialize_empty(
+    repository: &GitHubRepository,
+    settings: &Settings,
+    workspace_id: &str,
+    app_id: &str,
+) -> Result<(), String> {
+    match repository.snapshot().await {
+        Ok(_) => return Ok(()),
+        Err(RepositoryError::BranchMissing | RepositoryError::GitDatabaseConflict) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let (marker_path, bytes) = initial_workspace_marker(
+        settings,
+        workspace_id,
+        app_id,
+        time::OffsetDateTime::now_utc(),
+    )
+    .map_err(sync_error)?;
+    match repository
+        .bootstrap(&marker_path, &bytes, "Initialize PSC workspace")
+        .await
+    {
+        // Another device may have initialized it. The caller re-reads and
+        // validates the winner rather than attempting a second write.
+        Ok(_) | Err(RepositoryError::StaleObservation | RepositoryError::Http(409 | 422)) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// Disconnect an existing state database while keeping local and remote files.
@@ -264,28 +280,28 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 }
 
 fn state_error(error: StateError) -> String {
-    match error {
-        StateError::RouteMismatch {
-            expected_route,
-            requested_route,
-        } => {
-            format!("route_mismatch (bound: {expected_route}, requested: {requested_route})")
-        }
-        error => error.to_string(),
+    if let StateError::RouteMismatch {
+        expected_route,
+        requested_route,
+    } = error
+    {
+        format!("route_mismatch (bound: {expected_route}, requested: {requested_route})")
+    } else {
+        error.to_string()
     }
 }
 
 fn sync_error(error: SyncError) -> String {
-    match error {
-        SyncError::State(error) => state_error(error),
-        error => serde_json::to_value(error.public_error())
-            .ok()
-            .and_then(|error| {
-                error
-                    .get("code")
-                    .and_then(|code| code.as_str())
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| "storage_error".into()),
+    if let SyncError::State(error) = error {
+        return state_error(error);
     }
+    serde_json::to_value(psc_core::error::PscError::from(&error))
+        .ok()
+        .and_then(|error| {
+            error
+                .get("code")
+                .and_then(|code| code.as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "storage_error".into())
 }
