@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 use psc_core::{config::Settings, sync::SyncStatus};
-use psc_state::{Snapshot, StateStore};
+use psc_state::{BaseEntry, Snapshot, StateStore};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -135,10 +135,7 @@ impl DeviceOutcome<'_> {
             let actual = match field.as_str() {
                 "checkpoint" => json!(checkpoint),
                 "last_report" => {
-                    let report = serde_json::to_value(self.status.last_report())?;
-                    for (name, value) in object(expected)? {
-                        equal(name, value, &report[name])?;
-                    }
+                    check_report(self.status, expected)?;
                     continue;
                 }
                 "last_error" => self.error.clone(),
@@ -152,17 +149,7 @@ impl DeviceOutcome<'_> {
                         .collect::<Vec<_>>()
                 ),
                 "base_state" => {
-                    let mut expected = object(expected)?.clone();
-                    for (path, base) in &mut expected {
-                        let value = base["revision"]
-                            .as_str()
-                            .ok_or_else(|| invalid("invalid fixture revision"))?;
-                        base["revision"] = json!(revision(path, value));
-                    }
-                    let actual = bases.iter().map(|(path, base)| {
-                        (path, json!({"content_hash": base.content_hash, "revision": base.revision}))
-                    }).collect::<BTreeMap<_, _>>();
-                    equal(field, &json!(expected), &json!(actual))?;
+                    check_bases(&bases, expected, &revision)?;
                     continue;
                 }
                 "local_files" => json!(
@@ -180,6 +167,38 @@ impl DeviceOutcome<'_> {
         }
         Ok(())
     }
+}
+
+fn check_report(status: &SyncStatus, expected: &Value) -> io::Result<()> {
+    let report = serde_json::to_value(status.last_report())?;
+    for (name, value) in object(expected)? {
+        equal(name, value, &report[name])?;
+    }
+    Ok(())
+}
+
+fn check_bases(
+    bases: &BTreeMap<String, BaseEntry>,
+    expected: &Value,
+    revision: impl Fn(&str, &str) -> String,
+) -> io::Result<()> {
+    let mut expected = object(expected)?.clone();
+    for (path, base) in &mut expected {
+        let value = base["revision"]
+            .as_str()
+            .ok_or_else(|| invalid("invalid fixture revision"))?;
+        base["revision"] = json!(revision(path, value));
+    }
+    let actual = bases
+        .iter()
+        .map(|(path, base)| {
+            (
+                path,
+                json!({"content_hash": base.content_hash, "revision": base.revision}),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    equal("base_state", &json!(expected), &json!(actual))
 }
 
 pub(crate) fn object(value: &Value) -> io::Result<&Map<String, Value>> {

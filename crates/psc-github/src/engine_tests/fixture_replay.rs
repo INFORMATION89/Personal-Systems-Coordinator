@@ -35,6 +35,61 @@ pub(super) struct WireFault {
 }
 
 impl WireFault {
+    fn from_fixture(fault: &FaultRule) -> Option<Self> {
+        let count = fault.occurrence.get();
+        if let Some(path) = &fault.path {
+            if fault.action != Action::Put || fault.kind != FaultKind::CrashProcess {
+                return None;
+            }
+            return Some(Self {
+                boundary: WireBoundary::ConflictTree(format!("{CONTENT}{path}")),
+                remaining: count,
+                error: RepositoryError::Transport(HttpError::Failed),
+            });
+        }
+        let (boundary, error) = match (fault.action, &fault.kind) {
+            (Action::List, FaultKind::AuthExpired) => {
+                (WireBoundary::Listing, RepositoryError::Http(401))
+            }
+            (Action::List, FaultKind::Offline) => (
+                WireBoundary::Listing,
+                RepositoryError::Transport(HttpError::Offline),
+            ),
+            (Action::Put, FaultKind::PermissionDenied) => {
+                (WireBoundary::Publication, RepositoryError::Http(403))
+            }
+            (Action::Put, FaultKind::QuotaExceeded) => {
+                (WireBoundary::Publication, RepositoryError::Http(507))
+            }
+            (Action::Put, FaultKind::Provider5xx { http_status }) => (
+                WireBoundary::Publication,
+                RepositoryError::Http(http_status.unwrap_or(503)),
+            ),
+            (
+                Action::Put,
+                FaultKind::RateLimited {
+                    retry_after_seconds,
+                },
+            ) => {
+                let mut headers = HeaderMap::new();
+                if let Some(seconds) = retry_after_seconds {
+                    let value = HeaderValue::from_str(&seconds.to_string()).ok()?;
+                    headers.insert(header::RETRY_AFTER, value);
+                }
+                (
+                    WireBoundary::Publication,
+                    rate_limit(StatusCode::TOO_MANY_REQUESTS, &headers, &[], UNIX_EPOCH)?,
+                )
+            }
+            _ => return None,
+        };
+        Some(Self {
+            boundary,
+            remaining: count,
+            error,
+        })
+    }
+
     pub(super) fn on_request(
         &mut self,
         method: &Method,
@@ -133,74 +188,19 @@ impl FaultPlan {
             });
         }
         let [fault] = faults else {
-            return if faults.is_empty() {
-                Some(Self::default())
-            } else {
-                None
-            };
+            return None;
         };
         let count = fault.occurrence.get();
         let mut plan = Self::default();
-        if let Some(path) = &fault.path {
-            if fault.action != Action::Put || fault.kind != FaultKind::CrashProcess {
-                return None;
-            }
-            plan.wire = Some(WireFault {
-                boundary: WireBoundary::ConflictTree(format!("{CONTENT}{path}")),
-                remaining: count,
-                error: RepositoryError::Transport(HttpError::Failed),
-            });
-            return Some(plan);
-        }
-        let (boundary, error) = match (fault.action, &fault.kind) {
-            (Action::Checkpoint, FaultKind::CrashProcess) => {
+        match (fault.action, &fault.kind) {
+            (Action::Checkpoint, FaultKind::CrashProcess) if fault.path.is_none() => {
                 plan.checkpoint = Some(count);
-                return Some(plan);
             }
-            (Action::Put, FaultKind::CancelToken) if count == 1 => {
+            (Action::Put, FaultKind::CancelToken) if count == 1 && fault.path.is_none() => {
                 plan.cancel_upload = true;
-                return Some(plan);
             }
-            (Action::List, FaultKind::AuthExpired) => {
-                (WireBoundary::Listing, RepositoryError::Http(401))
-            }
-            (Action::List, FaultKind::Offline) => (
-                WireBoundary::Listing,
-                RepositoryError::Transport(HttpError::Offline),
-            ),
-            (Action::Put, FaultKind::PermissionDenied) => {
-                (WireBoundary::Publication, RepositoryError::Http(403))
-            }
-            (Action::Put, FaultKind::QuotaExceeded) => {
-                (WireBoundary::Publication, RepositoryError::Http(507))
-            }
-            (Action::Put, FaultKind::Provider5xx { http_status }) => (
-                WireBoundary::Publication,
-                RepositoryError::Http(http_status.unwrap_or(503)),
-            ),
-            (
-                Action::Put,
-                FaultKind::RateLimited {
-                    retry_after_seconds,
-                },
-            ) => {
-                let mut headers = HeaderMap::new();
-                if let Some(seconds) = retry_after_seconds {
-                    let value = HeaderValue::from_str(&seconds.to_string()).ok()?;
-                    headers.insert(header::RETRY_AFTER, value);
-                }
-                (
-                    WireBoundary::Publication,
-                    rate_limit(StatusCode::TOO_MANY_REQUESTS, &headers, &[], UNIX_EPOCH)?,
-                )
-            }
-            _ => return None,
-        };
-        plan.wire = Some(WireFault {
-            boundary,
-            remaining: count,
-            error,
-        });
+            _ => plan.wire = Some(WireFault::from_fixture(fault)?),
+        }
         Some(plan)
     }
 }

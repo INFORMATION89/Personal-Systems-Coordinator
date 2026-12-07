@@ -598,22 +598,7 @@ fn assert_outcomes(
                     .collect::<io::Result<BTreeMap<_, _>>>()?;
                 equal(field, expected, &json!(actual))?;
             }
-            "devices" => {
-                for (name, expected) in object(expected)? {
-                    let device = devices
-                        .get_mut(name.as_str())
-                        .ok_or_else(|| invalid("unknown expected device"))?;
-                    DeviceOutcome {
-                        files: &device.files.files,
-                        store: &mut device.store,
-                        status: &device.status,
-                        error: &device.last_error,
-                    }
-                    .check(object(expected)?, |path, revision| {
-                        remote.fixture_revision(path, revision)
-                    })?;
-                }
-            }
+            "devices" => assert_devices(devices, expected, remote)?,
             "remote_metadata" => {
                 let snapshot = complete(remote.metadata())?.map_err(adapter_io)?;
                 for (path, record) in object(expected)? {
@@ -674,6 +659,28 @@ fn assert_outcomes(
             }
             _ => return Err(invalid(format!("unsupported assertion: {field}"))),
         }
+    }
+    Ok(())
+}
+
+fn assert_devices(
+    devices: &mut BTreeMap<String, Device>,
+    expected: &Value,
+    remote: &impl ReplayStorage,
+) -> io::Result<()> {
+    for (name, expected) in object(expected)? {
+        let device = devices
+            .get_mut(name)
+            .ok_or_else(|| invalid("unknown expected device"))?;
+        DeviceOutcome {
+            files: &device.files.files,
+            store: &mut device.store,
+            status: &device.status,
+            error: &device.last_error,
+        }
+        .check(object(expected)?, |path, revision| {
+            remote.fixture_revision(path, revision)
+        })?;
     }
     Ok(())
 }
