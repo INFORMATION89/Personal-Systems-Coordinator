@@ -1174,15 +1174,26 @@ dependencies = [
 [[package]]
 name = "psc-adapter"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "psc-cli"
 version = "0.1.0"
 dependencies = [
+ "psc-adapter",
+ "psc-core",
  "psc-ffi",
+ "psc-folder",
+ "psc-github",
  "psc-state",
+ "psc-transport",
  "serde_json",
  "tempfile",
+ "time",
+ "tokio",
 ]
 
 [[package]]
@@ -1232,10 +1243,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "psc-gdrive"
-version = "0.1.0"
-
-[[package]]
 name = "psc-github"
 version = "0.1.0"
 dependencies = [
@@ -1243,6 +1250,7 @@ dependencies = [
  "psc-adapter",
  "psc-core",
  "psc-state",
+ "psc-testkit",
  "psc-transport",
  "serde",
  "serde_json",
@@ -1291,10 +1299,6 @@ dependencies = [
  "tracing-subscriber",
  "wiremock",
 ]
-
-[[package]]
-name = "psc-webdav"
-version = "0.1.0"
 
 [[package]]
 name = "quinn"

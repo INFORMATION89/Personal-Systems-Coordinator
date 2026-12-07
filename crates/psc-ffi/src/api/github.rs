@@ -2,13 +2,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use psc_adapter::{MetadataSnapshot, StorageAdapter};
 use psc_core::config::{HostConfig, Settings};
-use psc_github::{AdapterConfig, GitHubRepository, RepositoryConfig, RepositoryError};
+use psc_github::{AdapterConfig, GitHubRepository, RepositoryError};
 use psc_transport::{
-    HttpClient, HttpError, HttpSettings, Url,
+    HttpClient, HttpError, Url,
     auth::{AuthClient, AuthError, Credentials, DeviceSignIn},
 };
 
-use super::{ConnectStep, PscError, folder_error};
+use super::{ConnectStep, PscError, http_settings, repository_config};
 
 pub(super) const ROUTE: &str = "github";
 const DEVICE_URL: &str = "https://github.com/login/device/code";
@@ -124,16 +124,13 @@ impl GitHubTarget {
         settings: &Settings,
     ) -> Result<GitHubRepository, PscError> {
         GitHubRepository::new(
-            RepositoryConfig {
-                owner: self.owner,
-                name: self.repository,
-                branch: self.branch,
-                user_agent: concat!("psc/", env!("CARGO_PKG_VERSION")).into(),
-                max_response_bytes: settings.max_file_size_bytes,
-                max_file_bytes: settings.github_file_size_limit_bytes(),
-                max_tree_requests: settings.github_max_tree_requests,
-                max_inline_bytes: settings.github_inline_content_max_bytes,
-            },
+            repository_config(
+                self.owner,
+                self.repository,
+                self.branch,
+                concat!("psc/", env!("CARGO_PKG_VERSION")).into(),
+                settings,
+            ),
             &credential.access_token,
             http(settings)?,
         )
@@ -219,7 +216,7 @@ pub(super) async fn metadata(
     adapter(repo, config)?
         .metadata()
         .await
-        .map_err(folder_error)
+        .map_err(PscError::from)
 }
 
 pub(super) async fn bootstrap_if_empty(
@@ -238,7 +235,7 @@ pub(super) async fn bootstrap_if_empty(
         &config.app_id,
         time::OffsetDateTime::now_utc(),
     )
-    .map_err(super::sync_error)?;
+    .map_err(|error| PscError::from(&error))?;
     match repo
         .bootstrap(&path, &marker, "Initialize PSC workspace")
         .await
@@ -250,13 +247,7 @@ pub(super) async fn bootstrap_if_empty(
 }
 
 fn http(settings: &Settings) -> Result<HttpClient, PscError> {
-    HttpClient::new(HttpSettings {
-        timeout: Duration::from_millis(settings.request_timeout_ms),
-        max_retries: settings.max_retries,
-        initial_backoff: Duration::from_millis(settings.initial_backoff_ms),
-        max_backoff: Duration::from_millis(settings.max_backoff_ms),
-    })
-    .map_err(http_error)
+    HttpClient::new(http_settings(settings)).map_err(http_error)
 }
 
 fn http_error(error: HttpError) -> PscError {

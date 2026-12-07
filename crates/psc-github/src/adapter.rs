@@ -1,10 +1,9 @@
 //! A transaction-scoped storage view backed by the Git data API.
 
 use psc_adapter::{
-    AdapterError, Capabilities, DeletionRecord, ListedFile, Listing, MetadataSnapshot,
-    StorageAdapter, StoredFile, WriteGuard,
+    AdapterError, Applied, Capabilities, Change as StorageChange, DeletionRecord, ListedFile,
+    Listing, MetadataSnapshot, RemovalChange, StorageAdapter, StoredFile, WriteGuard,
 };
-use serde::Serialize;
 use sha1::{Digest, Sha1};
 
 use super::*;
@@ -162,7 +161,7 @@ impl<'a, T: Transport> Batch<'a, T> {
         from: &str,
         to: &str,
         expected: &str,
-    ) -> Result<(String, String, StagedFile), AdapterError> {
+    ) -> Result<(String, StagedFile), AdapterError> {
         self.observe().await?;
         let from = self.content_path(from)?;
         let to = self.content_path(to)?;
@@ -178,7 +177,7 @@ impl<'a, T: Transport> Batch<'a, T> {
             .get(&from)
             .and_then(Option::as_ref)
             .is_none_or(|entry| entry.reuse);
-        Ok((from, to, StagedFile { file, reuse }))
+        Ok((to, StagedFile { file, reuse }))
     }
 
     fn paths(&self) -> Result<BTreeSet<String>, AdapterError> {
@@ -256,7 +255,7 @@ impl<'a, T: Transport> Batch<'a, T> {
         Ok(format!("{}{device}.jsonl", self.tombstones))
     }
 
-    async fn read_records(&self, path: &str) -> Result<Vec<Tombstone>, AdapterError> {
+    async fn read_records(&self, path: &str) -> Result<Vec<DeletionRecord>, AdapterError> {
         let Some(file) = self.read(path).await? else {
             return Ok(Vec::new());
         };
@@ -267,7 +266,11 @@ impl<'a, T: Transport> Batch<'a, T> {
             .collect()
     }
 
-    fn stage_records(&mut self, path: String, records: &[Tombstone]) -> Result<(), AdapterError> {
+    fn stage_records(
+        &mut self,
+        path: String,
+        records: &[DeletionRecord],
+    ) -> Result<(), AdapterError> {
         if records.is_empty() {
             self.changes.insert(path, None);
         } else {
@@ -289,15 +292,7 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            conditional_write: true,
-            create_if_absent: true,
-            complete_listing: true,
-            batch_commit: true,
-            atomic_removal: true,
-            server_side_move: true,
-            ..Capabilities::default()
-        }
+        Capabilities::Batched
     }
 
     async fn commit_batch(&mut self) -> Result<String, AdapterError> {
@@ -377,27 +372,6 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
         self.read(&self.content_path(path)?).await
     }
 
-    async fn put(
-        &mut self,
-        path: &str,
-        bytes: Vec<u8>,
-        guard: WriteGuard<'_>,
-    ) -> Result<String, AdapterError> {
-        self.observe().await?;
-        let full = self.content_path(path)?;
-        self.check_size(path, &bytes)?;
-        self.guard(&full, guard)?;
-        Ok(self.stage(full, bytes))
-    }
-
-    async fn delete(&mut self, path: &str, expected: &str) -> Result<(), AdapterError> {
-        self.observe().await?;
-        let path = self.content_path(path)?;
-        self.guard(&path, WriteGuard::Match(expected))?;
-        self.changes.insert(path, None);
-        Ok(())
-    }
-
     async fn metadata(&mut self) -> Result<MetadataSnapshot, AdapterError> {
         self.observe().await?;
         let snapshot = self.snapshot()?;
@@ -423,6 +397,84 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
             files,
             revision: self.metadata_revision()?,
         })
+    }
+
+    async fn tombstones(&mut self) -> Result<Vec<DeletionRecord>, AdapterError> {
+        self.observe().await?;
+        let snapshot = self.snapshot()?;
+        if beneath(self.tombstones.trim_end_matches('/'), &snapshot.unavailable)
+            || snapshot
+                .unavailable
+                .iter()
+                .any(|path| path.starts_with(&self.tombstones))
+        {
+            return Err(AdapterError::Unavailable);
+        }
+        let mut records = Vec::new();
+        for path in self.paths()? {
+            if let Some(device) = path
+                .strip_prefix(&self.tombstones)
+                .and_then(|name| name.strip_suffix(".jsonl"))
+                .filter(|name| component(name))
+            {
+                records.extend(
+                    self.read_records(&path)
+                        .await?
+                        .into_iter()
+                        .map(|entry| entry.from_device(device)),
+                );
+            }
+        }
+        Ok(records)
+    }
+
+    async fn apply(&mut self, change: StorageChange<'_>) -> Result<Applied, AdapterError> {
+        match change {
+            StorageChange::Put { path, bytes, guard } => {
+                self.put(path, bytes, guard).await.map(Applied::Revision)
+            }
+            StorageChange::WriteMetadata {
+                path,
+                bytes,
+                expected,
+            } => self
+                .write_metadata(path, bytes, expected)
+                .await
+                .map(|()| Applied::Done),
+            StorageChange::Remove(RemovalChange::Atomic { expected, record }) => self
+                .delete_with_tombstone(expected, record)
+                .await
+                .map(|()| Applied::Done),
+            StorageChange::Remove(RemovalChange::Stage { .. } | RemovalChange::Publish { .. }) => {
+                Err(AdapterError::GuardUnavailable)
+            }
+            StorageChange::Move {
+                to,
+                expected,
+                record,
+            } => self
+                .move_with_tombstone(to, expected, record)
+                .await
+                .map(Applied::Revision),
+            StorageChange::ForgetTombstone(record) => {
+                self.forget_tombstone(record).await.map(|()| Applied::Done)
+            }
+        }
+    }
+}
+
+impl<T: Transport + Sync> Batch<'_, T> {
+    async fn put(
+        &mut self,
+        path: &str,
+        bytes: Vec<u8>,
+        guard: WriteGuard<'_>,
+    ) -> Result<String, AdapterError> {
+        self.observe().await?;
+        let full = self.content_path(path)?;
+        self.check_size(path, &bytes)?;
+        self.guard(&full, guard)?;
+        Ok(self.stage(full, bytes))
     }
 
     async fn write_metadata(
@@ -451,35 +503,6 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
         Ok(())
     }
 
-    async fn tombstones(&mut self) -> Result<Vec<DeletionRecord>, AdapterError> {
-        self.observe().await?;
-        let snapshot = self.snapshot()?;
-        if beneath(self.tombstones.trim_end_matches('/'), &snapshot.unavailable)
-            || snapshot
-                .unavailable
-                .iter()
-                .any(|path| path.starts_with(&self.tombstones))
-        {
-            return Err(AdapterError::Unavailable);
-        }
-        let mut records = Vec::new();
-        for path in self.paths()? {
-            if let Some(device) = path
-                .strip_prefix(&self.tombstones)
-                .and_then(|name| name.strip_suffix(".jsonl"))
-                .filter(|name| component(name))
-            {
-                records.extend(
-                    self.read_records(&path)
-                        .await?
-                        .into_iter()
-                        .map(|entry| entry.into_record(device)),
-                );
-            }
-        }
-        Ok(records)
-    }
-
     async fn delete_with_tombstone(
         &mut self,
         expected: &str,
@@ -490,17 +513,12 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
         self.guard(&content_path, WriteGuard::Match(expected))?;
         let log = self.log_path(&record.device_id)?;
         let mut records = self.read_records(&log).await?;
-        if !records.iter().any(|entry| entry.matches(&record)) {
+        if !records.iter().any(|entry| entry.same_version(&record)) {
             let current = self
                 .revision(&log)?
                 .map_or(WriteGuard::Missing, WriteGuard::Match);
             self.guard(&log, current)?;
-            records.push(Tombstone {
-                path: record.path,
-                content_hash: record.content_hash,
-                deleted_at: record.deleted_at,
-                extra: BTreeMap::new(),
-            });
+            records.push(record);
             self.stage_records(log, &records)?;
         }
         self.changes.insert(content_path, None);
@@ -512,27 +530,11 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
         let path = self.log_path(&record.device_id)?;
         let mut records = self.read_records(&path).await?;
         let previous = records.len();
-        records.retain(|entry| !entry.matches(record));
+        records.retain(|entry| !entry.same_version(record));
         if previous != records.len() {
             self.stage_records(path, &records)?;
         }
         Ok(())
-    }
-
-    async fn stage_removal(&mut self, _: &str, _: &str, _: &str) -> Result<(), AdapterError> {
-        Err(AdapterError::GuardUnavailable)
-    }
-
-    async fn staged_removal(&mut self, _: &str) -> Result<Option<StoredFile>, AdapterError> {
-        Err(AdapterError::GuardUnavailable)
-    }
-
-    async fn publish_staged_removal(
-        &mut self,
-        _: &str,
-        _: DeletionRecord,
-    ) -> Result<(), AdapterError> {
-        Err(AdapterError::GuardUnavailable)
     }
 
     async fn move_with_tombstone(
@@ -541,23 +543,11 @@ impl<T: Transport + Sync> StorageAdapter for Batch<'_, T> {
         expected: &str,
         record: DeletionRecord,
     ) -> Result<String, AdapterError> {
-        let (_, to, file) = self.prepare_move(&record.path, to, expected).await?;
+        let (to, file) = self.prepare_move(&record.path, to, expected).await?;
         self.delete_with_tombstone(expected, record).await?;
         let revision = file.file.revision.clone();
         self.changes.insert(to, Some(file));
         Ok(revision)
-    }
-
-    async fn move_file(
-        &mut self,
-        from: &str,
-        to: &str,
-        expected: &str,
-    ) -> Result<(), AdapterError> {
-        let (from, to, file) = self.prepare_move(from, to, expected).await?;
-        self.changes.insert(from, None);
-        self.changes.insert(to, Some(file));
-        Ok(())
     }
 }
 
@@ -607,28 +597,5 @@ fn adapter_error(error: RepositoryError) -> AdapterError {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-struct Tombstone {
-    path: String,
-    content_hash: String,
-    deleted_at: String,
-    #[serde(flatten)]
-    extra: BTreeMap<String, serde_json::Value>,
-}
-
-impl Tombstone {
-    fn matches(&self, record: &DeletionRecord) -> bool {
-        self.path == record.path
-            && self.content_hash == record.content_hash
-            && self.deleted_at == record.deleted_at
-    }
-
-    fn into_record(self, device: &str) -> DeletionRecord {
-        DeletionRecord {
-            path: self.path,
-            content_hash: self.content_hash,
-            deleted_at: self.deleted_at,
-            device_id: device.into(),
-        }
-    }
-}
+#[cfg(test)]
+mod tests;

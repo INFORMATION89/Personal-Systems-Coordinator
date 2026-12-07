@@ -33,6 +33,9 @@ This register separates the direction already agreed in product discussions from
 | Consumer platform order | Commonplace Windows first, Android immediately after; bring forward the minimum Windows PSC binding/secure host/package needed for real two-device alpha. Keep existing macOS support and final acceptance; macOS Commonplace follows. Full Windows public support is not claimed or authorized by the alpha alone. | Owner approved 2026-12-07 |
 | Refactoring and acceptance | Observable product behavior, safety, compatibility and maintainability determine acceptance; no mandatory line-count target or cosmetic function splitting. Preserve safety tests and original denied lints. | Owner approved 2026-12-07 |
 | Integration and tracking | Integrate reviewed changes frequently; one active PSC implementation PR plus at most one truly independent task. Issues are the actionable backlog; PRs record changes/evidence, task board is historical milestone index, handoff is short. | Owner approved 2026-12-07 |
+| Google verification timing | Google consent screen verification moves from the 1.0 release gate (B26) to the Drive 1.1 release gate; submit early in 1.1 planning. All GitHub 1.0 consent, provider-terms and approval requirements stay. Not waived. | Owner approved 2026-12-07 |
+| Simplification closure | S0–S6 integrated (#88); S7 closed without changing the mandatory gate: the Clippy ratchet (no new warnings) and safety lint denials stay; existing warnings are recorded quality debt. Any change to mandatory quality gates needs owner approval. | Owner approved 2026-12-07 |
+| Deletion approval token (R2-P-2) | Deletion confirmation must approve exactly the batch shown to the user; the SDK confirmation call may change its signature to carry a batch identifier (fixed in B25). | Owner approved 2026-12-07 |
 | Later providers | WebDAV and Google Drive are planned for v1.1. Drive remains subject to its safety checks. Dropbox, OneDrive, iCloud and other providers are deferred. | Agreed (2026-11-28) |
 | Minimum providers | Google Drive and GitHub are the accepted minimum, alongside the always-available user-selected folder. Further providers are ordered in research/PROVIDER_CANDIDATES.md for owner review. | Agreed minimum (2026-11-28) |
 | Self-hosting | Self-hosted storage (user-selected folder, WebDAV, later self-hosted Git) always remains available; no managed provider is ever the only option. | Agreed (2026-11-28) |
@@ -51,6 +54,9 @@ This register separates the direction already agreed in product discussions from
 | Application ownership | Each app retains its domain model and local functionality | Agreed constraint |
 | User consent | Sync is explicit and separate from telemetry or weather-data contribution | Agreed constraint |
 | Current phase | Phase B: Build, beginning with the Rust project setup and automated checks | Owner approved (2026-11-30) |
+| Code simplification target | Reduce Rust code and branching about 2x (not 4x) without removing safety tests or shipped features ([review](SIMPLIFICATION_REVIEW_2026-12-06.md)) | Owner approved (2026-12-06) |
+| Placeholder adapter crates | Delete the empty `psc-gdrive` and `psc-webdav` crates now; recreate them when B15/B16 start in version 1.1 | Owner approved (2026-12-06) |
+| Storage interface simplification | Replace the six delete/move adapter operations with one `apply(Change)` operation (task S5); crash-safe folder staging keeps its replay tests; Opus review before merge | Owner approved (2026-12-06) |
 
 ## Current research preference (not an approved technical decision)
 
@@ -82,3 +88,6 @@ This register separates the direction already agreed in product discussions from
 - Do not silently sync sensitive or location-derived data.
 - Do not turn an Opus review into an accepted decision without reviewing it with the project owner.
 - Update this register when a decision is explicitly approved.
+
+- **2026-12-07 — Simplification continuation:** owner approved completing the existing S0–S7 simplification track before final release acceptance. The ~2x reduction is aspirational; preserve functionality, safety tests and guards. S5 retains the previously required independent Opus review before merge. No new public API or persisted-format breaking change, provider scope, or release is approved by this decision. See [simplification review](SIMPLIFICATION_REVIEW_2026-12-06.md).
+- **2026-12-07 — Developer commands live in `psc-cli` (S6):** the owner approved moving the demo, connection and state-inspection code out of `psc-ffi`, so `psc-cli` now depends on the internal crates those commands use. Command behavior and the exported SDK are unchanged. See ARCHITECTURE.md §6. Owner reconfirmed 2026-12-07 in the coordination session.

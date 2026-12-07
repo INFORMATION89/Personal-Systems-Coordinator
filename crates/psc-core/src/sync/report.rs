@@ -6,7 +6,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use psc_adapter::{AdapterError, StorageAdapter};
+use psc_adapter::{AdapterError, Capabilities, StorageAdapter};
 use psc_state::{PendingFileOperation, StateError, StateStore, SyncSession};
 use serde::Serialize;
 use time::{SignedDuration, UtcOffset, format_description::well_known::Rfc3339};
@@ -42,7 +42,7 @@ pub struct SyncOptions<'a> {
 
 /// A conflict's original and preserved version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ConflictPaths {
+pub struct SyncConflict {
     /// Original app-relative path.
     pub path: String,
     /// Copy path recorded for this conflict.
@@ -61,7 +61,7 @@ pub struct SyncReport {
     /// Server-side moves completed during this cycle.
     pub renamed: u64,
     /// Known original and copy paths.
-    pub conflicts: Vec<ConflictPaths>,
+    pub conflicts: Vec<SyncConflict>,
     /// Files excluded because their types are unsupported.
     pub unsupported_files: Vec<String>,
     /// Paths deferred because the workspace bytes are unavailable.
@@ -160,7 +160,7 @@ impl SyncStatus {
         mut notify: impl FnMut(SyncEvent),
     ) -> &SyncReport {
         if let Err(error) = result {
-            let error = error.public_error();
+            let error = PscError::from(error);
             if let PscError::RateLimited {
                 retry_after_seconds: Some(delay),
             } = error
@@ -207,10 +207,8 @@ impl SyncRun<'_> {
         remote: &mut impl StorageAdapter,
         settings: &Settings,
     ) -> Result<psc_state::Progress, SyncError> {
-        let mut batch = remote
-            .capabilities()
-            .batch_commit
-            .then(BatchProgress::default);
+        let mut batch =
+            (remote.capabilities() == Capabilities::Batched).then(BatchProgress::default);
         if batch.is_some() {
             remote.start_batch();
         }
@@ -255,7 +253,7 @@ impl SyncRun<'_> {
         self.report.conflicts = session
             .list_conflicts()?
             .into_iter()
-            .map(|copy| ConflictPaths {
+            .map(|copy| SyncConflict {
                 path: copy.path,
                 copy_path: copy.copy_path,
             })
@@ -297,48 +295,69 @@ impl Control<'_> {
     }
 }
 
-impl SyncError {
-    /// Convert an internal outcome to the user-facing machine-readable error.
-    pub fn public_error(&self) -> PscError {
-        match self {
-            Self::Rejected(error) => error.clone(),
-            Self::Adapter(error) => match error {
-                AdapterError::Offline => PscError::Offline,
-                AdapterError::AuthExpired => PscError::AuthExpired,
-                AdapterError::RateLimited {
-                    retry_after_seconds,
-                } => PscError::RateLimited {
-                    retry_after_seconds: *retry_after_seconds,
-                },
-                AdapterError::QuotaExceeded => PscError::QuotaExceeded,
-                AdapterError::PermissionDenied => PscError::PermissionDenied,
-                AdapterError::ProviderError { http_status } => PscError::ProviderError {
-                    http_status: *http_status,
-                },
-                AdapterError::FileTooLarge {
-                    path,
-                    size_bytes,
-                    max_bytes,
-                } => PscError::FileTooLarge {
-                    path: path.clone(),
-                    size_bytes: *size_bytes,
-                    max_bytes: *max_bytes,
-                },
-                AdapterError::Cancelled => PscError::Cancelled,
-                _ => PscError::StorageError,
-            },
-            Self::State(StateError::SyncInProgress) => PscError::SyncInProgress,
-            Self::State(StateError::RouteMismatch {
+impl From<StateError> for PscError {
+    fn from(error: StateError) -> Self {
+        match error {
+            StateError::Storage | StateError::PendingOperationChanged => Self::StorageError,
+            StateError::SyncInProgress => Self::SyncInProgress,
+            StateError::WrongScope => Self::WrongScope,
+            StateError::PendingRecovery => Self::PendingRecovery,
+            StateError::RouteMismatch {
                 expected_route,
                 requested_route,
-            }) => PscError::RouteMismatch {
-                expected_route: expected_route.clone(),
-                requested_route: requested_route.clone(),
+            } => Self::RouteMismatch {
+                expected_route,
+                requested_route,
             },
-            Self::Scan(ScanError::InvalidConfig(field)) => PscError::InvalidConfig {
-                field: (*field).into(),
+        }
+    }
+}
+
+impl From<AdapterError> for PscError {
+    fn from(error: AdapterError) -> Self {
+        match error {
+            AdapterError::Offline => Self::Offline,
+            AdapterError::AuthExpired => Self::AuthExpired,
+            AdapterError::RateLimited {
+                retry_after_seconds,
+            } => Self::RateLimited {
+                retry_after_seconds,
             },
-            _ => PscError::StorageError,
+            AdapterError::QuotaExceeded => Self::QuotaExceeded,
+            AdapterError::PermissionDenied => Self::PermissionDenied,
+            AdapterError::ProviderError { http_status } => Self::ProviderError { http_status },
+            AdapterError::FileTooLarge {
+                path,
+                size_bytes,
+                max_bytes,
+            } => Self::FileTooLarge {
+                path,
+                size_bytes,
+                max_bytes,
+            },
+            AdapterError::Cancelled => Self::Cancelled,
+            AdapterError::GuardUnavailable => Self::GuardUnavailable,
+            AdapterError::PreconditionFailed
+            | AdapterError::Unavailable
+            | AdapterError::LostCursor
+            | AdapterError::Interrupted
+            | AdapterError::Storage => Self::StorageError,
+        }
+    }
+}
+
+/// Convert an internal outcome to the user-facing machine-readable error.
+impl From<&SyncError> for PscError {
+    fn from(error: &SyncError) -> Self {
+        match error {
+            SyncError::Rejected(error) => error.clone(),
+            SyncError::Adapter(error) => error.clone().into(),
+            SyncError::State(error) => error.clone().into(),
+            SyncError::Scan(ScanError::InvalidConfig(field)) => Self::invalid(field),
+            SyncError::Scan(ScanError::Storage | ScanError::SourceChanged)
+            | SyncError::LocalChanged
+            | SyncError::IncompleteListing
+            | SyncError::ContentMismatch => Self::StorageError,
         }
     }
 }

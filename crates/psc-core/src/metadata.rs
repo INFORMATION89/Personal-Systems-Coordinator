@@ -107,17 +107,3 @@ pub struct DeviceStatus {
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
-
-/// One deletion record in a tombstone JSON Lines file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tombstone {
-    /// POSIX path relative to the app's workspace folder.
-    pub path: String,
-    /// Content hash in sha256 wire format.
-    pub content_hash: String,
-    /// Deletion time in RFC 3339 wire format.
-    pub deleted_at: String,
-    /// Future schema fields. Known field names belong in the typed fields above.
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, Value>,
-}

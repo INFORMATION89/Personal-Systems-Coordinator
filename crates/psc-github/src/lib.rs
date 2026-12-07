@@ -248,7 +248,7 @@ impl Repository {
         Ok(info.id)
     }
 
-    async fn tip(&self, transport: &impl Transport) -> Result<String, RepositoryError> {
+    async fn tip(&self, transport: &impl Transport) -> Result<GitObjectId, RepositoryError> {
         let reference: Reference = self
             .get(
                 transport,
@@ -274,17 +274,17 @@ impl Repository {
         let repository_id = self.repository_id(transport).await?;
         let commit_id = self.tip(transport).await?;
         let commit: Commit = self
-            .get(transport, ["git", "commits", &commit_id], false)
+            .get(transport, ["git", "commits", commit_id.0.as_str()], false)
             .await?;
-        if commit.sha != commit_id {
+        if commit.sha != commit_id.0 {
             return Err(RepositoryError::Incomplete);
         }
         let tree_id = checked_sha(commit.tree.sha)?;
         let mut snapshot = Snapshot {
             repository_id,
             branch: self.branch.clone(),
-            commit: commit_id,
-            tree: tree_id.clone(),
+            commit: commit_id.0,
+            tree: tree_id.0.clone(),
             files: BTreeMap::new(),
             unavailable: BTreeSet::new(),
         };
@@ -296,7 +296,7 @@ impl Repository {
     async fn read_files(
         &self,
         transport: &impl Transport,
-        tree_id: &str,
+        tree_id: &GitObjectId,
         snapshot: &mut Snapshot,
     ) -> Result<(), RepositoryError> {
         let tree = self.tree(transport, tree_id, true).await?;
@@ -350,11 +350,13 @@ impl Repository {
     async fn tree(
         &self,
         transport: &impl Transport,
-        id: &str,
+        id: &GitObjectId,
         recursive: bool,
     ) -> Result<Tree, RepositoryError> {
-        let tree: Tree = self.get(transport, ["git", "trees", id], recursive).await?;
-        if tree.sha != id {
+        let tree: Tree = self
+            .get(transport, ["git", "trees", id.0.as_str()], recursive)
+            .await?;
+        if tree.sha != id.0 {
             return Err(RepositoryError::Incomplete);
         }
         Ok(tree)
@@ -490,7 +492,7 @@ impl Snapshot {
         }
         match (entry.kind.as_str(), entry.mode.as_str()) {
             ("blob", "100644" | "100755") => {
-                let sha = checked_sha(entry.sha)?;
+                let sha = checked_sha(entry.sha)?.0;
                 self.files.insert(
                     path,
                     BlobEntry {
@@ -523,9 +525,12 @@ fn valid_sha(value: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn checked_sha(sha: String) -> Result<String, RepositoryError> {
+#[derive(Clone, PartialEq, Eq)]
+struct GitObjectId(String);
+
+fn checked_sha(sha: String) -> Result<GitObjectId, RepositoryError> {
     if valid_sha(&sha) {
-        Ok(sha)
+        Ok(GitObjectId(sha))
     } else {
         Err(RepositoryError::Incomplete)
     }

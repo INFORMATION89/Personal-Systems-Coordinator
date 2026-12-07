@@ -5,12 +5,13 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use psc_ffi::{
-    Config, ConnectResponse, ConnectStep, Psc, PscError, Route, Status, StatusEvent, StatusListener,
+    Config, ConnectResponse, ConnectStep, Psc, PscError, Route, Status, StatusEvent,
+    StatusListener, SyncReport, WorkspaceInfo,
 };
-use psc_state::{NewConflictCopy, StateStore};
+use psc_state::{NewConflictCopy, Scope, StateStore};
 use serde_json::json;
 
 const WORKSPACE: &str = "fe87ff00-db14-4aa8-b732-7d1a930736fe";
@@ -125,6 +126,14 @@ impl StatusListener for Listener {
     }
 }
 
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn locked<T>(shared: &Mutex<T>) -> std::io::Result<MutexGuard<'_, T>> {
+    shared
+        .lock()
+        .map_err(|_| std::io::Error::other("test state lock"))
+}
+
 #[tokio::test]
 async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -154,24 +163,9 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
         WORKSPACE
     );
     assert!(psc.status()?.connected);
-    assert_eq!(psc.clone().workspace_info().await?.workspace_id, WORKSPACE);
-    let apps = psc.clone().list_apps().await?;
-    assert_eq!(
-        apps.iter()
-            .map(|app| app.app_id.as_str())
-            .collect::<Vec<_>>(),
-        ["other", "sample"]
-    );
-    let devices = psc.clone().list_devices().await?;
-    assert_eq!(devices.len(), 1);
-    assert_eq!(devices[0].label, "sample");
+    assert_metadata_listing(&psc).await?;
     assert_eq!(fs::read(&marker)?, original);
-
-    let mut state = StateStore::open_existing(&fixture.state())?;
-    assert!(!state.try_sync()?.deletion_batch_approved("first")?);
-    psc.confirm_pending_deletions()?;
-    assert!(state.try_sync()?.deletion_batch_approved("first")?);
-    assert!(!state.try_sync()?.deletion_batch_approved("changed")?);
+    assert_deletion_approval(&fixture, &psc)?;
 
     let persisted = psc.status()?;
     assert_eq!(psc.disconnect(false), Err(PscError::GuardUnavailable));
@@ -184,28 +178,41 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
         Err(PscError::NotConnected)
     );
     assert_eq!(fs::read(&marker)?, original);
-    {
-        let events = observed
-            .lock()
-            .map_err(|_| std::io::Error::other("test listener lock"))?;
-        assert_eq!(
-            events.as_slice(),
-            [
-                (StatusEvent::Connected, true),
-                (StatusEvent::Disconnected, false)
-            ]
-        );
-    }
+    assert_eq!(
+        locked(&observed)?.as_slice(),
+        [
+            (StatusEvent::Connected, true),
+            (StatusEvent::Disconnected, false)
+        ]
+    );
     drop(subscription);
     psc.clone().begin_connect(Route::Folder).await?;
     psc.clone().complete_connect(fixture.response()).await?;
+    assert_eq!(locked(&observed)?.len(), 2);
+    Ok(())
+}
+
+async fn assert_metadata_listing(psc: &Arc<Psc>) -> TestResult {
+    assert_eq!(psc.clone().workspace_info().await?.workspace_id, WORKSPACE);
+    let apps = psc.clone().list_apps().await?;
     assert_eq!(
-        observed
-            .lock()
-            .map_err(|_| std::io::Error::other("test listener lock"))?
-            .len(),
-        2
+        apps.iter()
+            .map(|app| app.app_id.as_str())
+            .collect::<Vec<_>>(),
+        ["other", "sample"]
     );
+    let devices = psc.clone().list_devices().await?;
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].label, "sample");
+    Ok(())
+}
+
+fn assert_deletion_approval(fixture: &Fixture, psc: &Psc) -> TestResult {
+    let mut state = StateStore::open_existing(&fixture.state())?;
+    assert!(!state.try_sync()?.deletion_batch_approved("first")?);
+    psc.confirm_pending_deletions()?;
+    assert!(state.try_sync()?.deletion_batch_approved("first")?);
+    assert!(!state.try_sync()?.deletion_batch_approved("changed")?);
     Ok(())
 }
 
@@ -321,29 +328,23 @@ impl psc_ffi::PlatformServices for SecureStore {
     }
 }
 
-#[tokio::test]
-async fn github_reuses_scoped_credentials_and_preserves_binding_if_deletion_fails()
--> Result<(), Box<dyn std::error::Error>> {
-    use psc_state::Scope;
-
-    let fixture = Fixture::new()?;
-    let mut state = StateStore::open(
-        &fixture.state(),
-        Scope {
-            workspace_id: WORKSPACE,
-            app_id: "sample",
-        },
-        DEVICE,
-    )?;
+fn bound_to_github(fixture: &Fixture) -> TestResult<StateStore> {
+    let scope = Scope {
+        workspace_id: WORKSPACE,
+        app_id: "sample",
+    };
+    let mut state = StateStore::open(&fixture.state(), scope, DEVICE)?;
     state.try_sync()?.bind_route("github")?;
-    let key = format!("psc/sample/{DEVICE}/github");
+    Ok(state)
+}
+
+/// A host store holding one credential that it refuses to delete.
+fn refusing_store(key: &str) -> TestResult<Arc<Mutex<SecureState>>> {
     let secure = Arc::new(Mutex::new(SecureState::default()));
     {
-        let mut host = secure
-            .lock()
-            .map_err(|_| std::io::Error::other("test store lock"))?;
+        let mut host = locked(&secure)?;
         host.credentials.insert(
-            key.clone(),
+            key.into(),
             psc_ffi::GitHubCredential {
                 access_token: "synthetic-stored".into(),
                 refresh_token: None,
@@ -352,6 +353,16 @@ async fn github_reuses_scoped_credentials_and_preserves_binding_if_deletion_fail
         );
         host.refuse_delete = true;
     }
+    Ok(secure)
+}
+
+#[tokio::test]
+async fn github_reuses_scoped_credentials_and_preserves_binding_if_deletion_fails()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let mut state = bound_to_github(&fixture)?;
+    let key = format!("psc/sample/{DEVICE}/github");
+    let secure = refusing_store(&key)?;
     let psc = Psc::new(
         fixture.config(),
         Some(Box::new(SecureStore(secure.clone()))),
@@ -376,9 +387,7 @@ async fn github_reuses_scoped_credentials_and_preserves_binding_if_deletion_fail
     assert_eq!(psc.disconnect(true), Err(PscError::CredentialStorage));
     assert_eq!(state.snapshot()?.route.as_deref(), Some("github"));
     {
-        let mut host = secure
-            .lock()
-            .map_err(|_| std::io::Error::other("test store lock"))?;
+        let mut host = locked(&secure)?;
         assert!(host.credentials.contains_key(&key));
         assert_eq!(host.attempted_deletes.as_slice(), [key.as_str()]);
         host.offline = true;
@@ -390,13 +399,7 @@ async fn github_reuses_scoped_credentials_and_preserves_binding_if_deletion_fail
     );
     psc.disconnect(true)?;
     assert!(state.snapshot()?.route.is_none());
-    assert!(
-        secure
-            .lock()
-            .map_err(|_| std::io::Error::other("test store lock"))?
-            .credentials
-            .is_empty()
-    );
+    assert!(locked(&secure)?.credentials.is_empty());
     Ok(())
 }
 
@@ -439,6 +442,20 @@ impl psc_ffi::FileCoordinator for TestCoordinator {
     }
 }
 
+fn coordinated(fixture: &Fixture, lease: &Arc<Mutex<LeaseState>>) -> Result<Arc<Psc>, PscError> {
+    Psc::new(
+        fixture.config(),
+        None,
+        Some(Box::new(TestCoordinator(lease.clone()))),
+    )
+}
+
+/// Connects to the workspace folder that `shared` owns.
+async fn join(client: &Arc<Psc>, shared: &Fixture) -> Result<WorkspaceInfo, PscError> {
+    client.clone().begin_connect(Route::Folder).await?;
+    client.clone().complete_connect(shared.response()).await
+}
+
 #[tokio::test]
 async fn initializes_and_syncs_two_folder_devices_through_coordinated_public_api()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -447,22 +464,55 @@ async fn initializes_and_syncs_two_folder_devices_through_coordinated_public_api
     let empty = first._scratch.path().join("empty workspace");
     fs::create_dir(&empty)?;
     let lease = Arc::new(Mutex::new(LeaseState::default()));
-    let psc = Psc::new(
-        first.config(),
-        None,
-        Some(Box::new(TestCoordinator(lease.clone()))),
-    )?;
-    let other = Psc::new(
-        second.config(),
-        None,
-        Some(Box::new(TestCoordinator(lease.clone()))),
-    )?;
+    let psc = coordinated(&first, &lease)?;
+    let other = coordinated(&second, &lease)?;
     let observed = Arc::new(Mutex::new(Vec::new()));
     let _subscription = psc.subscribe(Box::new(Listener {
         psc: Arc::downgrade(&psc),
         observed: observed.clone(),
     }))?;
 
+    initialize_and_join(&psc, &other, &empty).await?;
+    fs::create_dir(first.local.join("notes"))?;
+    fs::write(first.local.join("notes/test.md"), b"first device edit")?;
+    let upload = psc.clone().sync_now(None, None).await?;
+    assert_eq!(upload.error, None);
+    assert_eq!(upload.uploaded, 1);
+    let download = other.clone().sync_now(None, None).await?;
+    assert_eq!(download.error, None);
+    assert_eq!(download.downloaded, 1);
+    assert_eq!(
+        fs::read(second.local.join("notes/test.md"))?,
+        b"first device edit"
+    );
+    assert_eq!(psc.status()?.last_report.as_ref(), Some(&upload));
+
+    {
+        let mut access = locked(&lease)?;
+        assert!(!access.held);
+        assert_eq!(access.releases, 3);
+        assert_eq!(access.requests, 3);
+        access.refused = true;
+    }
+    assert_stopped_syncs(&psc).await?;
+    assert_eq!(
+        fs::read(empty.join("Sample/notes/test.md"))?,
+        b"first device edit"
+    );
+    assert!(!psc.status()?.syncing);
+    locked(&lease)?.refused = false;
+    psc.disconnect(false)?;
+    assert!(!first.local.join("notes/test.md").exists());
+    assert_eq!(
+        fs::read(empty.join("Sample/notes/test.md"))?,
+        b"first device edit"
+    );
+    assert!(!psc.status()?.connected);
+    assert_sync_events(&observed, 4)
+}
+
+/// One device creates the empty workspace and the other joins it.
+async fn initialize_and_join(psc: &Arc<Psc>, other: &Arc<Psc>, empty: &Path) -> TestResult {
     let path = empty.to_string_lossy().into_owned();
     psc.clone().begin_connect(Route::Folder).await?;
     let workspace = psc
@@ -479,29 +529,11 @@ async fn initializes_and_syncs_two_folder_devices_through_coordinated_public_api
         .complete_connect(ConnectResponse::Folder { path })
         .await?;
     assert_eq!(joined.workspace_id, workspace.workspace_id);
-    fs::create_dir(first.local.join("notes"))?;
-    fs::write(first.local.join("notes/test.md"), b"first device edit")?;
-    let upload = psc.clone().sync_now(None, None).await?;
-    assert_eq!(upload.error, None);
-    assert_eq!(upload.uploaded, 1);
-    let download = other.clone().sync_now(None, None).await?;
-    assert_eq!(download.error, None);
-    assert_eq!(download.downloaded, 1);
-    assert_eq!(
-        fs::read(second.local.join("notes/test.md"))?,
-        b"first device edit"
-    );
-    assert_eq!(psc.status()?.last_report.as_ref(), Some(&upload));
+    Ok(())
+}
 
-    {
-        let mut access = lease
-            .lock()
-            .map_err(|_| std::io::Error::other("test lease lock"))?;
-        assert!(!access.held);
-        assert_eq!(access.releases, 3);
-        assert_eq!(access.requests, 3);
-        access.refused = true;
-    }
+/// Cancelled, out-of-time and uncoordinated syncs each report why they stopped.
+async fn assert_stopped_syncs(psc: &Arc<Psc>) -> TestResult {
     let cancellation = psc_ffi::SyncCancellation::new();
     cancellation.cancel();
     assert_eq!(
@@ -516,39 +548,15 @@ async fn initializes_and_syncs_two_folder_devices_through_coordinated_public_api
         psc.clone().sync_now(None, None).await?.error,
         Some(PscError::GuardUnavailable)
     );
-    assert_eq!(
-        fs::read(empty.join("Sample/notes/test.md"))?,
-        b"first device edit"
-    );
-    assert!(!psc.status()?.syncing);
-    lease
-        .lock()
-        .map_err(|_| std::io::Error::other("test lease lock"))?
-        .refused = false;
-    psc.disconnect(false)?;
-    assert!(!first.local.join("notes/test.md").exists());
-    assert_eq!(
-        fs::read(empty.join("Sample/notes/test.md"))?,
-        b"first device edit"
-    );
-    assert!(!psc.status()?.connected);
-    let events = observed
-        .lock()
-        .map_err(|_| std::io::Error::other("test listener lock"))?;
-    assert_eq!(
-        events
-            .iter()
-            .filter(|(event, _)| *event == StatusEvent::SyncStarted)
-            .count(),
-        4
-    );
-    assert_eq!(
-        events
-            .iter()
-            .filter(|(event, _)| *event == StatusEvent::SyncFinished)
-            .count(),
-        4
-    );
+    Ok(())
+}
+
+fn assert_sync_events(observed: &Mutex<Vec<(StatusEvent, bool)>>, expected: usize) -> TestResult {
+    let events = locked(observed)?;
+    for wanted in [StatusEvent::SyncStarted, StatusEvent::SyncFinished] {
+        let count = events.iter().filter(|(event, _)| *event == wanted).count();
+        assert_eq!(count, expected);
+    }
     Ok(())
 }
 
@@ -558,29 +566,10 @@ async fn two_offline_editors_converge_with_notes_images_and_layout()
     let desktop = Fixture::new()?;
     let phone = Fixture::new()?;
     let coordinator = Arc::new(Mutex::new(LeaseState::default()));
-    let desktop_psc = Psc::new(
-        desktop.config(),
-        None,
-        Some(Box::new(TestCoordinator(coordinator.clone()))),
-    )?;
-    let phone_psc = Psc::new(
-        phone.config(),
-        None,
-        Some(Box::new(TestCoordinator(coordinator))),
-    )?;
-    let shared_path = desktop.root.to_string_lossy().into_owned();
-    desktop_psc.clone().begin_connect(Route::Folder).await?;
-    let desktop_workspace = desktop_psc
-        .clone()
-        .complete_connect(ConnectResponse::Folder {
-            path: shared_path.clone(),
-        })
-        .await?;
-    phone_psc.clone().begin_connect(Route::Folder).await?;
-    let phone_workspace = phone_psc
-        .clone()
-        .complete_connect(ConnectResponse::Folder { path: shared_path })
-        .await?;
+    let desktop_psc = coordinated(&desktop, &coordinator)?;
+    let phone_psc = coordinated(&phone, &coordinator)?;
+    let desktop_workspace = join(&desktop_psc, &desktop).await?;
+    let phone_workspace = join(&phone_psc, &desktop).await?;
     assert_eq!(desktop_workspace.workspace_id, phone_workspace.workspace_id);
 
     let note = "notes/field-notes.md";
@@ -637,7 +626,11 @@ async fn two_offline_editors_converge_with_notes_images_and_layout()
         assert_eq!(fs::read_dir(content.join("notes"))?.count(), 3);
     }
 
-    for client in [desktop_psc, phone_psc] {
+    assert_nothing_left_to_do([desktop_psc, phone_psc]).await
+}
+
+async fn assert_nothing_left_to_do(clients: [Arc<Psc>; 2]) -> TestResult {
+    for client in clients {
         let repeat = client.sync_now(None, None).await?;
         assert_eq!(repeat.error, None);
         assert_eq!(
@@ -846,18 +839,10 @@ async fn folder_soak_reconciles_many_images_and_sparse_edits()
     let source = Fixture::new()?;
     let receiver = Fixture::new()?;
     let lease = Arc::new(Mutex::new(LeaseState::default()));
-    let open = |fixture: &Fixture| {
-        Psc::new(
-            fixture.config(),
-            None,
-            Some(Box::new(TestCoordinator(lease.clone()))),
-        )
-    };
-    let writer = open(&source)?;
-    let reader = open(&receiver)?;
+    let writer = coordinated(&source, &lease)?;
+    let reader = coordinated(&receiver, &lease)?;
     for client in [&writer, &reader] {
-        client.clone().begin_connect(Route::Folder).await?;
-        client.clone().complete_connect(source.response()).await?;
+        join(client, &source).await?;
     }
 
     fs::create_dir(source.local.join("images"))?;
@@ -896,26 +881,7 @@ async fn folder_soak_reconciles_many_images_and_sparse_edits()
     }
 
     for (directory, count) in [("images", IMAGES), ("notes", NOTES)] {
-        assert_eq!(fs::read_dir(receiver.local.join(directory))?.count(), count);
-        assert_eq!(
-            fs::read_dir(source.root.join("Sample").join(directory))?.count(),
-            count
-        );
-        for entry in fs::read_dir(source.local.join(directory))? {
-            let entry = entry?;
-            let relative = Path::new(directory).join(entry.file_name());
-            let expected = fs::read(entry.path())?;
-            assert_eq!(
-                fs::read(receiver.local.join(&relative))?,
-                expected,
-                "{relative:?}"
-            );
-            assert_eq!(
-                fs::read(source.root.join("Sample").join(&relative))?,
-                expected,
-                "{relative:?}"
-            );
-        }
+        assert_same_directory(&source, &receiver, directory, count)?;
     }
     for client in [writer, reader] {
         let settled = client.sync_now(None, None).await?;
@@ -928,18 +894,93 @@ async fn folder_soak_reconciles_many_images_and_sparse_edits()
     Ok(())
 }
 
+fn assert_same_directory(
+    source: &Fixture,
+    receiver: &Fixture,
+    directory: &str,
+    count: usize,
+) -> TestResult {
+    let published = source.root.join("Sample");
+    assert_eq!(fs::read_dir(receiver.local.join(directory))?.count(), count);
+    assert_eq!(fs::read_dir(published.join(directory))?.count(), count);
+    for entry in fs::read_dir(source.local.join(directory))? {
+        let entry = entry?;
+        let relative = Path::new(directory).join(entry.file_name());
+        let expected = fs::read(entry.path())?;
+        assert_eq!(
+            fs::read(receiver.local.join(&relative))?,
+            expected,
+            "{}",
+            relative.display()
+        );
+        assert_eq!(
+            fs::read(published.join(&relative))?,
+            expected,
+            "{}",
+            relative.display()
+        );
+    }
+    Ok(())
+}
+
+fn setting(name: &str, default: u64) -> TestResult<u64> {
+    match std::env::var(name) {
+        Ok(value) => Ok(value.parse::<u64>()?),
+        Err(std::env::VarError::NotPresent) => Ok(default),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn title(note: usize) -> String {
+    format!("note-{note:02}.md")
+}
+
+fn contents(note: usize, round: usize) -> String {
+    format!("# Note {note}\nEdit {round}\n")
+}
+
+/// Counts the notes that reached this round; each must be wholly old or new.
+fn published_updates(
+    published: &Path,
+    notes: usize,
+    round: usize,
+    context: &str,
+) -> TestResult<usize> {
+    let mut updated = 0;
+    for note in 0..notes {
+        let actual = fs::read(published.join(title(note)))?;
+        let next = contents(note, round);
+        let old = contents(note, round - 1);
+        assert!(
+            actual == next.as_bytes() || actual == old.as_bytes(),
+            "{context}, note {note} was torn or overwritten"
+        );
+        updated += usize::from(actual == next.as_bytes());
+    }
+    Ok(updated)
+}
+
+fn assert_round_files(root: &Path, notes: usize, round: usize, seed: u64) -> TestResult {
+    assert_eq!(
+        fs::read_dir(root)?.count(),
+        notes,
+        "seed {seed}, round {round}"
+    );
+    for note in 0..notes {
+        assert_eq!(
+            fs::read(root.join(title(note)))?,
+            contents(note, round).as_bytes(),
+            "seed {seed}, round {round}, note {note}"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "opt-in timed process-kill stress test"]
 async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn std::error::Error>> {
     use std::time::Duration;
 
-    fn setting(name: &str, default: u64) -> Result<u64, Box<dyn std::error::Error>> {
-        match std::env::var(name) {
-            Ok(value) => Ok(value.parse::<u64>()?),
-            Err(std::env::VarError::NotPresent) => Ok(default),
-            Err(error) => Err(error.into()),
-        }
-    }
     let seed = setting("PSC_CRASH_SEED", 24)?;
     let notes = usize::try_from(setting("PSC_CRASH_NOTES", 32)?)?;
     let rounds = usize::try_from(setting("PSC_CRASH_ROUNDS", 24)?)?;
@@ -948,19 +989,9 @@ async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn s
     let source = Fixture::new()?;
     let receiver = Fixture::new()?;
     let coordinator = Arc::new(Mutex::new(LeaseState::default()));
-    let open = |fixture: &Fixture| {
-        Psc::new(
-            fixture.config(),
-            None,
-            Some(Box::new(TestCoordinator(coordinator.clone()))),
-        )
-    };
-    let reader = open(&receiver)?;
-    reader.clone().begin_connect(Route::Folder).await?;
-    reader.clone().complete_connect(source.response()).await?;
+    let reader = coordinated(&receiver, &coordinator)?;
+    join(&reader, &source).await?;
     let published = source.root.join("Sample");
-    let title = |note: usize| format!("note-{note:02}.md");
-    let contents = |note: usize, round: usize| format!("# Note {note}\nEdit {round}\n");
     let mut outcomes = [0; 3];
 
     for round in 0..=rounds {
@@ -976,17 +1007,7 @@ async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn s
             let context = format!("seed {seed}, round {round}, delay {delay_ms} ms");
             kill_folder_child(&source, "timed", Some(Duration::from_millis(delay_ms)))
                 .map_err(|error| std::io::Error::other(format!("{context}: {error}")))?;
-            let mut updated = 0;
-            for note in 0..notes {
-                let actual = fs::read(published.join(title(note)))?;
-                let next = contents(note, round);
-                let old = contents(note, round - 1);
-                assert!(
-                    actual == next.as_bytes() || actual == old.as_bytes(),
-                    "{context}, note {note} was torn or overwritten"
-                );
-                updated += usize::from(actual == next.as_bytes());
-            }
+            let updated = published_updates(&published, notes, round, &context)?;
             outcomes[match updated {
                 0 => 0,
                 count if count == notes => 2,
@@ -995,30 +1016,15 @@ async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn s
             eprintln!("{context}: {updated}/{notes} updates published before recovery");
         }
 
-        let recovered = open(&source)?;
-        recovered.clone().begin_connect(Route::Folder).await?;
-        recovered
-            .clone()
-            .complete_connect(source.response())
-            .await?;
+        let recovered = coordinated(&source, &coordinator)?;
+        join(&recovered, &source).await?;
         for client in [&recovered, &reader] {
             let report = client.clone().sync_now(None, None).await?;
             assert_eq!(report.error, None, "seed {seed}, round {round}");
             assert!(report.conflicts.is_empty(), "seed {seed}, round {round}");
         }
         for root in [&source.local, &receiver.local, &published] {
-            assert_eq!(
-                fs::read_dir(root)?.count(),
-                notes,
-                "seed {seed}, round {round}"
-            );
-            for note in 0..notes {
-                assert_eq!(
-                    fs::read(root.join(title(note)))?,
-                    contents(note, round).as_bytes(),
-                    "seed {seed}, round {round}, note {note}"
-                );
-            }
+            assert_round_files(root, notes, round, seed)?;
         }
         let settled = recovered.sync_now(None, None).await?;
         assert_eq!(settled.error, None, "seed {seed}, round {round}");
@@ -1034,39 +1040,49 @@ async fn folder_soak_recovers_from_timed_process_kills() -> Result<(), Box<dyn s
     Ok(())
 }
 
-#[tokio::test]
-#[ignore = "opt-in folder sync timing report"]
-async fn folder_sync_timing_report() -> Result<(), Box<dyn std::error::Error>> {
-    use std::time::Instant;
-
-    const NOTES: usize = 512;
-    const LARGE_MIB: usize = 20;
-    let source = Fixture::new()?;
-    let receiver = Fixture::new()?;
-    let lease = Arc::new(Mutex::new(LeaseState::default()));
-    let open = |fixture: &Fixture| {
-        Psc::new(
-            fixture.config(),
-            None,
-            Some(Box::new(TestCoordinator(lease.clone()))),
-        )
-    };
-    let writer = open(&source)?;
-    let reader = open(&receiver)?;
-    for client in [&writer, &reader] {
-        client.clone().begin_connect(Route::Folder).await?;
-        client.clone().complete_connect(source.response()).await?;
-    }
-    // Pseudo-random bytes so hashing and copying see incompressible data.
+/// Pseudo-random bytes so hashing and copying see incompressible data.
+fn incompressible(length: usize) -> Vec<u8> {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-    let large: Vec<u8> = (0..LARGE_MIB * 1024 * 1024)
+    (0..length)
         .map(|_| {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
             (seed >> 32) as u8
         })
-        .collect();
+        .collect()
+}
+
+async fn timed(
+    client: &Arc<Psc>,
+    label: &str,
+    rows: &mut Vec<String>,
+) -> Result<SyncReport, PscError> {
+    let started = std::time::Instant::now();
+    let report = client.clone().sync_now(None, None).await?;
+    rows.push(format!(
+        "{label}: {:.0} ms ({} up, {} down)",
+        started.elapsed().as_secs_f64() * 1000.0,
+        report.uploaded,
+        report.downloaded
+    ));
+    Ok(report)
+}
+
+#[tokio::test]
+#[ignore = "opt-in folder sync timing report"]
+async fn folder_sync_timing_report() -> Result<(), Box<dyn std::error::Error>> {
+    const NOTES: usize = 512;
+    const LARGE_MIB: usize = 20;
+    let source = Fixture::new()?;
+    let receiver = Fixture::new()?;
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let writer = coordinated(&source, &lease)?;
+    let reader = coordinated(&receiver, &lease)?;
+    for client in [&writer, &reader] {
+        join(client, &source).await?;
+    }
+    let large = incompressible(LARGE_MIB * 1024 * 1024);
     fs::create_dir(source.local.join("notes"))?;
     for i in 0..NOTES {
         fs::write(
@@ -1075,68 +1091,17 @@ async fn folder_sync_timing_report() -> Result<(), Box<dyn std::error::Error>> {
         )?;
     }
     let mut rows = Vec::new();
-    let mut measure = |label: &'static str, started: Instant, uploaded: u64, downloaded: u64| {
-        rows.push(format!(
-            "{label}: {:.0} ms ({uploaded} up, {downloaded} down)",
-            started.elapsed().as_secs_f64() * 1000.0
-        ));
-    };
-
-    let started = Instant::now();
-    let up = writer.clone().sync_now(None, None).await?;
-    measure(
-        "512 notes, first upload",
-        started,
-        up.uploaded,
-        up.downloaded,
-    );
-    let started = Instant::now();
-    let down = reader.clone().sync_now(None, None).await?;
-    measure(
-        "512 notes, first download",
-        started,
-        down.uploaded,
-        down.downloaded,
-    );
-    let started = Instant::now();
-    let idle = writer.clone().sync_now(None, None).await?;
-    measure(
-        "512 notes, nothing changed",
-        started,
-        idle.uploaded,
-        idle.downloaded,
-    );
+    timed(&writer, "512 notes, first upload", &mut rows).await?;
+    timed(&reader, "512 notes, first download", &mut rows).await?;
+    timed(&writer, "512 notes, nothing changed", &mut rows).await?;
 
     fs::write(source.local.join("notes/0000.md"), "# Note 0\nedited\n")?;
-    let started = Instant::now();
-    let up = writer.clone().sync_now(None, None).await?;
-    measure(
-        "one note edited, upload",
-        started,
-        up.uploaded,
-        up.downloaded,
-    );
-    let started = Instant::now();
-    let down = reader.clone().sync_now(None, None).await?;
-    measure(
-        "one note edited, download",
-        started,
-        down.uploaded,
-        down.downloaded,
-    );
+    timed(&writer, "one note edited, upload", &mut rows).await?;
+    timed(&reader, "one note edited, download", &mut rows).await?;
 
     fs::write(source.local.join("large.png"), &large)?;
-    let started = Instant::now();
-    let up = writer.clone().sync_now(None, None).await?;
-    measure("20 MiB image, upload", started, up.uploaded, up.downloaded);
-    let started = Instant::now();
-    let down = reader.clone().sync_now(None, None).await?;
-    measure(
-        "20 MiB image, download",
-        started,
-        down.uploaded,
-        down.downloaded,
-    );
+    let up = timed(&writer, "20 MiB image, upload", &mut rows).await?;
+    let down = timed(&reader, "20 MiB image, download", &mut rows).await?;
 
     assert_eq!(fs::read(receiver.local.join("large.png"))?, large);
     for report in [&up, &down] {

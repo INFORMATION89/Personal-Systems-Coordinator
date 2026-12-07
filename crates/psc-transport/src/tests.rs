@@ -212,13 +212,53 @@ impl Write for Capture {
     }
 }
 
+const TOKEN: &str = "synthetic-bearer-credential";
+const PRIVATE_PATH: &str = "synthetic-private-path";
+const QUERY: &str = "synthetic-query-credential";
+const BODY: &str = "synthetic-private-body";
+
+async fn send_requests_with_secrets() -> Result<(), Box<dyn std::error::Error>> {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(match_header(
+            "authorization",
+            format!("Bearer {TOKEN}").as_str(),
+        ))
+        .respond_with(ResponseTemplate::new(401).set_body_string(BODY))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut request = request(
+        &server,
+        Method::POST,
+        &format!("/{PRIVATE_PATH}?code={QUERY}"),
+    )?;
+    let mut value = header::HeaderValue::from_str(&format!("Bearer {TOKEN}"))?;
+    value.set_sensitive(true);
+    request.headers_mut().insert(header::AUTHORIZATION, value);
+    *request.body_mut() = Some(Body::from(BODY));
+
+    let client = HttpClient::build(settings(), false)?;
+    let response = client.send(request, RequestPolicy::default()).await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let request = Request::new(
+        Method::GET,
+        Url::parse(&format!("file:///{PRIVATE_PATH}?token={QUERY}"))?,
+    );
+    let failure = client.send(request, RequestPolicy::default()).await;
+    let Err(error) = failure else {
+        return Err(io::Error::other("invalid scheme accepted").into());
+    };
+    let diagnostic = format!("{error} {error:?}");
+    assert!(!diagnostic.contains(PRIVATE_PATH));
+    assert!(!diagnostic.contains(QUERY));
+    server.verify().await;
+    Ok(())
+}
+
 #[test]
 fn logs_status_and_error_code_without_tokens_or_content() -> Result<(), Box<dyn std::error::Error>>
 {
-    const TOKEN: &str = "synthetic-bearer-credential";
-    const PRIVATE_PATH: &str = "synthetic-private-path";
-    const QUERY: &str = "synthetic-query-credential";
-    const BODY: &str = "synthetic-private-body";
     let buffer = Capture::default();
     let output = buffer.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -231,44 +271,7 @@ fn logs_status_and_error_code_without_tokens_or_content() -> Result<(), Box<dyn 
         .enable_all()
         .build()?;
     tracing::subscriber::set_global_default(subscriber)?;
-    runtime.block_on(async {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(match_header(
-                "authorization",
-                format!("Bearer {TOKEN}").as_str(),
-            ))
-            .respond_with(ResponseTemplate::new(401).set_body_string(BODY))
-            .expect(1)
-            .mount(&server)
-            .await;
-        let mut request = request(
-            &server,
-            Method::POST,
-            &format!("/{PRIVATE_PATH}?code={QUERY}"),
-        )?;
-        let mut value = header::HeaderValue::from_str(&format!("Bearer {TOKEN}"))?;
-        value.set_sensitive(true);
-        request.headers_mut().insert(header::AUTHORIZATION, value);
-        *request.body_mut() = Some(Body::from(BODY));
-
-        let client = HttpClient::build(settings(), false)?;
-        let response = client.send(request, RequestPolicy::default()).await?;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        let request = Request::new(
-            Method::GET,
-            Url::parse(&format!("file:///{PRIVATE_PATH}?token={QUERY}"))?,
-        );
-        let failure = client.send(request, RequestPolicy::default()).await;
-        let Err(error) = failure else {
-            return Err(io::Error::other("invalid scheme accepted").into());
-        };
-        let diagnostic = format!("{error} {error:?}");
-        assert!(!diagnostic.contains(PRIVATE_PATH));
-        assert!(!diagnostic.contains(QUERY));
-        server.verify().await;
-        Ok::<_, Box<dyn std::error::Error>>(())
-    })?;
+    runtime.block_on(send_requests_with_secrets())?;
     let output = String::from_utf8(
         buffer
             .0

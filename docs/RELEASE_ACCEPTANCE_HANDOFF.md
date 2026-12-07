@@ -8,6 +8,8 @@
 
 Owner-approved 2026-12-07 staged path: integrate reviewed baseline, private alpha, Windows/Android Commonplace consumer, private beta, then stable approval. Bring forward the minimal Windows package/credential host (B21-alpha) and retain existing signed Mac and Android acceptance. Use synthetic notes and record source revision; early evidence is not final candidate certification.
 
+Complete and verify the [pre-release simplification track](SIMPLIFICATION_REVIEW_2026-12-06.md) before certifying a final source revision. Recover existing physical test evidence now, but repeat only checks invalidated by the refactor; do not present older evidence as final candidate acceptance.
+
 - Reuse the owner-reported private test repository, test GitHub App, dedicated test GitHub account and existing Google test resources. Confirm only missing items in [A0b](agent-guides/TEST_RESOURCES_FOR_OWNER.md); do not recreate accounts or ask for credentials in chat. A1/A4/A5 experiment evidence is already on main ([handoff](../continue.md)).
 - Choose and record a candidate source revision, obtain matching macOS and Android review bundles or build them locally per [release procedure](../release/README.md), verify SHA-256 checksums and use a signed Mac host with the required Keychain entitlement. Install the debug Android sample on a physical arm64 phone. Never treat emulator results as physical acceptance.
 - Use synthetic data in a dedicated test branch and disposable local state; preserve existing test evidence and do not delete or reset an existing workspace without owner permission. Keep account identifiers, tokens, authorization codes, personal paths and file contents out of shared reports.
@@ -45,9 +47,9 @@ Record commit IDs and approved non-sensitive evidence in the relevant B14/B23/B2
 
 Review the selected revision independently against [architecture](ARCHITECTURE.md), [rules](../RULES.md), [decisions](DECISIONS.md), the public contracts and actual implementations. Focus on authentication and revocation, Keychain/Keystore handling, redaction, least privilege, untrusted provider paths and metadata, guarded writes and conflict preservation, deletion/tombstone safety, crash recovery and checkpoint durability, bounds/retries, and dependency/license evidence. Review the B14/B23/B24 results when available; distinguish confirmed bugs from untested assumptions. Report severity, file/line evidence, reproducible failure, recommended fix and required regression test. Do not implement, approve the release, or mark R2 done on the basis of this brief.
 
-## Owner decision still required
+## Google verification timing
 
-The approved first release is GitHub and local folders on macOS and Android; Drive is 1.1 ([decision register](DECISIONS.md)). B26 still lists Google consent verification. Proposal: move that requirement to the Drive 1.1 release gate while retaining all GitHub 1.0 consent, provider terms and approval requirements. Alternative: retain it as a 1.0 prerequisite. The proposal does not change the plan or waive verification until the owner explicitly approves.
+Decided 2026-12-07 ([decision register](DECISIONS.md)): Google consent verification moves to the Drive 1.1 release gate. All GitHub 1.0 consent, provider-terms and approval requirements remain. Not waived.
 
 ## Client integration
 

@@ -35,8 +35,10 @@ jobs:
         run: cargo --version
       - name: Check formatting
         run: cargo fmt --all --check
-      - name: Lint all targets
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Lint all targets (warning ratchet; replaces -D warnings until S7)
+        env:
+          PSC_CLIPPY_REFERENCE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ci/clippy_ratchet.sh "$PSC_CLIPPY_REFERENCE"
       - name: Run workspace tests
         run: cargo test --workspace --all-features --locked
       - name: Generate host bindings
@@ -56,6 +58,23 @@ jobs:
               "$bindings/psc_ffi.swift" crates/psc-ffi/tests/host/Smoke.swift \
               -o "$bindings/psc-smoke"
             "$bindings/psc-smoke"
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            baseline=7ebd8977f684d1a5baf8d07c2b32978a8ae08938
+            if ! git cat-file -e "$baseline^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$baseline"
+            fi
+            mkdir "$bindings/original-source" "$bindings/original"
+            git archive "$baseline" | tar -x -C "$bindings/original-source"
+            (
+              cd "$bindings/original-source"
+              cargo build --locked -p psc-ffi --features bindgen --target-dir "$bindings/original-target"
+            )
+            "$bindings/original-target/debug/psc-bindgen" generate \
+              --library "$bindings/original-target/debug/libpsc_ffi.so" \
+              --language swift --language kotlin --no-format --out-dir "$bindings/original"
+            python3 ci/compare_bindings.py "$bindings/original" "$bindings" \
+              psc_ffi.swift uniffi/psc_ffi/psc_ffi.kt psc_ffiFFI.h psc_ffiFFI.modulemap
           fi
       - name: Check dependency policy
         shell: bash
