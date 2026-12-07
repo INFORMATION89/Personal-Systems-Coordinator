@@ -17,7 +17,7 @@
 | A0 | Owner decisions D1–D7 | Owner | Done | — | — |
 | A0a | Guide for creating test resources | Historical | Done | — | #4 |
 | A0a-R | Review PR #4 | C | Done | — | #4 |
-| A0b | Create test Google project, two OAuth clients, test accounts, test GitHub App and test repository | Owner | **Ready** | — | — |
+| A0b | Create test Google project, two OAuth clients, test accounts, test GitHub App and test repository | Owner | In progress (resources reported created) | Owner reports existing test repository, GitHub App, Google account and dedicated GitHub account. A1/A4/A5 experiment evidence is on main; confirm any outstanding checklist items and local availability before live acceptance. Do not recreate resources or record identifiers. | #12–#15 |
 | A7 | Spec files: JSON Schemas, CONFIG, ERRORS, FIXTURES | C | Done | — | #5 |
 | A3 | WebDAV probe, run in CI against Nextcloud | C | Done | — | #8 |
 | A2 | Rust host-binding feasibility experiment (Swift, Kotlin, C#) | C | Done | — | #10 |
@@ -68,18 +68,31 @@
 |---|---|---|---|---|---|
 | B26 | Release notes, dependency inventories and notices | C (preparation portion); Owner/S (final clearance) | In review | Release notes, inventories and checksummed CI review bundles are on main (#60). #61's notice tooling is on main (#63). The seven missing Rust crate texts are on main (#66). A Maven-evidence inventory of the Android JVM dependencies is on main (#69); the inventory now matches the Gradle report (45 components) and each bundle reports differences (#74); the `listenablefuture` license (inherited) and JNA's embedded libffi notice are recorded with checksums in the bundle (#76), leaving only the unstated libffi revision. Signed device evidence, provider approvals and publication remain open. | #56, #60, #61, #63, #66, #69, #74, #75, #76 |
 | B26-N | Carry reviewed Rust notice tooling from #61 to main | C | Done | Carries #61's notice tooling onto current main without duplicating #60. | #61, #63 |
-| S0 | Lint config with AI-code guards and a warning ratchet in CI ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | Done | Owner approved replacing the `-D warnings` CI step with the ratchet until S7 (2026-12-06). | — |
-| S1 | Replace capability flags with `Writes` and `Commit` enums ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Net +42 lines: `guards_replacement()`/`is_batched()` bool helpers remain; S2 removes them. | — |
-| S-D | Delete empty `psc-gdrive` and `psc-webdav` crates; mark them version 1.1 in the architecture ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Owner approved 2026-12-06 | — |
-| S2 | One error enum; export core records through UniFFI and delete ffi copies; remove S1's bool helpers ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Net -143 lines in 4 crates. Bindings unchanged except generated doc comments on the report and error types. | — |
-| S3 | One deletion record, one settings record, typed path/hash/revision ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S | Done | Deletion records merged into one (net -28 lines, 8 crates). Settings and typed path/hash/revision not done: they change the host bindings or touch every crate; need owner decision. | — |
-| S4 | One replay test harness for all adapters ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) X | Storage interface `apply(Change)` ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | S, then Opus review | Ready | S4 is done | — |
-| S6 | Move developer modules from ffi to the CLI; split long functions ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | Waiting | After S5 | — |
-| S7 | Turn lint warnings into errors; final size report ([plan](SIMPLIFICATION_REVIEW_2026-12-06.md)) | C | Waiting | After S6 | — |
+| R2 | Independent security and privacy review | O (Opus) | Waiting | Review the selected candidate after live/device evidence is recorded, or start a preliminary review in parallel without closing R2. | — |
+| B25 | Fix R2 findings and re-check | S | Waiting | R2 findings; unresolved risk acceptance belongs to the owner. | — |
+| Release | Owner approves PSC 1.0 | Owner | Waiting | Applicable acceptance evidence, R2/B25, B26 and package/publication approval. | — |
 
-**Reconciled 2026-12-05:** #59 and #60 are merged into `main` (`8b8d67b`). #61 is merged into `codex/b26-review-bundles`, but its changes are not on `main`; the branch comparison shows notice tooling changes remain outstanding. All three PRs passed their pre-merge CI; the latest main run [47488890682](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47488890682) was in progress at reconciliation. Merged implementation is not final acceptance.
+**Reconciled 2026-12-07:** main at `7ebd897` contains #77 and all independent implementation work through #76. [Rust workspace run 47577830402](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed on Ubuntu and macOS. No open PRs or issues at inspection. B11 was closed as is by the owner; #61 notice tooling was carried to main in #63. Merged implementation and prior experiments are not final acceptance.
 
-**Next work:** finish B11 and carry #61 forward as separate scoped tasks; then close applicable B14 coverage and efficiency gaps and run the live and physical-device protocols. Preserve the tier assignments and owner approval gates in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a. The plan's Google verification requirement in B26 needs owner clarification because Drive is deferred to 1.1; this board does not waive it.
+**Next work:** complete the [simplification track](#pre-release-simplification) before selecting the final candidate for B14/B19/B23/B24 acceptance. Reuse previous evidence and existing test resources; preparation may proceed in parallel, but do not certify superseded code. Follow the [release acceptance handoff](RELEASE_ACCEPTANCE_HANDOFF.md) after the refactor is verified. Preserve tier assignments and owner approval gates in the [implementation plan](IMPLEMENTATION_PLAN.md) §3 and §3a. The B26 Google verification requirement conflicts with the approved Drive deferral to 1.1; owner clarification is still required, and this board does not waive it. Owner approved continuing the scoped simplification on 2026-12-07; all unrelated changes and reserved decisions remain subject to existing gates.
+
+### Pre-release simplification
+
+Source: [Opus audit, 2026-12-06](SIMPLIFICATION_REVIEW_2026-12-06.md) and the cumulative branch `claude/simplify-s4-replay` at `b86a2c09`. These rows describe branch work, not merged or accepted work. PR #78 is the documentation prerequisite; the integration branch preserves both histories.
+
+| Step | Task | Tier | Status | Waiting for | PR |
+|---|---|---|---|---|---|
+| S0 | Anti-vibe-coding lint config and temporary warning ratchet | C | In review | Existing implementation; confirm lint script and baseline on both CI targets, no weakening of previously denied lints; S7 restores strict enforcement. | Integration PR |
+| S1 | Replace capability flags with named enums | S | In review | Existing implementation; check guarded/create-only and atomic/journaled behavior against baseline. | Integration PR |
+| S-D | Remove empty Drive and WebDAV crates | S | In review | Owner approved 2026-12-06; retain 1.1 plans, verify workspace/build/package references. | Integration PR |
+| S2 | Consolidate error and exported report records | S | In review | Existing implementation; compare Swift/Kotlin generated APIs, error mapping, wire compatibility and native packages. | Integration PR |
+| S3 | Shared deletion record, settings and validated path/hash/revision/device ID types | S | In progress (partial) | Deletion record implemented; settings and newtypes outstanding. Preserve public bindings and persisted formats; seek explicit approval for breaking public contracts. | Integration PR (partial) |
+| S4 | Unify replay harness | S | In progress (partial) | Shared fixture models implemented; common runner and remaining duplication outstanding. Preserve all 58 memory/folder scenarios, 49 applicable GitHub scenarios, nine classified exclusions and route-specific fault checks. | Integration PR (partial) |
+| S5 | Simplify storage mutation interface with `apply(Change)` | S, then O | Waiting | S3/S4 acceptance; owner approved 2026-12-06 subject to independent Opus review before merge. Preserve durable folder staging and guarded GitHub batches. | — |
+| S6 | Move developer-only modules into CLI; simplify oversized functions | C | Waiting | S5 reviewed; preserve CLI behavior and SDK ABI/API unless separately approved. | — |
+| S7 | Final lint enforcement and measured complexity report | C | Waiting | S6; zero unapproved warning suppressions, restore strict CI and record before/after metrics. | — |
+
+**Integration gate:** preserve the original six branches; review the cumulative diff and required CI before accepting the implemented subset. Do not mark S3/S4 done until their remaining work is completed or explicitly re-scoped. Final release acceptance waits for S5 safety review, S6/S7, native packages, and existing release gates. The 50% line reduction is an aspiration, not a reason to delete tests, guards or useful interfaces.
 
 ### App integration
 

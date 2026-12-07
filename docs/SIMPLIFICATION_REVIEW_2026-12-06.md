@@ -128,7 +128,7 @@ max-fn-params-bools = 0
 
 Order matters: each task makes the next one smaller. Every task must:
 
-- Pass `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
+- Pass `cargo test --workspace --all-features --locked`, formatting, and the required CI checks. During the explicitly approved S0–S6 warning-ratchet period, use `ci/clippy_ratchet.sh` with the existing denied lints still enforced; S7 restores `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`. Do not claim strict Clippy passed while warnings remain.
 - Keep every scenario and replay test green, and never delete a safety test to save lines.
 - Report the line count and branch count before and after.
 
@@ -147,7 +147,7 @@ Expected total: about 5,500 lines of direct cuts. Splitting long functions (S6) 
 
 **Session prompt** (paste into a Sonnet or Codex session):
 
-> Read AGENTS.md, then `docs/SIMPLIFICATION_REVIEW_2026-12-06.md`. Take the first `Ready` S-task on `docs/TASK_BOARD.md`. Make only that task's change. Keep all scenario and replay tests passing, and never delete a safety test. Run `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings`. Report the lines and branch tokens per crate before and after, using the counting method in the review. Update the board row.
+> Read AGENTS.md, then `docs/SIMPLIFICATION_REVIEW_2026-12-06.md`. Take the first `Ready` S-task on `docs/TASK_BOARD.md`. Make only that task's change. Keep all scenario and replay tests passing, and never delete a safety test. Run the required workspace tests, formatting and applicable lint gate above. Report the lines and branch tokens per crate before and after, using the counting method in the review. Update the board row.
 
 ## Decisions needed (owner)
 
@@ -156,3 +156,19 @@ Owner decisions 2026-12-06: **1 approved (2x)**, **2 approved (delete empty crat
 1. **Target: 2x, not 4x.** Recommendation: accept 2x. 4x requires deleting tests that protect against data loss, or deleting shipped features (developer demo, the GitHub publish path).
 2. **Delete the empty `psc-gdrive` and `psc-webdav` crates now?** For: less build and CI surface, and no stubs implying support. Against: `docs/ARCHITECTURE.md` §6 lists them, so the document changes. Recommendation: delete them and keep the §6 rows marked "1.1".
 3. **Change the storage interface (S5)?** It changes an internal contract described in `docs/ARCHITECTURE.md` §6 and touches crash-safe deletion. Recommendation: approve it, with an Opus review before merge.
+
+## Integration and follow-up — 2026-12-07
+
+Prepared with ChatGPT (tier C); this is reconciliation, not independent Opus verification. The owner approved continuation before final release acceptance, preserving functionality and all safety coverage. The 2x size target is aspirational; no hard line-count release gate.
+
+- Six branches exist: `claude/simplify-s0-lints`, `claude/simplify-s1-capabilities`, `claude/simplify-sd-empty-crates`, `claude/simplify-s2-errors`, `claude/simplify-s3-records`, `claude/simplify-s4-replay`. The last is cumulative: 13 commits ahead of baseline `7ebd897`, zero behind. Preserve these original refs.
+- GitHub comparison of `7ebd897...b86a2c09`: 25 Rust files changed, 426 additions and 652 deletions, net -226 Rust lines (~1.15% of original 19,702). Estimated current 19,476 lines; not a fresh line/branch-token count. The initial cut estimates are hypotheses, not delivered savings.
+- S0/S1/S-D/S2 have committed implementations, not merged or accepted. S3 consolidated deletion records only; S4 shared fixture types/settings loader only. S5–S7 are not implemented. The original experimental board marked S3 done and had a malformed combined S4/S5 row; the reconciled board supersedes that status.
+- No workflow/check-run results were found for `b86a2c09` when inspected. The integration PR is the initial required CI gate. Prior main CI and PR #78 CI are baseline evidence only.
+- The current ratchet baseline is 234 warnings. The script counts total warnings; a new warning could be masked by a removed one, and a decreased count only prints a notice. Review that limitation, require documented per-lint/diagnostic comparison or a stronger ratchet before acceptance; do not increase the baseline or weaken prior denied lints. S7 must restore strict enforcement.
+- S1/S2/S3 require focused review of guard semantics, error mapping, unknown tombstone fields, native binding compatibility and persisted-format compatibility. S4 must retain provider-specific fault simulations rather than treating a single generic harness as the goal.
+- Final checks include native macOS package/XCTest and Android AAR/emulator, all existing replay and recovery scenarios, source/lockfile/license guards, and before/after public binding inspection. Any public API or data-format breaking change needs explicit owner approval. Internal typing/settings consolidation may proceed within the existing contract; no feature cuts or new providers.
+- Sonnet: finish S3 and S4 in reviewable batches after existing CI/review; then implement S5 only after prerequisites are satisfied. Opus: independently review S5 before merge; distinguish safety findings from stylistic ones. ChatGPT/Codex: S6 and S7 after S5 clearance. Preserve existing CLI behavior, host boundaries, SQLite durability and transport isolation.
+- Reuse the same selected candidate for final physical/device and provider acceptance. No package release or consumer integration is authorized by this reconciliation.
+
+Sources: GitHub branch comparison, original Opus report, cumulative branch board, selected source files and workflow definitions, and PR #78 status, inspected 2026-12-07.

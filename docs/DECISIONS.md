@@ -81,3 +81,5 @@ This register separates the direction already agreed in product discussions from
 - Do not silently sync sensitive or location-derived data.
 - Do not turn an Opus review into an accepted decision without reviewing it with the project owner.
 - Update this register when a decision is explicitly approved.
+
+- **2026-12-07 — Simplification continuation:** owner approved completing the existing S0–S7 simplification track before final release acceptance. The ~2x reduction is aspirational; preserve functionality, safety tests and guards. S5 retains the previously required independent Opus review before merge. No new public API or persisted-format breaking change, provider scope, or release is approved by this decision. See [simplification review](SIMPLIFICATION_REVIEW_2026-12-06.md).
