@@ -320,11 +320,8 @@ fn real_folders_create_update_and_recover_a_confirmed_deletion() -> io::Result<(
             .try_sync()
             .and_then(|mut session| session.record_pending(stage_key, &operation)),
     )?;
-    checked(checked(immediate(remote.apply(Change::stage_removal(
-        NOTE,
-        &record.revision,
-        stage_key,
-    ))))?)?;
+    let removal = Change::stage_removal(NOTE, &record.revision, stage_key);
+    checked(checked(immediate(remote.apply(removal)))?)?;
     assert!(checked(checked(immediate(remote.tombstones()))?)?.is_empty());
 
     mac.state = checked(StateStore::open(

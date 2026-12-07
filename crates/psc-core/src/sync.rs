@@ -396,14 +396,14 @@ async fn reconcile(
         {
             return Err(SyncError::LocalChanged);
         }
-        let record = DeletionRecord {
+        let tombstone = DeletionRecord {
             path: from.into(),
             content_hash: base.content_hash.clone(),
             deleted_at: now.clone(),
             device_id: previous.device_id.clone(),
             ..Default::default()
         };
-        let change = StorageChange::move_to(to, &base.revision, record);
+        let change = StorageChange::move_to(to, &base.revision, tombstone);
         let revision = cycle
             .remote
             .apply(change)

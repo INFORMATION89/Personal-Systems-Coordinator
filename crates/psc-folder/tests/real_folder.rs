@@ -283,14 +283,10 @@ fn staged_removal_survives_reopen_and_a_recreated_original() -> io::Result<()> {
             config(),
             access.clone(),
         ))?;
-        let revision = checked(put_revision(folder.apply(Change::put(
-            NOTE,
-            b"base".to_vec(),
-            WriteGuard::Missing,
-        )))?)?;
-        checked(ready(
-            folder.apply(Change::stage_removal(NOTE, &revision, stage)),
-        )?)?;
+        let put = Change::put(NOTE, b"base".to_vec(), WriteGuard::Missing);
+        let revision = checked(put_revision(folder.apply(put))?)?;
+        let removal = Change::stage_removal(NOTE, &revision, stage);
+        checked(ready(folder.apply(removal))?)?;
     }
     let mut reopened = checked(FolderAdapter::open(
         workspace.path(),
@@ -298,13 +294,11 @@ fn staged_removal_survives_reopen_and_a_recreated_original() -> io::Result<()> {
         access.clone(),
     ))?;
     assert!(checked(ready(reopened.get(NOTE))?)?.is_none());
-    checked(ready(reopened.apply(Change::put(
-        NOTE,
-        b"base".to_vec(),
-        WriteGuard::Missing,
-    )))?)?;
+    let put = Change::put(NOTE, b"base".to_vec(), WriteGuard::Missing);
+    checked(ready(reopened.apply(put))?)?;
+    let publish = || Change::publish_removal(stage, record.clone());
     assert_eq!(
-        ready(reopened.apply(Change::publish_removal(stage, record.clone())))?,
+        ready(reopened.apply(publish()))?,
         Err(AdapterError::PreconditionFailed)
     );
     assert!(checked(ready(reopened.tombstones())?)?.is_empty());
@@ -316,12 +310,8 @@ fn staged_removal_survives_reopen_and_a_recreated_original() -> io::Result<()> {
         fs::remove_file(workspace.path().join("Commonplace").join(NOTE))
             .map_err(|_| AdapterError::Storage)
     }))?;
-    checked(ready(
-        reopened.apply(Change::publish_removal(stage, record.clone())),
-    )?)?;
-    checked(ready(
-        reopened.apply(Change::publish_removal(stage, record.clone())),
-    )?)?;
+    checked(ready(reopened.apply(publish()))?)?;
+    checked(ready(reopened.apply(publish()))?)?;
     assert_eq!(
         checked(ready(reopened.tombstones())?)?.as_slice(),
         std::slice::from_ref(&record)
