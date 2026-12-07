@@ -8,6 +8,7 @@
 
 Complete and verify the [pre-release simplification track](SIMPLIFICATION_REVIEW_2026-12-06.md) before certifying a final source revision. Recover existing physical test evidence now, but repeat only checks invalidated by the refactor; do not present older evidence as final candidate acceptance.
 
+- Use the [owner checklist](OWNER_CHECKLIST.md) for the consolidated list of owner actions and decisions.
 - Reuse the owner-reported private test repository, test GitHub App, dedicated test GitHub account and existing Google test resources. Confirm only missing items in [A0b](agent-guides/TEST_RESOURCES_FOR_OWNER.md); do not recreate accounts or ask for credentials in chat. A1/A4/A5 experiment evidence is already on main ([handoff](../continue.md)).
 - Choose and record a candidate source revision, obtain matching macOS and Android review bundles or build them locally per [release procedure](../release/README.md), verify SHA-256 checksums and use a signed Mac host with the required Keychain entitlement. Install the debug Android sample on a physical arm64 phone. Never treat emulator results as physical acceptance.
 - Use synthetic data in a dedicated test branch and disposable local state; preserve existing test evidence and do not delete or reset an existing workspace without owner permission. Keep account identifiers, tokens, authorization codes, personal paths and file contents out of shared reports.

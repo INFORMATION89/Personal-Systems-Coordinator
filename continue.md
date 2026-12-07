@@ -1,58 +1,65 @@
 # Continue PSC
 
-Updated 2026-12-07. The owner approved [Design Freeze](docs/DECISIONS.md) on 2026-11-30, and PSC is in Phase B. Use the [task board](docs/TASK_BOARD.md) for assignments and the [implementation plan](docs/IMPLEMENTATION_PLAN.md#b2-sync-engine) for prerequisites.
+Updated 2026-12-07. PSC is in Phase B (Design Freeze approved 2026-11-30). Assignments are on the [task board](docs/TASK_BOARD.md). The owner's to-do list is in the [owner checklist](docs/OWNER_CHECKLIST.md).
 
-## Where work stands
+## Words used here
 
-- **B0–B3, merged.** The Rust workspace and automated checks are in [PR #21](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/21), the offline scenario runner and in-memory storage are in [PR #24](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/24), the core configuration and file models are in [PR #22](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/22), and device-local SQLite state is in [PR #25](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/25).
-- **B4, merged.** [PR #26](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/26) added the local file scanner and same-cycle rename detection. The [Ubuntu and macOS workspace checks](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46570832099) passed.
-- **B5, merged.** [PR #28](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/28) added the basic sync cycle with guarded writes and durable checkpoints. Thirteen [offline scenarios](fixtures/README.md) ran against in-memory content and SQLite. [Ubuntu and macOS workspace checks passed](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46775250259).
+- **Implemented:** the code exists on a branch.
+- **Verified:** automated checks passed (CI, or recorded device runs).
+- **Reviewed:** an independent reviewer read it and recorded findings.
+- **Merged:** it is on `main`.
+- **Released:** the owner approved PSC 1.0 and it was published. Nothing is released yet.
 
-## Resume here
+## Where work stands (2026-12-07)
 
-B6 adds durable [conflict copies](docs/ARCHITECTURE.md#53-conflicts) and [guarded destination recovery](docs/ARCHITECTURE.md#guarded-destination-writes). Its implementation merged into the preparation branch in [PR #30](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/30).
+**On `main` (merged):** all work through #77. Main is at `7ebd897`. The last [workspace run](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed on Ubuntu and macOS. B11 was closed as is by the owner (#65). B14, B19, B20, B23 and B24 are merged as code and offline tests. Their live and physical checks are still open.
 
-[PR #31](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/31) brought B6 conflict handling and B7 deletion recovery into main. [PR #33](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/33) adds [workspace metadata](docs/ARCHITECTURE.md#json-formats-v1) and targets main.
+**Simplification stack (open, not merged).** Every PR below has green CI. Order of the stack:
 
-[PR #34](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/34) merged B9 into main. It adds sync reports, lifecycle events, cancellation and time budgets. All 58 in-memory scenarios execute.
+| PR | Content | State |
+|---|---|---|
+| [#78](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/78) | Docs, targets `main` | Implemented, verified |
+| [#79](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/79) | S0 to S4 integration (draft) | Implemented, verified |
+| [#80](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/80) | S0 to S2 follow-up | Implemented, verified |
+| [#81](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/81) | S4 shared replay harness | Implemented, verified |
+| [#82](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/82) | S3 shared settings and typed internals | Implemented, verified |
+| [#83](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/83) | S5 `apply(Change)` storage interface, head `b5ecbce` | Implemented, verified, reviewed |
 
-[PR #35](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/35) merged the B10 adapter into the B9 branch after B9 landed on main. [PR #36](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/36) merged the adapter and all 58 temporary-folder scenarios into main. The tests exercise storage with controlled writers and simulated faults. Native coordination for ordinary shared folders remains open. The [B11 standalone demo](crates/psc-cli/README.md) from [merged PR #37](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/37) verifies both directions of sync and conflict recovery using generated files. The CLI calls a Rust-only developer entry point in `psc-ffi` so it can exercise the crate boundary ahead of the B18 public bindings. It also adds read-only `status` and `conflicts` commands for an existing device database. Folder initialization and guarded sync still need a host that covers every writer. B17 folder connect reads metadata to bind device-local state.
+The independent Opus review of S5 is [recorded](docs/REVIEW_S5_2026-12-07.md). It approved S5 with no blocking findings. Two small follow-ups (S5-1 test, S5-2 style fix) move into S6. That review covers the S5 diff only. It is not R2.
 
-[Merged B12 PR #38](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/38) adds the shared HTTPS client with request and body timeouts, bounded retries, provider delay handling, an offline hint, and diagnostics scrubbed of request and response data. [B13 PR #39](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/39) adds browser PKCE, GitHub App device sign-in and refresh, and a secure credential store interface. The host supplies the desktop loopback listener or mobile browser hand-off and secure storage. Synthetic responses check callback validation, polling and refresh.
+**Not done on any simplified candidate:** no live-provider run and no physical-device run. Earlier evidence (A4 live GitHub, emulator runs, Linux soaks) shows feasibility. It is not final-candidate acceptance.
 
-[PR #41](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/41) brought the B13 and B14 foundations to main. [PR #43](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/43) stages content, metadata and tombstones in one guarded GitHub commit. The engine retains staged conflict bytes until GitHub confirms publication and then advances the local checkpoint. Recorded-response tests exercise a successful batch, concurrent ref rejection, deletion and rename. [All 75 workspace tests passed on Ubuntu and macOS](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/46902487871). PR #43 merged the engine integration and the first 31 GitHub scenarios. [PR #44](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/44) extends coverage to 47 of the 58 shared scenarios with temporary local folders and synthetic GitHub REST responses. It covers provider errors, cancellation, racing local saves, and interruption before saving the checkpoint. [PR #49](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/49) put conflict-name retry recovery on main and increased coverage to 49 of 58 shared scenarios. The [live checks](docs/B14_LIVE_VALIDATION.md) remain pending. The B17 route guard from [PR #42](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/42) is on main through PR #43. The B17 CLI connect and disconnect implementation merged in [PR #46](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/46). B14-F merged in PR #45. WebDAV and Drive remain assigned to 1.1.
+**Machine note:** this Windows machine has no Rust toolchain and no GitHub CLI. Claude sessions here cannot build, test or open PRs. CI and Codex act as the compiler. See the [owner checklist](docs/OWNER_CHECKLIST.md#pending-owner-decisions).
 
-## Next task
+## Critical path
 
-B18 merged into main in [PR #48](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/48). The public `Psc` API exposes folder and GitHub connection, host credential and file coordination callbacks, guarded initialization and sync, cancellation and time budgets, metadata inspection, deletion approval, and lifecycle callbacks.
+1. **S6** (Ready): move developer-only modules into the CLI, simplify oversized functions, add S5-1 and S5-2.
+2. **S7** needs explicit owner approval. It restores strict lint rules and records final metrics.
+3. **Merge the stack** (owner): #78, then #79 to #83 in order.
+4. **Select one candidate revision** and build the macOS and Android packages from it.
+5. **Owner device and live checks** on that candidate: B19, B20, B14, B23, B24. Steps are in the [owner checklist](docs/OWNER_CHECKLIST.md) and the [release acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md).
+6. **R2** final independent review (Opus), using the recorded evidence.
+7. **B25** fixes and re-checks (Sonnet).
+8. **B26** release clearance: notices, provider terms, GitHub App and package approvals, Google verification timing decision.
+9. **Owner release approval** for PSC 1.0.
 
-B19's reviewed native macOS host, Swift package, and sample reached main in [PR #51](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/51). Universal XCFramework packaging and XCTest passed. Signed Keychain and live GitHub testing remain open.
+Do not certify the pre-refactor code. Do not publish or start production Commonplace integration before the release gate.
 
-[B20 PR #52](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/52) brought the Android AAR and host sample to main. All three Android tests passed on arm64 and x86_64 API 36 emulators. B23's offline test and physical acceptance procedure and B26's release preparation also landed through #52. [B22 PR #53](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/53) landed the app integration guide.
+## Who does what next
 
-[B24 PR #57](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/57) carries the reviewed recovery tests to main. The [B24 recovery evidence](docs/B24_RECOVERY_TESTS.md) also describes how to reproduce process kills at seeded delays. Native GitHub convergence still needs the dedicated signed Mac and physical Android setup.
+| Work | Best fit |
+|---|---|
+| R2 final review; reviews of S-tasks that touch sync safety | Opus (review only) |
+| S6 fixes, B25 fixes, device-test procedures and evidence write-ups | Sonnet |
+| CI-verifiable tier C coding and docs | ChatGPT/Codex |
+| Signed Mac, physical phone, live GitHub, credentials, approvals, merges, release | Owner |
 
-B11 was closed as is by owner decision (#65); the CLI does not initialize or sync ordinary shared folders. B14's truncated-tree cap (#64) and inline small-text publishing (#67) are on main. B24's timing report (#68) and larger recovery soaks (#70) are on main. B26 notice tooling (#63), Rust notices (#66), Android inventory and notice evidence (#69, #74–#76) are on main. #77 reconciled the board; the [final main Rust workspace run](https://github.com/INFORMATION89/Personal-Systems-Coordinator/actions/runs/47577830402) passed on Ubuntu and macOS.
+Tier assignments stay as set in the [implementation plan](docs/IMPLEMENTATION_PLAN.md) and the task board. If your tool does not match the tier, stop and tell the owner.
 
-**Resume with [pre-release simplification](docs/SIMPLIFICATION_REVIEW_2026-12-06.md) and its [task board](docs/TASK_BOARD.md#pre-release-simplification).** Owner authorized continuation on 2026-12-07. Preserve the existing cumulative changes, reconcile CI and complete S3/S4, then S5 with independent Opus review, S6 and S7. Do not certify the pre-refactor code as the final release candidate. Once the simplified candidate is verified, use the [release acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md). Reuse the owner's existing test resources; do not recreate them. Prior Phase A experiments are evidence of feasibility, not SDK acceptance. B14 live checks, B19 signed Keychain, B23 physical two-device convergence, B24 phone/provider measurements, R2/B25, and B26 release clearance remain open. The Google verification timing requires an explicit owner decision. Do not publish or start production Commonplace integration before the release gate.
+## Keep in mind
 
-## Simplification handoff, 2026-12-07
-
-- PR [#78](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/78) remains open with passing checks. Draft PR [#79](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/79) preserves the original work and passed workspace, hygiene, macOS, and Android CI at `82da9fa`.
-- Branch `codex/simplification-s0-s2` adds the diagnostic-based Clippy ratchet, carries forward the staged tests from `5aac461`, and compares generated Swift and Kotlin with `7ebd897`. Confirm the workflow results for that branch before accepting S0–S2. See the [review measurements](docs/SIMPLIFICATION_REVIEW_2026-12-06.md#s0s2-verification-follow-up-2026-12-07).
-- The owner approved S3 after S4 replay verification on 2026-12-07. S7 still awaits separate approval. Branch `codex/simplification-s4` shares fixture and assertion code across routes. Confirm 58 memory and folder scenarios per route, 49 GitHub scenarios, and all nine documented exclusions in the supported CI matrix. Review the independent GitHub wire, local installation and checkpoint fault checks before accepting S4. S5 depends on S3/S4 acceptance and needs independent Opus review before merge, then S6 follows.
-- Run physical and live-provider acceptance against the final candidate. Follow the [release acceptance handoff](docs/RELEASE_ACCEPTANCE_HANDOFF.md).
-
-## S3 verification, 2026-12-07
-
-- The [owner-approved S3 scope](docs/TASK_BOARD.md#pre-release-simplification) shares host and CLI GitHub limits and retry configuration. The `codex/simplification-s3` draft uses validated relative paths, calculated SHA-256 content hashes, checked Git object IDs and validated workspace device IDs internally.
-- Verify supported workspace CI, replay counts, generated binding equivalence, and the native package checks on the S3 head. The Windows settings and tombstone tests passed, including retention of unknown deletion metadata.
-- S3 passed both workspace jobs, native packages, and the binding comparison in [PR #82](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/82). S4 passed the 58 memory, 58 folder, and 49 GitHub replay scenarios on both supported CI platforms.
-
-## S5 handoff
-
-- Branch `codex/simplification-s5` stacks on #82. Run the full workspace CI and validate the unchanged native bindings and packaging.
-- Independent Opus review is requested before accepting or merging S5. Review guarded GitHub ref updates, the folder plan and staging boundaries, hash checks, concurrent recreation, durable publication, and checkpoint advance. Keep S6 waiting until the S5 review is complete. S7 still requires explicit owner approval.
+- Reuse the owner's existing test resources. Do not recreate them. Keep account names, emails, tokens and repository names out of the repository.
+- The B26 Google consent-verification requirement conflicts with the approved "Drive in 1.1" decision. It is not waived until the owner approves. See the [owner checklist](docs/OWNER_CHECKLIST.md#pending-owner-decisions).
 
 ## Phase A evidence
 
