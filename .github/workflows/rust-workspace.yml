@@ -73,15 +73,8 @@ jobs:
             "$bindings/original-target/debug/psc-bindgen" generate \
               --library "$bindings/original-target/debug/libpsc_ffi.so" \
               --language swift --language kotlin --no-format --out-dir "$bindings/original"
-            for path in psc_ffi.swift uniffi/psc_ffi/psc_ffi.kt psc_ffiFFI.h psc_ffiFFI.modulemap; do
-              # UniFFI remote declarations can change generated documentation.
-              # Compare generated code, C declarations and compatibility checksums.
-              for variant in "$bindings" "$bindings/original"; do
-                sed -E '/^[[:space:]]*\/\/\//d; /^[[:space:]]*\/\*\*.*\*\/[[:space:]]*$/d; /^[[:space:]]*\/\*\*/,/\*\//d; /^[[:space:]]*$/d' \
-                  "$variant/$path" > "$variant/$path.contract"
-              done
-              diff -u "$bindings/original/$path.contract" "$bindings/$path.contract"
-            done
+            python3 ci/compare_bindings.py "$bindings/original" "$bindings" \
+              psc_ffi.swift uniffi/psc_ffi/psc_ffi.kt psc_ffiFFI.h psc_ffiFFI.modulemap
           fi
       - name: Check dependency policy
         shell: bash
