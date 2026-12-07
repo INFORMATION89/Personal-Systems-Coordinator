@@ -18,7 +18,8 @@ use deletion::{
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use psc_adapter::{
-    AdapterError, Capabilities, Change, DeletionRecord, StorageAdapter, StoredFile, WriteGuard,
+    AdapterError, Capabilities, Change as StorageChange, DeletionRecord, StorageAdapter,
+    StoredFile, WriteGuard,
 };
 use psc_state::{
     BaseEntry, ConflictCopy, IndexEntry, PathChange, Progress, StateError, SyncSession,
@@ -397,7 +398,7 @@ async fn reconcile(
         }
         let revision = cycle
             .remote
-            .apply(Change::Move {
+            .apply(StorageChange::Move {
                 to,
                 expected: &base.revision,
                 record: DeletionRecord {
@@ -588,7 +589,11 @@ async fn upload(
             .as_deref()
             .map_or(WriteGuard::Missing, WriteGuard::Match);
         cycle.check()?;
-        match cycle.remote.apply(Change::put(path, bytes, guard)).await {
+        match cycle
+            .remote
+            .apply(StorageChange::put(path, bytes, guard))
+            .await
+        {
             Ok(applied) => {
                 let revision = applied.revision()?;
                 cycle.report.uploaded += 1;

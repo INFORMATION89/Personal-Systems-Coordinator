@@ -506,7 +506,7 @@ impl MemoryAdapter {
             .files
             .remove(from)
             .ok_or(AdapterError::PreconditionFailed)?;
-        file.revision = revision.clone();
+        file.revision.clone_from(&revision);
         self.files.insert(to.into(), file);
         if !self.tombstones.contains(&record) {
             self.tombstones.push(record);

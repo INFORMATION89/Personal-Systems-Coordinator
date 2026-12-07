@@ -285,7 +285,7 @@ A Cargo workspace:
 | Content hash from provider | Computed locally | No (ETag only) | `sha256Checksum` matched the A5 fixture when present; otherwise download and hash | Git blob hash, computed locally to compare |
 | Batch commit | n/a | No | No | Yes: one commit per cycle |
 
-All guarded storage mutations go through `StorageAdapter::apply(Change)`. Each route declares one supported strategy: create-only, journaled, atomic, or batched. A GitHub mutation remains provisional until the guarded batch commits. Folder staging and publication are separate removal phases through the same entry point. The coordinator keeps the durable deletion journal, verifies the staged bytes, and retires the journal only after publication. Inspection of staged bytes is a read operation.
+All guarded storage mutations go through `StorageAdapter::apply(Change)`. Each route declares one of four strategies. Create-only and journaled routes use folder safeguards. Atomic and batched routes can publish file changes and deletion records together. A GitHub mutation remains provisional until the guarded batch commits. Folder staging and publication are separate removal phases through the same entry point. The coordinator keeps the durable deletion journal, verifies the staged bytes, and retires the journal only after publication. Inspection of staged bytes is a read operation.
 
 ## 7. Providers and sign-in
 
