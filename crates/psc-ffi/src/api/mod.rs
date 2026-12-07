@@ -668,15 +668,7 @@ impl Psc {
         }
         let local = canonical_dir(&self.config.local_folder, "local_folder")?;
         let data = active.state_path.parent().ok_or(PscError::StorageError)?;
-        let mut paths = vec![local.as_path(), data];
-        if let Location::Folder(root) = &active.location {
-            if local.starts_with(root) || root.starts_with(&local) || data.starts_with(root) {
-                return Err(PscError::invalid("workspace_folder").into());
-            }
-            paths.push(root);
-        } else {
-            self.online_services()?;
-        }
+        let paths = self.cycle_paths(&active.location, &local, data)?;
         let lease = Lease::acquire(self.coordinator()?, &paths)?;
         run.check()?;
         let mut local = Local {
@@ -725,6 +717,25 @@ impl Psc {
             }
         }
         Ok(())
+    }
+
+    /// The folders one cycle must hold. A folder route must not overlap local data.
+    fn cycle_paths<'a>(
+        &self,
+        location: &'a Location,
+        local: &'a Path,
+        data: &'a Path,
+    ) -> Result<Vec<&'a Path>, PscError> {
+        let mut paths = vec![local, data];
+        if let Location::Folder(root) = location {
+            if local.starts_with(root) || root.starts_with(local) || data.starts_with(root) {
+                return Err(PscError::invalid("workspace_folder"));
+            }
+            paths.push(root);
+        } else {
+            self.online_services()?;
+        }
+        Ok(paths)
     }
 
     fn saved_credential(

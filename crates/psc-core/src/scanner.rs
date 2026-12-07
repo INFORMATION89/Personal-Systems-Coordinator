@@ -142,16 +142,8 @@ pub fn scan_local(
         let stat = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
         let kind = FileType::from_raw_mode(stat.st_mode);
         if kind.is_dir() {
-            let child = openat(
-                parent,
-                name,
-                DIRECTORY_FLAGS | OFlags::NOFOLLOW,
-                Mode::empty(),
-            )?;
-            directories.push(Directory {
-                path,
-                entries: Dir::new(child)?,
-            });
+            let entries = open_child(parent, name)?;
+            directories.push(Directory { path, entries });
         } else if !kind.is_file() {
             excluded.insert(path);
             result.skipped_entries += 1;
@@ -159,33 +151,59 @@ pub fn scan_local(
             excluded.insert(path.clone());
             result.unsupported.push(path);
         } else {
-            let observed = index_file(parent, name, stat, previous.get(&path))?;
-            if let Some(prior) = previous.get(&path) {
-                if prior.content_hash != observed.content_hash {
-                    result.modified.push(path.clone());
-                }
-            } else {
-                result.added.push(path.clone());
-            }
-            result.index.insert(path, observed);
+            let prior = previous.get(&path);
+            let observed = index_file(parent, name, stat, prior)?;
+            record_file(&mut result, path, prior, observed);
         }
     }
 
-    for path in previous
-        .keys()
-        .filter(|path| !result.index.contains_key(*path))
-    {
-        if policy.accepts(path) && !is_excluded(path, &excluded) {
-            result.missing.push(path.clone());
-        } else {
-            result.deferred.push(path.clone());
-        }
-    }
+    classify_absent(&mut result, previous, &policy, &excluded);
     result.added.sort_unstable();
     result.modified.sort_unstable();
     result.unsupported.sort_unstable();
     result.renames = rename_candidates(&result.added, &result.missing, &result.index, previous);
     Ok(result)
+}
+
+fn open_child(parent: impl std::os::fd::AsFd, name: &str) -> Result<Dir, ScanError> {
+    let flags = DIRECTORY_FLAGS | OFlags::NOFOLLOW;
+    let child = openat(parent, name, flags, Mode::empty())?;
+    Ok(Dir::new(child)?)
+}
+
+fn record_file(
+    result: &mut ScanResult,
+    path: String,
+    prior: Option<&IndexEntry>,
+    observed: IndexEntry,
+) {
+    if let Some(prior) = prior {
+        if prior.content_hash != observed.content_hash {
+            result.modified.push(path.clone());
+        }
+    } else {
+        result.added.push(path.clone());
+    }
+    result.index.insert(path, observed);
+}
+
+/// Separate previously indexed paths that disappeared from those merely excluded now.
+fn classify_absent(
+    result: &mut ScanResult,
+    previous: &BTreeMap<String, IndexEntry>,
+    policy: &ScanPolicy<'_>,
+    excluded: &BTreeSet<String>,
+) {
+    for path in previous
+        .keys()
+        .filter(|path| !result.index.contains_key(*path))
+    {
+        if policy.accepts(path) && !is_excluded(path, excluded) {
+            result.missing.push(path.clone());
+        } else {
+            result.deferred.push(path.clone());
+        }
+    }
 }
 
 struct Directory {

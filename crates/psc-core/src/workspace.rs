@@ -342,42 +342,14 @@ impl Catalog {
         for (path, bytes, kind) in recognized {
             match kind {
                 RecordKind::Workspace => {
-                    let workspace: WorkspaceMetadata = decode(path, bytes)?;
-                    if !valid_uuid(&workspace.workspace_id)
-                        || !valid_app_id(&workspace.created_by_app)
-                        || !valid_timestamp(&workspace.created_at)
-                    {
-                        return Err(corrupt(path));
-                    }
-                    catalog.workspace = Some(workspace);
+                    catalog.workspace = Some(workspace_record(path, bytes)?);
                 }
                 RecordKind::App(app_id) => {
-                    let app: AppRegistryEntry = decode(path, bytes)?;
-                    if app.app_id != app_id
-                        || app.display_name.is_empty()
-                        || !valid_folder(&app.folder, settings)
-                        || app.published.iter().any(|file| {
-                            file.path.is_empty()
-                                || file.readers.iter().any(|reader| !valid_app_id(reader))
-                                || file.readers.iter().collect::<BTreeSet<_>>().len()
-                                    != file.readers.len()
-                        })
-                    {
-                        return Err(corrupt(path));
-                    }
+                    let app = app_record(path, bytes, app_id, settings)?;
                     catalog.apps.insert(app_id.into(), app);
                 }
                 RecordKind::Device { id: device_id, .. } => {
-                    let device: DeviceStatus = decode(path, bytes)?;
-                    if device.device_id != device_id.0
-                        || device.label.is_empty()
-                        || device.platform.is_empty()
-                        || device.app_version.is_empty()
-                        || device.psc_version.is_empty()
-                        || !valid_timestamp(&device.last_sync_at)
-                    {
-                        return Err(corrupt(path));
-                    }
+                    let device = device_record(path, bytes, device_id)?;
                     catalog.devices.insert(path.clone(), device);
                 }
             }
@@ -395,6 +367,56 @@ impl Catalog {
         }
         Err(corrupt(&workspace_path(settings)))
     }
+}
+
+fn workspace_record(path: &str, bytes: &[u8]) -> Result<WorkspaceMetadata, SyncError> {
+    let workspace: WorkspaceMetadata = decode(path, bytes)?;
+    if !valid_uuid(&workspace.workspace_id)
+        || !valid_app_id(&workspace.created_by_app)
+        || !valid_timestamp(&workspace.created_at)
+    {
+        return Err(corrupt(path));
+    }
+    Ok(workspace)
+}
+
+fn app_record(
+    path: &str,
+    bytes: &[u8],
+    app_id: &str,
+    settings: &Settings,
+) -> Result<AppRegistryEntry, SyncError> {
+    let app: AppRegistryEntry = decode(path, bytes)?;
+    if app.app_id != app_id
+        || app.display_name.is_empty()
+        || !valid_folder(&app.folder, settings)
+        || app.published.iter().any(|file| {
+            file.path.is_empty()
+                || file.readers.iter().any(|reader| !valid_app_id(reader))
+                || file.readers.iter().collect::<BTreeSet<_>>().len() != file.readers.len()
+        })
+    {
+        return Err(corrupt(path));
+    }
+    Ok(app)
+}
+
+fn device_record(
+    path: &str,
+    bytes: &[u8],
+    device_id: DeviceId<'_>,
+) -> Result<DeviceStatus, SyncError> {
+    let device: DeviceStatus = decode(path, bytes)?;
+    if device.device_id != device_id.0
+        || device.label.is_empty()
+        || device.platform.is_empty()
+        || device.app_version.is_empty()
+        || device.psc_version.is_empty()
+        || !valid_timestamp(&device.last_sync_at)
+    {
+        return Err(corrupt(path));
+    }
+    Ok(device)
 }
 
 enum RecordKind<'a> {

@@ -167,58 +167,8 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
         let mut retries = self.settings.max_retries;
         let copy_revision = loop {
             self.check()?;
-            let existing = self.local.read(&entry.copy_path)?;
-            if existing
-                .as_ref()
-                .is_some_and(|bytes| content_hash(bytes) != entry.content_hash)
-            {
-                self.choose_another_name(entry)?;
+            let Some(revision) = self.share_copy(entry, bytes, &mut retries).await? else {
                 continue;
-            }
-            let has_staged_local_copy = self.batch.is_some() && existing.is_some();
-            let revision = match self.remote.get(&entry.copy_path).await? {
-                Some(existing) if content_hash(&existing.bytes) == entry.content_hash => {
-                    existing.revision
-                }
-                Some(remote) => {
-                    if has_staged_local_copy {
-                        self.restore_occupied_copy(entry, remote).await?;
-                    }
-                    self.choose_another_name(entry)?;
-                    continue;
-                }
-                None => {
-                    self.check()?;
-                    let change = Change::put(&entry.copy_path, bytes.to_vec(), WriteGuard::Missing);
-                    match self.remote.apply(change).await.and_then(Applied::revision) {
-                        Ok(revision) => {
-                            self.report.uploaded += 1;
-                            revision
-                        }
-                        Err(AdapterError::PreconditionFailed) => {
-                            match self.remote.get(&entry.copy_path).await? {
-                                Some(existing)
-                                    if content_hash(&existing.bytes) == entry.content_hash =>
-                                {
-                                    existing.revision
-                                }
-                                Some(remote) => {
-                                    if has_staged_local_copy {
-                                        self.restore_occupied_copy(entry, remote).await?;
-                                    }
-                                    self.choose_another_name(entry)?;
-                                    continue;
-                                }
-                                None if retries > 0 => {
-                                    retries -= 1;
-                                    continue;
-                                }
-                                None => return Err(AdapterError::PreconditionFailed.into()),
-                            }
-                        }
-                        Err(error) => return Err(error.into()),
-                    }
-                }
             };
             match self.write_local_copy(entry, bytes)? {
                 CopyState::Present => break revision,
@@ -227,26 +177,8 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             }
         };
 
-        // The outgoing version is now available locally and remotely. Re-read the
-        // original so a later workspace edit is not replaced by a stale download.
-        let original = match self.remote.get(&entry.path).await? {
-            Some(remote) => {
-                let file = ObservedRemote::from(remote);
-                if file.entry.content_hash == entry.content_hash {
-                    None
-                } else {
-                    let current = self.local.read(&entry.path)?;
-                    let hash = current.as_deref().map(content_hash);
-                    if hash.as_deref() == Some(file.entry.content_hash.as_str()) {
-                        None
-                    } else {
-                        self.download(&entry.path, Some(&entry.content_hash), file)
-                            .await?
-                    }
-                }
-            }
-            None => None,
-        };
+        // The outgoing version is now available locally and remotely.
+        let original = self.refresh_original(entry).await?;
         if let Some(batch) = &mut self.batch {
             entry.copy_revision = Some(copy_revision);
             batch.outgoing_conflicts.push(entry.clone());
@@ -255,6 +187,76 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                 .finish_conflict_copy(entry, Some(&copy_revision))?;
         }
         Ok(original)
+    }
+
+    /// Make the outgoing bytes available remotely under the reserved name.
+    /// `None` means try again, possibly under a new name.
+    async fn share_copy(
+        &mut self,
+        entry: &mut ConflictCopy,
+        bytes: &[u8],
+        retries: &mut u32,
+    ) -> Result<Option<String>, SyncError> {
+        let existing = self.local.read(&entry.copy_path)?;
+        if existing
+            .as_ref()
+            .is_some_and(|bytes| content_hash(bytes) != entry.content_hash)
+        {
+            self.choose_another_name(entry)?;
+            return Ok(None);
+        }
+        let has_staged_local_copy = self.batch.is_some() && existing.is_some();
+        let occupant = if let Some(occupant) = self.remote.get(&entry.copy_path).await? {
+            occupant
+        } else {
+            self.check()?;
+            let change = Change::put(&entry.copy_path, bytes.to_vec(), WriteGuard::Missing);
+            match self.remote.apply(change).await.and_then(Applied::revision) {
+                Ok(revision) => {
+                    self.report.uploaded += 1;
+                    return Ok(Some(revision));
+                }
+                Err(AdapterError::PreconditionFailed) => {}
+                Err(error) => return Err(error.into()),
+            }
+            match self.remote.get(&entry.copy_path).await? {
+                Some(occupant) => occupant,
+                None if *retries > 0 => {
+                    *retries -= 1;
+                    return Ok(None);
+                }
+                None => return Err(AdapterError::PreconditionFailed.into()),
+            }
+        };
+        if content_hash(&occupant.bytes) == entry.content_hash {
+            return Ok(Some(occupant.revision));
+        }
+        if has_staged_local_copy {
+            self.restore_occupied_copy(entry, occupant).await?;
+        }
+        self.choose_another_name(entry)?;
+        Ok(None)
+    }
+
+    /// Re-read the original so a later workspace edit is not replaced by a stale download.
+    async fn refresh_original(
+        &mut self,
+        entry: &ConflictCopy,
+    ) -> Result<Option<(IndexEntry, BaseEntry)>, SyncError> {
+        let Some(remote) = self.remote.get(&entry.path).await? else {
+            return Ok(None);
+        };
+        let file = ObservedRemote::from(remote);
+        if file.entry.content_hash == entry.content_hash {
+            return Ok(None);
+        }
+        let current = self.local.read(&entry.path)?;
+        let hash = current.as_deref().map(content_hash);
+        if hash.as_deref() == Some(file.entry.content_hash.as_str()) {
+            return Ok(None);
+        }
+        self.download(&entry.path, Some(&entry.content_hash), file)
+            .await
     }
 
     async fn restore_occupied_copy(
