@@ -84,10 +84,12 @@ offline devices, keep local editing available and defer sync.
 | Result | Host response |
 | --- | --- |
 | A conflict is reported | Use `listConflicts` to show the original and retained copy. A pending copy is still staged. Show both current versions before applying a choice under the same file coordination as an ordinary edit. Save the chosen content before removing its copy. |
-| `confirmation_required` | Show the proposed removal count and total files. Call `confirmPendingDeletions` only after explicit user approval for the presented batch, then run sync again. |
-| `auth_expired`, `credential_storage` | Offer sign-in again for expired authorization. For secure-store failure, help the user restore OS credential-store access. |
+| `confirmation_required` | Show the proposed removal count and total files. Keep the error's `batchId`. After explicit user approval of what you showed, call `confirmPendingDeletions(batchId)`, then run sync again. If another sync proposed a different batch in the meantime, the call fails with `stale_deletion_batch`; show the new batch and ask again. |
+| `stale_deletion_batch` | The batch the user approved was replaced by a later sync, so nothing was approved. Run sync, and if `confirmation_required` returns, present that batch to the user. |
+| `auth_expired`, `credential_storage` | Offer sign-in again for expired authorization. When a GitHub refresh token is saved, PSC renews the access token itself: during `beginConnect`, before a sync when the token has expired or is about to, and once after GitHub rejects it while connecting or syncing. It saves the new pair through your credential store before using it, so `loadGithubCredential` must return what `saveGithubCredential` last stored, also across app processes. If another process renewed first, PSC uses the pair that process saved. A sync that cannot renew fails with `auth_expired`; one that cannot reach GitHub fails with `offline` and leaves the saved credential unchanged. Renewing early is optional: while the saved token is still valid, a failed early renewal does not fail the sync. For secure-store failure, help the user restore OS credential-store access. |
 | `guard_unavailable`, `sync_in_progress` | Obtain coordinated access or wait for the running sync. Keep the files and private state intact. |
 | `update_required`, `route_mismatch`, `wrong_scope` | Prompt for an app update, the existing route, or the matching workspace and state directory, respectively. |
+| A file you did not change vanished from the workspace without a deletion record | PSC keeps your copy and lists it in `unavailableFiles`; a file you did edit is uploaded again. Tell the user the shared copy disappeared. |
 | Incomplete listing, unavailable files or pending deletions | Surface the affected operation and keep the recoverable state. Retry through the same route after the cause is resolved. |
 
 Use the typed variants and structured fields at the host boundary for

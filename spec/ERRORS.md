@@ -24,7 +24,8 @@
 
 | Code | Structured fields | Retryable | When it occurs | Host app action |
 |---|---|---|---|---|
-| `confirmation_required` | `pending_deletions: u64`, `total_files: u64` | After user confirmation | Mass-deletion guard triggered (`> 25%` or `> 50` files would be deleted, `ARCHITECTURE.md` §5.4). | Ask the user to confirm; call `confirm_pending_deletions()` if approved. |
+| `confirmation_required` | `pending_deletions: u64`, `total_files: u64`, `batch_id: string` | After user confirmation | Mass-deletion guard triggered (`> 25%` or `> 50` files would be deleted, `ARCHITECTURE.md` §5.4). | Ask the user to confirm; call `confirm_pending_deletions(batch_id)` if approved. |
+| `stale_deletion_batch` | — | After a new sync | `confirm_pending_deletions` named a batch that a later sync replaced (or none is waiting). Nothing was approved. | Run sync again and present the new `confirmation_required` batch. |
 | `update_required` | `found_format: u32`, `supported_format: u32` | No (app update needed) | `workspace.json`, app registry, or device file has `min_reader_format > supported_format_version` (§5.4). | Stop syncing that workspace and prompt the user to update the app. |
 | `route_mismatch` | `expected_route: string`, `requested_route: string` | No | Workspace is already bound to a different route in `psc-state` (§5.6). | Refuse combining routes; offer to disconnect first or use the bound route. |
 | `folder_name_conflict` | `folder: string`, `owner_app_id: string` | No | App tried to register a `folder` name already claimed by another app in `PSC/apps/` (§3 rule 4). | Fix app configuration or choose a different folder name. |

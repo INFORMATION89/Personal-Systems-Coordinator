@@ -215,6 +215,11 @@ impl<'a> Plan<'a> {
                 },
             )?,
             Change::Conflict(entry) => self.conflicts.push((path, entry)),
+            // An unchanged copy whose remote vanished without a deletion record is
+            // kept, and reported so the host can tell the user.
+            Change::Deferred if local_entry.is_some() => {
+                cycle.report.unavailable_files.push(path.into());
+            }
             Change::Deferred => {}
         }
         Ok(())
