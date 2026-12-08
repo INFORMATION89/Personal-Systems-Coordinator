@@ -1,0 +1,2 @@
+# Reviewed notice files are verified by checksum, so keep their bytes as committed.
+release/notices/** -text

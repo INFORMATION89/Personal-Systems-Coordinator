@@ -1,0 +1,3 @@
+[bindings.csharp]
+namespace = "PSC"
+access_modifier = "public"

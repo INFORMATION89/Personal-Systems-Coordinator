@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- WinUI 3 apps target net8.0-windows10.0.x and can consume this. -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- The generated binding reads Rust buffers through pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Deterministic>true</Deterministic>
+    <PackageId>PersonalSystemsCoordinator</PackageId>
+    <Description>Private alpha of the Personal Systems Coordinator host binding for Windows.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <!-- build-package.ps1 sets the version; this file is not packed from the repository. -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="runtimes\**\psc_ffi.dll" Pack="true" PackagePath="runtimes" />
+    <None Include="LICENSE;NOTICE;THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" />
+    <None Include="third-party\**" Pack="true" PackagePath="third-party" />
+  </ItemGroup>
+
+</Project>
