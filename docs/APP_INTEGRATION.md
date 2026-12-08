@@ -100,11 +100,17 @@ PSC refuses symbolic links, junctions and other reparse points inside the app an
 workspace folders, replaces files atomically and keeps removed files in private
 staging until the removal is settled. Known limitations of this alpha:
 
-- **Renaming a file by changing only its letter case does not sync.** The shared
-  folder and other devices keep the old name, and later edits to the renamed file
-  stay on the device that renamed it. The sync report shows no error. Nothing is
-  deleted. Until this is fixed, apps should not offer case-only renames.
-  Two files whose names differ only by case cannot both exist in a Windows folder.
+- **Changing only the letter case of a file name syncs** (`note.md` to
+  `Note.md`). Two files whose names differ only by case cannot both exist in a
+  Windows folder, so a second spelling arriving from another platform is saved
+  as a conflict copy.
+- **A case-only rename on one device while another edits the same note** is
+  reported as a conflict on the editing device. It keeps its edit under the old
+  spelling and gets the other version as a conflict copy; the edit does not
+  reach other devices. PSC has no call yet to mark such a conflict resolved, so
+  those two names stay unsynced on that device. To share the edit, the person
+  saves it under a different name. Other files keep syncing.
+- **Changing only the letter case of a folder name does not sync.**
 - **A shared name that Windows cannot hold stops the sync.** Names such as
   `a?b.md` or `con.md`, created on another platform, fail the sync with
   `permission_denied` until the file is renamed there. Apps that sync to Windows
