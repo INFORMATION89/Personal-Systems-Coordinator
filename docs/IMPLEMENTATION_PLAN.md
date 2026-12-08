@@ -1,6 +1,6 @@
 # PSC Implementation Plan: Start to First Release
 
-**Status:** Design Freeze approved 2026-11-30; delivery revised by owner 2026-12-07. Integrate the baseline, then private alpha and real Commonplace Windows/Android integration, private beta and stable release.
+**Status:** Design Freeze approved 2026-11-30; delivery revised by owner 2026-12-07 (first release on Windows and Android; macOS later). Integrate the baseline, then private alpha and real Commonplace Windows/Android integration, private beta and stable release.
 **Prepared with:** Claude Code, tier O (planning only; no code). Owner review pending.
 **Design:** [Architecture and design decisions](ARCHITECTURE.md). This plan builds exactly that design.
 
@@ -60,9 +60,9 @@ A1–A5 are throwaway experiments that settle decisions. They are not product co
 
 ## 3. Phase B — Build
 
-**First release (owner decision, 2026-11-28): GitHub and local-folder routes, on macOS and Android.** WebDAV (B15), Google Drive (B16) and broad Windows distribution remain planned for 1.1. The minimum Windows B21 SDK/host and package for Commonplace alpha are brought forward; existing macOS and Android release acceptance remains required. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
+**First release (owner decision, 2026-12-07): GitHub and local-folder routes, on Windows and Android.** WebDAV (B15) and Google Drive (B16) remain planned for 1.1. macOS is deferred to a later release: its finished work stays, its CI package keeps building, and its device acceptance is not a gate for this release. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
 
-Each step lists what it depends on and when it is done. Per the owner's decisions: **desktop #1 = macOS (Swift)**, **phone = Android (Kotlin)**, **desktop #2 = Windows (C#)**. GitHub is the first online route (D5).
+Each step lists what it depends on and when it is done. Per the owner's decisions: **desktop #1 = Windows (C#)**, **phone = Android (Kotlin)**, **desktop #2 = macOS (Swift), later**. GitHub is the first online route (D5).
 
 ### B.1 Foundation
 
@@ -114,18 +114,18 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | **B19** | macOS binding and package (Swift package with an XCFramework), Keychain credential store, `ASWebAuthenticationSession` hand-off, a minimal SwiftUI sample app | B18 | The sample app syncs through every route on macOS |
 | **B20** | Android binding and package (AAR with `cargo-ndk`, Keystore-backed credentials, Custom Tabs hand-off, WorkManager example), and a sample app; emulator tests in CI | B18 | The sample syncs on the emulator; the owner confirms on a real phone |
 | **B21-alpha** | Minimal Windows SDK (C# binding per A2, secure credential storage, native host coordination, pinned package and basic sample); bring forward only the scope needed for real GitHub alpha | Integrated baseline, A2 evidence | Actual Windows build and test; safe local save, connection/restart, opt-in GitHub and two-device consumer validation; no unsupported capability advertised |
-| **B21** | Broader Windows distribution and remaining host/package support | After alpha, planned 1.1 unless separately approved | Full Windows release evidence and owner approval |
+| **B21** | Windows distribution and remaining host/package support | After alpha, part of the first release | Full Windows release evidence and owner approval |
 | **B22** | Integration guide for app developers (setup, routes, status, conflicts, errors, what the host must provide), and version and compatibility policy | B19 | Guide reviewed against the API |
 
-**Checkpoint 3 (owner):** Android phone ↔ Mac sync with the sample apps through GitHub.
+**Checkpoint 3 (owner):** Android phone ↔ Windows PC sync with the sample apps through GitHub. The Android phone ↔ Mac check is deferred with macOS.
 
 ### B.6 Commonplace and release
 
 | Step | What | Depends | Done when |
 |---|---|---|---|
-| **Alpha** | Build matched private prerelease SDKs and smoke-test disposable data; macOS/Android baseline plus minimal Windows | Reviewed integration baseline; B21-alpha for Windows | Versioned artifacts, checksums, native smoke tests and recorded limitations; private distribution needs owner approval |
+| **Alpha** | Build matched private prerelease SDKs and smoke-test disposable data; Windows and Android; the macOS package keeps building | Reviewed integration baseline; B21-alpha for Windows | Versioned artifacts, checksums, native smoke tests and recorded limitations; private distribution needs owner approval |
 | **Consumer** | Minimal real Commonplace in its own repo: native Windows note list/editor, Android companion, local Markdown, manual opt-in GitHub sync and conflict choices | Pinned private alpha | PC and phone create/edit/rename/delete, preserve both offline edits, recover after restart, converge without redundant transfers and retain files on disconnect |
-| **B23** | Commonplace-shaped acceptance test: sample workspace with notes, images and layout JSON; two devices edit offline and converge without silently losing a note | B20, Consumer | Existing Mac/Android native acceptance plus real Windows/Android consumer evidence |
+| **B23** | Commonplace-shaped acceptance test: sample workspace with notes, images and layout JSON; two devices edit offline and converge without silently losing a note | B20, Consumer | Real Windows/Android consumer evidence; Mac acceptance deferred to the macOS release |
 | **Beta** | Private validation of pinned candidate in Commonplace | B23; live auth and preliminary safety checks | Real device evidence, no unresolved known data-loss risk; publication needs approval |
 | **B24** | Soak and crash tests (the process killed at random points), scale tests (large folders, many images), migration test from format 1 | B23 | No data loss across runs; limits documented |
 | **R2** | **Opus security and privacy review:** sign-in flows, token handling, logging, file safety, dependency licenses | Opus | Findings fixed (Sonnet) or accepted (owner) |

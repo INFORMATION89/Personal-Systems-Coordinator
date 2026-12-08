@@ -2,7 +2,7 @@
 
 A provider-neutral foundation for optional data synchronization and interoperability across a family of personal applications.
 
-**Status: integrate reviewed baseline; private alpha and first real Windows/Android Commonplace consumer before stable PSC 1.0.**
+**Status: integrate reviewed baseline; private alpha and first real Windows/Android Commonplace consumer before stable PSC 1.0. The first release targets Windows and Android; macOS follows later.**
 
 Licensed under the [Apache License 2.0](LICENSE); third-party code credits are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). PSC is open source so that anyone can see exactly how their data is handled.
 
@@ -48,12 +48,12 @@ The [Phase A experiments](docs/IMPLEMENTATION_PLAN.md#2-phase-a--decide-no-produ
 
 ## Current status
 
-Owner-approved 2026-12-07 delivery: [baseline/private alpha #85](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/85) → [Windows/Android Commonplace #86](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/86) → [private beta/stable acceptance #87](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/87). Bring forward minimal Windows SDK and native host for alpha; retain macOS/Android support. Broader Windows distribution, new providers and stable publication remain separately gated. [Commonplace companion plan](https://github.com/INFORMATION89/Commonplace/pull/7).
+Owner-approved 2026-12-07 delivery: [baseline/private alpha #85](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/85) → [Windows/Android Commonplace #86](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/86) → [private beta/stable acceptance #87](https://github.com/INFORMATION89/Personal-Systems-Coordinator/issues/87). Bring forward minimal Windows SDK and native host for alpha; keep the macOS package building. New providers and stable publication remain separately gated. [Commonplace companion plan](https://github.com/INFORMATION89/Commonplace/pull/7).
 
 - The owner approved Design Freeze on 2026-11-30 after the design review and its sync safeguards merged.
 - Commonplace is the lead client and drives the first research and development; Solstice follows.
 - Sync covers one person's own devices only, and the synced content is simple files: Markdown, images and JSON.
-- Decided: Rust; macOS and Android SDKs already targeted; Windows/Android first real consumer alpha; GitHub and local-folder routes in the first stable release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
+- Decided: Rust; first release on Windows and Android, macOS later (its SDK already builds); Windows/Android first real consumer alpha; GitHub and local-folder routes in the first stable release; plain files; Apache-2.0. See [Decisions](docs/DECISIONS.md) and [Architecture](docs/ARCHITECTURE.md).
 - Verified in stand-alone experiments: [Rust host bindings](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/10), [Nextcloud behavior](https://github.com/INFORMATION89/Personal-Systems-Coordinator/pull/8), [GitHub sync and uploads](prototypes/a4-github/README.md), and [Google Drive access](prototypes/a5-drive/README.md).
 - The Rust synchronization engine, local-folder and GitHub adapters, public UniFFI bindings, macOS Swift package and Android AAR are implemented. All 58 [offline scenarios](fixtures/README.md) pass against in-memory storage and device-local SQLite state; GitHub replay covers 49 applicable shared scenarios with the other nine classified. Local recovery and scale evidence is recorded in [B24](docs/B24_RECOVERY_TESTS.md).
 - The [pre-release simplification](docs/SIMPLIFICATION_REVIEW_2026-12-06.md) is closed: the reviewed S0–S6 work is integrated, and no further refactoring is planned before Commonplace integration.
