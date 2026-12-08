@@ -8,6 +8,17 @@ on:
       - 'release/**'
       - 'crates/**'
       - 'Cargo.lock'
+      - 'ci/retry_downloads.sh'
+  # Pull requests can only read caches saved on their own branch or on main.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/b20-android-package.yml'
+      - 'bindings/android/**'
+      - 'release/**'
+      - 'crates/**'
+      - 'Cargo.lock'
+      - 'ci/retry_downloads.sh'
   workflow_dispatch:
 
 permissions:
@@ -31,14 +42,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: b20-gradle-${{ runner.os }}-${{ hashFiles('bindings/android/**/*.gradle.kts', 'release/android-sbom.init.gradle') }}
+          restore-keys: b20-gradle-${{ runner.os }}-
       - name: Install Android toolchain and pinned Gradle
         shell: bash
         run: |
           rustup target add aarch64-linux-android x86_64-linux-android
           cargo install --version 4.1.2 --locked cargo-ndk
           android_tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$android_tools/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0' \
-            "ndk;$NDK_VERSION" emulator "$EMULATOR_IMAGE"
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          install_sdk() {
+            "$android_tools/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0' \
+              "ndk;$NDK_VERSION" emulator "$EMULATOR_IMAGE" &&
+              grep -Eq "^Pkg\.Revision *= *${NDK_VERSION//./\\.}\s*$" "$ndk/source.properties"
+          }
+          # This step only downloads, so one more attempt cannot hide a code failure.
+          if ! install_sdk; then
+            echo "::warning::Android SDK download failed; trying once more."
+            rm -rf "${ANDROID_HOME:?}/ndk/${NDK_VERSION:?}"  # partial download
+            sleep 60
+            install_sdk
+          fi
           printf '%s\n' "$android_tools" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/gradle.zip" \
@@ -50,7 +78,7 @@ jobs:
         shell: bash
         run: |
           bindings/android/build-native.sh "$RUNNER_TEMP/psc-native"
-          gradle -p bindings/android --no-daemon -PpscNativeDir="$RUNNER_TEMP/psc-native" \
+          ci/retry_downloads.sh gradle -p bindings/android --no-daemon -PpscNativeDir="$RUNNER_TEMP/psc-native" \
             :library:assembleRelease :sample:assembleDebug :sample:assembleDebugAndroidTest
           aar=bindings/android/library/build/outputs/aar/library-release.aar
           unzip -Z1 "$aar" > "$RUNNER_TEMP/aar-files"
@@ -88,7 +116,7 @@ jobs:
           done
           test "$boot_completed" = 1
           adb -s "$serial" shell input keyevent 82
-          gradle -p bindings/android --no-daemon -PpscNativeDir="$RUNNER_TEMP/psc-native" \
+          ci/retry_downloads.sh gradle -p bindings/android --no-daemon -PpscNativeDir="$RUNNER_TEMP/psc-native" \
             :sample:connectedDebugAndroidTest
       - name: Attach the verified AAR
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -103,7 +131,7 @@ jobs:
           cargo fetch --locked
           release/rust-sbom.sh HEAD "$RUNNER_TEMP/psc-sboms" android
           version="$(python3 -c 'import tomllib; print(tomllib.loads(open("Cargo.toml").read())["workspace"]["package"]["version"])')"
-          gradle -p bindings/android --no-daemon -PpscNativeDir="$RUNNER_TEMP/psc-native" \
+          ci/retry_downloads.sh gradle -p bindings/android --no-daemon -PpscNativeDir="$RUNNER_TEMP/psc-native" \
             -PpscReleaseVersion="$version" --init-script "$PWD/release/android-sbom.init.gradle" \
             :library:cyclonedxDirectBom :sample:cyclonedxDirectBom
           python3 release/stage-review.py android bindings/android \
