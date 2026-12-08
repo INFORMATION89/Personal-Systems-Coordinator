@@ -93,6 +93,12 @@ pub(super) enum Removal<'a> {
 }
 
 impl Removal<'_> {
+    pub(super) fn path(&self) -> &str {
+        match self {
+            Self::Outgoing { path, .. } | Self::Incoming { path, .. } => path,
+        }
+    }
+
     fn add_to_fingerprint(&self, hasher: &mut Sha256) {
         let fields = match self {
             Self::Outgoing { path, current } => [

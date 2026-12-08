@@ -20,6 +20,8 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "uniffi_meta@0.29.4" },
     { allow = ["MPL-2.0"], crate = "uniffi_pipeline@0.29.4" },
     { allow = ["MPL-2.0"], crate = "uniffi_udl@0.29.4" },
+    # Windows-only dependency of cap-std. Owner approved for this crate on 2026-12-07.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "winx@0.36.5" },
 ]
 
 [bans]

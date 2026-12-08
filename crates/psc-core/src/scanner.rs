@@ -2,21 +2,34 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
+#[cfg(unix)]
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
+#[cfg(unix)]
+use std::io::Read;
 use std::path::Path;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use psc_state::IndexEntry;
+#[cfg(unix)]
 use rustix::fd::{AsFd, BorrowedFd};
+#[cfg(unix)]
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, open, openat, statat};
+#[cfg(unix)]
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 
 use crate::config::{SHA256_ALGORITHM, Settings};
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{index_local_path, scan_local};
+
 const HASH_READ_BUFFER_BYTES: usize = 8192;
+#[cfg(unix)]
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
+#[cfg(unix)]
 const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC);
@@ -54,6 +67,7 @@ impl From<io::Error> for ScanError {
     }
 }
 
+#[cfg(unix)]
 impl From<Errno> for ScanError {
     fn from(error: Errno) -> Self {
         io::Error::from(error).into()
@@ -97,6 +111,7 @@ pub struct ScanResult {
 ///
 /// The scan neither writes files nor advances the persisted index. An I/O
 /// failure produces no partial result. Symlinks inside the root are skipped.
+#[cfg(unix)]
 pub fn scan_local(
     root: &Path,
     previous: &BTreeMap<String, IndexEntry>,
@@ -165,6 +180,7 @@ pub fn scan_local(
     Ok(result)
 }
 
+#[cfg(unix)]
 fn open_child(parent: impl std::os::fd::AsFd, name: &str) -> Result<Dir, ScanError> {
     let flags = DIRECTORY_FLAGS | OFlags::NOFOLLOW;
     let child = openat(parent, name, flags, Mode::empty())?;
@@ -206,12 +222,14 @@ fn classify_absent(
     }
 }
 
+#[cfg(unix)]
 struct Directory {
     path: String,
     entries: Dir,
 }
 
 /// Read the index entry of one eligible app-relative file without following symlinks.
+#[cfg(unix)]
 pub fn index_local_path(
     root: &Path,
     path: &str,
@@ -296,6 +314,7 @@ pub(crate) fn is_excluded(path: &str, excluded: &BTreeSet<String>) -> bool {
             .any(|(index, _)| excluded.contains(&path[..index]))
 }
 
+#[cfg(unix)]
 #[derive(PartialEq, Eq)]
 struct FileStamp {
     size: u64,
@@ -304,6 +323,7 @@ struct FileStamp {
     inode: u64,
 }
 
+#[cfg(unix)]
 impl FileStamp {
     fn from_stat(stat: Stat) -> Result<Self, ScanError> {
         if !FileType::from_raw_mode(stat.st_mode).is_file() {
@@ -323,6 +343,7 @@ impl FileStamp {
     }
 }
 
+#[cfg(unix)]
 fn index_file(
     parent: BorrowedFd<'_>,
     name: &str,

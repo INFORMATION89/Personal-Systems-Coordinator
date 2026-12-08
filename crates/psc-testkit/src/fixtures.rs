@@ -158,12 +158,12 @@ impl From<&FixtureFault> for FaultRule {
 }
 
 impl Scenario {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn has_fault_on(&self, action: Action) -> bool {
         self.faults.iter().any(|rule| rule.on_action == action)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn local_install_faults(&self) -> Vec<FaultRule> {
         self.faults
             .iter()
@@ -184,7 +184,7 @@ impl Scenario {
     }
 
     /// Decode initial device data for an engine replay.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn devices(&self) -> serde_json::Result<BTreeMap<String, crate::model::InitialDevice>> {
         self.initial_state
             .devices

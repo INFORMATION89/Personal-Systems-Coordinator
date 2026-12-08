@@ -90,7 +90,16 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                 Ok(Some((installed, file.entry)))
             }
             Ok(_) => Err(SyncError::ContentMismatch),
-            Err(SyncError::LocalChanged) => {
+            // Windows also refuses a new file whose name differs from an existing one
+            // only in capitalisation.
+            Err(error)
+                if matches!(error, SyncError::LocalChanged)
+                    || (cfg!(windows)
+                        && matches!(
+                            error,
+                            SyncError::Adapter(AdapterError::PreconditionFailed)
+                        )) =>
+            {
                 let mut conflict = self.stage(path, &bytes, hash, false)?;
                 self.install_copy(&mut conflict, &bytes).await?;
                 Ok(None)

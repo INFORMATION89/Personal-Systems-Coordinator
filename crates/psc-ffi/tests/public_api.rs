@@ -1,6 +1,6 @@
 //! Verify the Rust entry points that back the generated host bindings.
 
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+#![cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 
 use std::collections::HashMap;
 use std::fs;

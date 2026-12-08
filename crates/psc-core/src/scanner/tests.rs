@@ -208,3 +208,51 @@ proptest! {
         }
     }
 }
+
+/// Create a directory junction (no elevation needed); skip the check if `mklink` is unavailable.
+#[cfg(windows)]
+fn junction(link: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
+    let status = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("mklink /J failed"))
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_skips_junctions_and_symlinks_without_marking_their_prior_contents_missing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let external = tempdir()?;
+    fs::write(external.path().join("outside.md"), b"outside")?;
+    junction(&root.path().join("junction"), external.path())?;
+    let mut previous = BTreeMap::from([("junction/old.md".into(), entry("prior"))]);
+    let mut skipped = 1;
+    // File symlinks need Developer Mode or elevation; check them when allowed.
+    if std::os::windows::fs::symlink_file(
+        external.path().join("outside.md"),
+        root.path().join("link.md"),
+    )
+    .is_ok()
+    {
+        previous.insert("link.md".into(), entry("prior"));
+        skipped += 1;
+    }
+    let result = scan_local(root.path(), &previous, &Settings::default())?;
+    assert!(result.index.is_empty(), "{:?}", result.index);
+    assert!(result.missing.is_empty());
+    assert_eq!(result.skipped_entries, skipped);
+    assert!(result.deferred.contains(&"junction/old.md".to_owned()));
+    // The reparse point is also refused when addressed directly.
+    assert!(index_local_path(root.path(), "junction/outside.md", &Settings::default()).is_err());
+    Ok(())
+}

@@ -1,12 +1,16 @@
 //! Verify folder guards and recovery using isolated, real directories.
 
-#![cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#![cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "windows"
+))]
 #![forbid(unsafe_code)]
 
 use std::fs;
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::symlink;
 use std::pin::pin;
 use std::sync::{Arc, Barrier, Mutex};
 use std::task::{Context, Poll, Waker};
@@ -53,6 +57,29 @@ impl FolderPlatform for IsolatedWriters {
 
     fn online_only(&self, path: &str) -> bool {
         self.placeholder == Some(path)
+    }
+}
+
+/// Link a directory that must never be followed: a symlink on Unix, a junction on Windows.
+#[cfg(unix)]
+fn link_directory(target: &std::path::Path, link: &std::path::Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn link_directory(target: &std::path::Path, link: &std::path::Path) -> io::Result<()> {
+    let status = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(link.to_string_lossy().replace('/', "\\"))
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("mklink /J failed"))
     }
 }
 
@@ -175,7 +202,7 @@ fn a_replaced_revision_and_linked_folder_are_never_overwritten() -> io::Result<(
 
     fs::write(outside.path().join("keep.md"), b"outside")?;
     checked(access.coordinated(|| {
-        symlink(outside.path(), workspace.path().join("Commonplace/link"))
+        link_directory(outside.path(), &workspace.path().join("Commonplace/link"))
             .map_err(|_| AdapterError::Storage)
     }))?;
     let listed = checked(ready(folder.list())?)?;

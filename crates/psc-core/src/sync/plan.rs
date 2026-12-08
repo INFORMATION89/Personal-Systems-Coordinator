@@ -67,6 +67,9 @@ pub(super) async fn apply(
         plan.path(cycle, &observation, path).await?;
     }
     cycle.check()?;
+    if cfg!(windows) {
+        plan.hold_taken_names(&observation.revisions);
+    }
     require_approval(cycle, &plan.removals, total_files)?;
     plan.execute(cycle, moves, sources).await
 }
@@ -291,13 +294,56 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    /// Do not upload a second capitalisation of a name the workspace keeps: a Windows
+    /// device could not hold both. The file stays local until the names agree.
+    fn hold_taken_names(&mut self, revisions: &BTreeMap<&str, &str>) {
+        let removed: BTreeSet<_> = self.removals.iter().map(Removal::path).collect();
+        let kept: BTreeSet<_> = revisions
+            .keys()
+            .filter(|path| !removed.contains(**path))
+            .map(|path| folded(path))
+            .collect();
+        self.uploads.retain(|pending| {
+            revisions.contains_key(pending.path) || !kept.contains(&folded(pending.path))
+        });
+    }
+
+    /// On Windows, split off the removals that free a name this cycle writes under
+    /// another capitalisation. Elsewhere nothing is split off.
+    fn removals_freeing_names(&mut self) -> Vec<Removal<'a>> {
+        if !cfg!(windows) {
+            return Vec::new();
+        }
+        let written: BTreeSet<_> = self
+            .downloads
+            .iter()
+            .map(|(path, ..)| folded(path))
+            .chain(self.uploads.iter().map(|pending| folded(pending.path)))
+            .collect();
+        let (first, last) = std::mem::take(&mut self.removals)
+            .into_iter()
+            .partition(|removal| written.contains(&folded(removal.path())));
+        self.removals = last;
+        first
+    }
+
     /// Apply in a fixed order: downloads, conflicts, uploads, moves, then removals.
+    /// A change of capitalisation first removes the old spelling.
     async fn execute(
         mut self,
         cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
         moves: Vec<Move<'a>>,
         sources: &Sources<'_>,
     ) -> Result<Progress, SyncError> {
+        let first = self.removals_freeing_names();
+        apply_removals(
+            cycle,
+            &mut self.progress,
+            first,
+            &sources.previous.device_id,
+            sources.now,
+        )
+        .await?;
         for (path, expected, file) in self.downloads {
             if let Some((local, remote)) = cycle.download(path, expected, file).await? {
                 record(&mut self.progress, path, &local, remote);
@@ -324,6 +370,11 @@ impl<'a> Plan<'a> {
         .await?;
         Ok(self.progress)
     }
+}
+
+/// The name as Windows compares it.
+fn folded(path: &str) -> String {
+    path.to_lowercase()
 }
 
 async fn apply_move(

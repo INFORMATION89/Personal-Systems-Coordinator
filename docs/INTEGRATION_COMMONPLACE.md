@@ -23,7 +23,7 @@ Solstice needs to sync a few small preference files. Commonplace needs much more
 - **Frequent edits on two or more devices.** Edits made offline on the phone and the PC must both survive; on conflict, keep both versions. Overwriting by wall-clock timestamp is forbidden.
 - **Images and attachments** linked by relative paths.
 - **Deletion and mass-deletion protection.** Tombstones, recoverable versions and conflict copies.
-- **Native host languages.** The planned native UIs are SwiftUI (macOS, later iOS), WinUI 3 (Windows) and Jetpack Compose (Android). Linux is open and its sync is conditional. Any PSC core must therefore bind cleanly to Swift, C#/.NET and Kotlin/JVM, which is why Kotlin appeared in earlier drafts. It is one binding target, not a chosen PSC implementation language.
+- **Native host languages.** The planned native UIs are WinUI 3 (Windows) and Jetpack Compose (Android) first, then SwiftUI (macOS, later iOS). Linux is open and its sync is conditional. Any PSC core must therefore bind cleanly to Swift, C#/.NET and Kotlin/JVM, which is why Kotlin appeared in earlier drafts. It is one binding target, not a chosen PSC implementation language.
 
 ## Candidate data categories (from Commonplace's documents)
 
