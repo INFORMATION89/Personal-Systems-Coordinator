@@ -17,6 +17,12 @@ folder and a private GitHub repository.
   Declare the companion dependencies in the Android package README when
   consuming the AAR directly. The sample includes Keystore, a Custom Tabs
   hand-off and a WorkManager folder sync.
+- **Windows (private alpha).** Build the NuGet package using the
+  [Windows instructions](../bindings/windows/README.md). It holds the C# API,
+  a Credential Manager credential store, a single-process file coordinator and
+  native libraries for x64 and arm64. The
+  [C# sample](../bindings/windows/sample/Program.cs) connects a folder, syncs and
+  reads status.
 
 Keep the generated bindings and native libraries from the same build. The
 [Swift sample](../bindings/macos/Sources/PSCSample/PSCSample.swift) shows the
@@ -109,6 +115,12 @@ staging until the removal is settled. Known limitations of this alpha:
   `a?b.md` or `con.md`, created on another platform, fail the sync with
   `permission_denied` until the file is renamed there. Apps that sync to Windows
   should refuse these names on every platform.
+
+PSC's guarantees above do not stop other writers. The packaged
+`ManagedFileCoordinator` holds back only code in your app that goes through it,
+in one process. Your app must run as a single instance and keep other programs
+out of the registered folders. See
+[file coordination and credentials](../bindings/windows/README.md#file-coordination).
 
 ## Version and compatibility
 

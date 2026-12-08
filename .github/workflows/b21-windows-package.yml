@@ -1,0 +1,51 @@
+name: B21 Windows package
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/b21-windows-package.yml'
+      - 'bindings/windows/**'
+      - 'crates/**'
+      - 'Cargo.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: b21-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Windows workspace, NuGet package and C# sample
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup target add aarch64-pc-windows-msvc
+      - name: Test the Rust workspace on Windows
+        run: cargo test --locked --workspace --all-features
+      - name: Build the x64 and arm64 package
+        run: bindings\windows\build-package.ps1 -OutputDirectory "$env:RUNNER_TEMP\psc-nuget"
+      - name: Sync two sample devices and check Credential Manager
+        run: dotnet run --project "$env:RUNNER_TEMP\psc-nuget\sample" -c Release -- --check-credential-store
+      - name: Check that an arm64 build receives the arm64 library
+        run: |
+          $out = "$env:RUNNER_TEMP\psc-arm64"
+          dotnet build "$env:RUNNER_TEMP\psc-nuget\sample" -c Release -r win-arm64 --no-self-contained -o $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bytes = [IO.File]::ReadAllBytes("$out\psc_ffi.dll")
+          $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 4)
+          if ($machine -ne 0xAA64) { throw "Expected an arm64 library, found machine type $machine." }
+      - name: Compile against WinUI 3
+        run: |
+          foreach ($runtime in 'win-x64', 'win-arm64') {
+              dotnet build "$env:RUNNER_TEMP\psc-nuget\winui-check" -c Release -r $runtime
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      # The repository is public, so the private-alpha package is not attached to the run.
