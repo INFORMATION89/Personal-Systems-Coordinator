@@ -27,7 +27,7 @@ use psc_core::sync::{
 };
 use psc_core::workspace::{AppProfile, open_workspace};
 use psc_folder::{FolderAdapter, FolderConfig, FolderPlatform};
-use psc_state::{DeletionStage, IndexEntry, PendingFileOperation, Scope, StateStore};
+use psc_state::{DeletionStage, IndexEntry, PendingFileOperation, Progress, Scope, StateStore};
 use time::{OffsetDateTime, SignedDuration, format_description::well_known::Rfc3339};
 
 const WORKSPACE: &str = "04e1d088-aa61-4f06-aa69-ff36909f2925";
@@ -85,6 +85,8 @@ fn checked<T, E: std::fmt::Debug>(result: Result<T, E>) -> io::Result<T> {
 }
 
 struct LocalFolder {
+    /// Fail once, just after the next file is moved into recovery.
+    stop_after_staging: bool,
     path: PathBuf,
     files: FolderAdapter<IsolatedWriters>,
     settings: Settings,
@@ -141,6 +143,9 @@ impl LocalFiles for LocalFolder {
             self.files
                 .apply(Change::stage_removal(path, &observed.revision, key)),
         )??;
+        if std::mem::take(&mut self.stop_after_staging) {
+            return Err(AdapterError::Interrupted.into());
+        }
         Ok(())
     }
 
@@ -167,6 +172,7 @@ impl Device {
         fs::create_dir_all(&path)?;
         Ok(Self {
             content: LocalFolder {
+                stop_after_staging: false,
                 files: checked(FolderAdapter::open(
                     root,
                     config(settings),
@@ -359,6 +365,270 @@ fn real_folders_create_update_and_recover_a_confirmed_deletion() -> io::Result<(
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].path, NOTE);
     Ok(())
+}
+
+const BYTES: &[u8] = b"keep me";
+
+fn at(seconds: i64) -> OffsetDateTime {
+    OffsetDateTime::UNIX_EPOCH + SignedDuration::seconds(seconds)
+}
+
+/// The Mac deleted the note, restored it unchanged and deleted it again. The
+/// phone received the first deletion and the restore, not yet the second.
+struct SecondDelete {
+    mac: Device,
+    phone: Device,
+    remote: FolderAdapter<IsolatedWriters>,
+    settings: Settings,
+    /// The name PSC 429f89fd gave the safety copy of the phone's first removal.
+    first_copy: String,
+    directories: [tempfile::TempDir; 3],
+}
+
+impl SecondDelete {
+    fn new() -> io::Result<Self> {
+        let directories = [
+            tempfile::tempdir()?,
+            tempfile::tempdir()?,
+            tempfile::tempdir()?,
+        ];
+        let settings = Settings {
+            mass_delete_percent_threshold: 100,
+            ..Settings::default()
+        };
+        let mut remote = checked(FolderAdapter::open(
+            directories[0].path(),
+            config(&settings),
+            IsolatedWriters::default(),
+        ))?;
+        checked(checked(immediate(open_workspace(
+            &mut remote,
+            &settings,
+            WORKSPACE,
+            APP_ID,
+            at(0),
+        )))?)?;
+        let mut mac = Device::new(directories[1].path(), MAC, "Mac", &settings)?;
+        let mut phone = Device::new(directories[2].path(), PHONE, "Phone", &settings)?;
+        let note = mac.content.path.join(NOTE);
+        fs::create_dir_all(mac.content.path.join("notes"))?;
+        fs::write(&note, BYTES)?;
+        mac.sync(&mut remote, &settings, at(0))?;
+        phone.sync(&mut remote, &settings, at(0))?;
+
+        fs::remove_file(&note)?;
+        mac.sync(&mut remote, &settings, at(10))?;
+        assert_eq!(phone.sync(&mut remote, &settings, at(10))?.deleted, 1);
+        let first = checked(checked(immediate(remote.tombstones()))?)?.remove(0);
+        let first_copy = content_hash(
+            format!(
+                "local\0{NOTE}\0{}\0{}\0{}",
+                first.content_hash, first.device_id, first.deleted_at
+            )
+            .as_bytes(),
+        );
+
+        fs::write(&note, BYTES)?;
+        mac.sync(&mut remote, &settings, at(20))?;
+        assert_eq!(phone.sync(&mut remote, &settings, at(20))?.downloaded, 1);
+
+        fs::remove_file(&note)?;
+        mac.sync(&mut remote, &settings, at(30))?;
+        Ok(Self {
+            mac,
+            phone,
+            remote,
+            settings,
+            first_copy,
+            directories,
+        })
+    }
+
+    fn phone_sync(&mut self, seconds: i64) -> io::Result<SyncReport> {
+        self.phone
+            .sync(&mut self.remote, &self.settings, at(seconds))
+    }
+
+    fn phone_has_note(&self) -> bool {
+        self.phone.content.path.join(NOTE).exists()
+    }
+
+    fn pending(&mut self) -> io::Result<BTreeMap<String, PendingFileOperation>> {
+        checked(
+            self.phone
+                .state
+                .try_sync()
+                .and_then(|session| session.pending_operations()),
+        )
+    }
+
+    fn copy(&mut self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        checked(self.phone.content.staged_removal(key))
+    }
+
+    /// Leave the phone as PSC 429f89fd did: the note and its base kept, nothing
+    /// journaled, and the last sync later than the second deletion.
+    fn stuck_since(&mut self, seconds: i64) -> io::Result<()> {
+        let checkpoint = checked(self.phone.state.snapshot())?.checkpoint;
+        let progress = Progress {
+            index: Vec::new(),
+            bases: Vec::new(),
+            checkpoint,
+            last_sync_at: Some(checked(at(seconds).format(&Rfc3339))?),
+        };
+        checked(
+            self.phone
+                .state
+                .try_sync()
+                .and_then(|mut session| session.commit_progress(&progress)),
+        )
+    }
+}
+
+#[test]
+fn a_second_delete_keeps_each_removal_in_its_own_copy() -> io::Result<()> {
+    let mut case = SecondDelete::new()?;
+    let first = case.first_copy.clone();
+    assert_eq!(case.copy(&first)?.as_deref(), Some(BYTES));
+    assert_eq!(case.phone_sync(40)?.deleted, 1);
+    assert!(!case.phone_has_note());
+    assert_eq!(case.copy(&first)?.as_deref(), Some(BYTES));
+    let removed = case.directories[2].path();
+    assert_eq!(files_under(removed, "removed")?, 2);
+    assert!(
+        case.mac
+            .content
+            .path
+            .join("notes")
+            .read_dir()?
+            .next()
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_second_delete_interrupted_after_staging_finishes_under_its_journaled_name() -> io::Result<()> {
+    let mut case = SecondDelete::new()?;
+    case.phone.content.stop_after_staging = true;
+    assert!(case.phone_sync(40).is_err());
+    assert!(!case.phone_has_note());
+    let pending = case.pending()?;
+    assert_eq!(pending.len(), 1);
+    assert!(!pending.contains_key(&case.first_copy));
+
+    case.phone.state = checked(StateStore::open(
+        &case.directories[2].path().join("device.sqlite"),
+        Scope {
+            workspace_id: WORKSPACE,
+            app_id: APP_ID,
+        },
+        PHONE,
+    ))?;
+    // A much later clock must not change which copy the removal looks for.
+    assert_eq!(case.phone_sync(500)?.deleted, 1);
+    assert!(case.pending()?.is_empty());
+    assert!(!case.phone_has_note());
+    assert_eq!(files_under(case.directories[2].path(), "removed")?, 2);
+    Ok(())
+}
+
+#[test]
+fn a_removal_never_reuses_a_copy_that_is_already_there() -> io::Result<()> {
+    let mut case = SecondDelete::new()?;
+    // Occupy the name the second removal would otherwise take.
+    let records = checked(checked(immediate(case.remote.tombstones()))?)?;
+    let second = records
+        .iter()
+        .max_by(|one, other| one.deleted_at.cmp(&other.deleted_at))
+        .ok_or_else(|| io::Error::other("expected a record"))?;
+    let taken = content_hash(
+        format!(
+            "local\0{NOTE}\0{}\0{}\0{}",
+            second.content_hash, second.device_id, second.deleted_at
+        )
+        .as_bytes(),
+    );
+    let note = case.phone.content.path.join(NOTE);
+    checked(
+        case.phone
+            .content
+            .stage_removal(NOTE, &content_hash(BYTES), &taken),
+    )?;
+    fs::write(&note, BYTES)?;
+    assert_eq!(case.phone_sync(40)?.deleted, 1);
+    assert!(!case.phone_has_note());
+    assert_eq!(case.copy(&taken)?.as_deref(), Some(BYTES));
+    Ok(())
+}
+
+#[test]
+fn a_device_stuck_by_429f89fd_removes_the_note_on_its_next_sync() -> io::Result<()> {
+    let mut case = SecondDelete::new()?;
+    case.stuck_since(30 + 3600)?;
+    assert_eq!(case.phone_sync(30 + 7200)?.deleted, 1);
+    assert!(!case.phone_has_note());
+    Ok(())
+}
+
+#[test]
+fn a_device_stuck_for_over_a_day_keeps_the_note_and_says_so() -> io::Result<()> {
+    let mut case = SecondDelete::new()?;
+    case.stuck_since(30 + 2 * 86_400)?;
+    let report = case.phone_sync(30 + 2 * 86_400 + 60)?;
+    assert_eq!(report.deleted, 0);
+    assert_eq!(report.unavailable_files, [NOTE]);
+    assert!(case.phone_has_note());
+    Ok(())
+}
+
+#[test]
+fn a_removal_journaled_by_429f89fd_is_finished_after_the_upgrade() -> io::Result<()> {
+    let mut case = SecondDelete::new()?;
+    // 429f89fd stopped here: journaled and moved, under a name in its own shape.
+    let key = content_hash(b"local\0old shape");
+    let operation = PendingFileOperation::Deletion {
+        path: NOTE.into(),
+        expected_revision: "0".into(),
+        content_hash: content_hash(BYTES),
+        staging_path: key.clone(),
+        deleted_at: checked(at(30).format(&Rfc3339))?,
+        publish_tombstone: false,
+        stage: DeletionStage::Planned,
+    };
+    checked(
+        case.phone
+            .state
+            .try_sync()
+            .and_then(|mut session| session.record_pending(&key, &operation)),
+    )?;
+    checked(
+        case.phone
+            .content
+            .stage_removal(NOTE, &content_hash(BYTES), &key),
+    )?;
+    assert_eq!(case.phone_sync(40)?.deleted, 1);
+    assert!(case.pending()?.is_empty());
+    assert!(!case.phone_has_note());
+    assert_eq!(case.copy(&key)?.as_deref(), Some(BYTES));
+    Ok(())
+}
+
+/// Count the files in every directory with this name below `root`.
+fn files_under(root: &Path, name: &str) -> io::Result<usize> {
+    let mut found = 0;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        if entry.file_name() == name {
+            found += fs::read_dir(entry.path())?.count();
+        } else {
+            found += files_under(&entry.path(), name)?;
+        }
+    }
+    Ok(found)
 }
 
 #[test]
