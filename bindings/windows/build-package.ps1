@@ -57,6 +57,13 @@ try {
     Invoke-Tool python -B release\windows_notices.py "$project\third-party" `
         @($Architectures | ForEach-Object { $targets[$_] })
 
+    # The compiled C# binding comes from the generator's templates (MPL-2.0, the same
+    # licence text as UniFFI).
+    $generatorNotice = (New-Item -ItemType Directory -Path "$project\third-party\uniffi-bindgen-cs").FullName
+    Copy-Item release\notices\rust\uniffi-0.29.4\LICENSE $generatorNotice
+    "https://github.com/NordSecurity/uniffi-bindgen-cs revision $generatorRevision (MPL-2.0)" |
+        Set-Content "$generatorNotice\SOURCE.txt" -Encoding utf8
+
     $library = "$scratch\build\$($targets[$Architectures[0]])\release\psc_ffi.dll"
     Invoke-Tool $Generator --library $library --config bindings\windows\uniffi.toml `
         --no-format --out-dir $project

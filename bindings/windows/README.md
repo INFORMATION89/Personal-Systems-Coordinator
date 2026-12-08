@@ -42,7 +42,8 @@ Get-FileHash C:\path\to\new\psc-nuget\*.nupkg -Algorithm SHA256
 
 The `.nupkg` carries `third-party/`: the licence files of every outside Rust
 crate that `psc-ffi` depends on for the built architectures, an `index.json`
-naming each crate, version and licence, and the Rust standard library's notices.
+naming each crate, version and licence, the Rust standard library's notices, and
+the licence of the C# binding generator.
 The build fails if a crate has no notice file, or if the package gains a NuGet
 dependency (it has none today). The build needs Python 3.11 or newer.
 
