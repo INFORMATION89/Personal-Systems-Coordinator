@@ -23,6 +23,10 @@ const CONFLICT_SCHEMA: &str = include_str!("../migrations/002_conflict_copies.sq
 const DELETION_SCHEMA: &str = include_str!("../migrations/003_deletion_approval.sql");
 const SCHEMA: [&str; 3] = [INITIAL_SCHEMA, CONFLICT_SCHEMA, DELETION_SCHEMA];
 
+/// Milliseconds a connection waits for another connection's lock before reporting a storage
+/// error. Hosts override it through `Settings::state_busy_timeout_ms`.
+pub const DEFAULT_BUSY_TIMEOUT_MS: u64 = 5_000;
+
 /// Machine-readable state failures. Underlying storage details may contain private paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StateError {
@@ -43,6 +47,8 @@ pub enum StateError {
     PendingOperationChanged,
     /// A route still has recoverable work that must be completed before disconnecting.
     PendingRecovery,
+    /// The deletion batch the caller approved is no longer the one awaiting approval.
+    StaleDeletionBatch,
 }
 
 impl fmt::Display for StateError {
@@ -54,6 +60,7 @@ impl fmt::Display for StateError {
             Self::RouteMismatch { .. } => "route_mismatch",
             Self::PendingOperationChanged => "pending_operation_changed",
             Self::PendingRecovery => "pending_recovery",
+            Self::StaleDeletionBatch => "stale_deletion_batch",
         })
     }
 }
@@ -193,7 +200,18 @@ impl StateStore {
         Self::with_connection(path, connection)
     }
 
+    /// Wait up to `timeout` for another connection's lock on this database.
+    pub fn with_busy_timeout(self, timeout: Duration) -> Result<Self, StateError> {
+        self.connection.busy_timeout(timeout)?;
+        Ok(self)
+    }
+
     fn prepare_connection(connection: &mut Connection) -> Result<(), StateError> {
+        connection.busy_timeout(Duration::from_millis(DEFAULT_BUSY_TIMEOUT_MS))?;
+        // Write-ahead logging lets a host read status while a commit is in progress.
+        // Every commit still waits for a full sync to disk, so a committed checkpoint
+        // survives a crash exactly as it did with the rollback journal.
+        connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         Migrations::new(SCHEMA.into_iter().map(M::up).collect())
             .to_latest(connection)
@@ -390,12 +408,27 @@ impl SyncSession<'_> {
         Ok(approved)
     }
 
-    /// Confirm the most recently proposed exact deletion batch.
-    pub fn confirm_pending_deletions(&mut self) -> Result<(), StateError> {
-        self.state.connection.execute(
-            "UPDATE scope SET deletion_confirmed = 1 WHERE slot = 1 AND deletion_batch IS NOT NULL",
+    /// The identifier of the deletion batch currently awaiting approval, if any.
+    pub fn pending_deletion_batch(&mut self) -> Result<Option<String>, StateError> {
+        Ok(self.state.connection.query_row(
+            "SELECT deletion_batch FROM scope WHERE slot = 1",
             [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Approve the deletion batch with this identifier.
+    ///
+    /// Fails with [`StateError::StaleDeletionBatch`] when a later sync proposed a different
+    /// batch, so an approval can never cover removals the user was not shown.
+    pub fn confirm_pending_deletions(&mut self, batch_id: &str) -> Result<(), StateError> {
+        let changed = self.state.connection.execute(
+            "UPDATE scope SET deletion_confirmed = 1 WHERE slot = 1 AND deletion_batch = ?1",
+            [batch_id],
         )?;
+        if changed == 0 {
+            return Err(StateError::StaleDeletionBatch);
+        }
         Ok(())
     }
 

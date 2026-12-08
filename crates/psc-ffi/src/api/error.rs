@@ -17,7 +17,9 @@ pub enum PscError {
     ConfirmationRequired {
         pending_deletions: u64,
         total_files: u64,
+        batch_id: String,
     },
+    StaleDeletionBatch,
     UpdateRequired {
         found_format: u32,
         supported_format: u32,

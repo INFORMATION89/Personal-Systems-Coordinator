@@ -60,7 +60,7 @@ jobs:
             "$bindings/psc-smoke"
           fi
           if [[ "$RUNNER_OS" == Linux ]]; then
-            baseline=7ebd8977f684d1a5baf8d07c2b32978a8ae08938
+            baseline=791bd033ed7d3f941b1ad5b8c20687516eea19e6
             if ! git cat-file -e "$baseline^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=1 origin "$baseline"
             fi

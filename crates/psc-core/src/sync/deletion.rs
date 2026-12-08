@@ -30,6 +30,11 @@ impl DeletionHistory {
     ) -> Result<Self, SyncError> {
         let last_sync = last_sync_at.map(parse_timestamp).transpose()?;
         let retention = SignedDuration::days(i64::from(settings.tombstone_retention_days));
+        // A cycle stamps its deletions when it starts and publishes them later, and
+        // device clocks differ, so a record can look slightly older than our last sync.
+        let overlap = SignedDuration::seconds(
+            i64::try_from(settings.tombstone_overlap_seconds).unwrap_or(i64::MAX),
+        );
         let mut history = Self {
             active: Vec::new(),
             expired: Vec::new(),
@@ -39,7 +44,7 @@ impl DeletionHistory {
             let deleted_at = parse_timestamp(&record.deleted_at)?;
             if now - deleted_at > retention {
                 history.expired.push(record);
-            } else if last_sync.is_none_or(|last| deleted_at >= last) {
+            } else if last_sync.is_none_or(|last| last - deleted_at <= overlap) {
                 history.active.push(record);
             }
         }
@@ -138,15 +143,14 @@ pub(super) fn require_approval(
     for removal in removals {
         removal.add_to_fingerprint(&mut fingerprint);
     }
-    if cycle
-        .session
-        .deletion_batch_approved(&ContentHash::from_hasher(fingerprint).into_string())?
-    {
+    let batch_id = ContentHash::from_hasher(fingerprint).into_string();
+    if cycle.session.deletion_batch_approved(&batch_id)? {
         return Ok(());
     }
     Err(SyncError::Rejected(PscError::ConfirmationRequired {
         pending_deletions: pending as u64,
         total_files: total as u64,
+        batch_id,
     }))
 }
 
@@ -528,4 +532,41 @@ async fn publish_staged(
 pub(super) fn forget_path(progress: &mut Progress, path: &str) {
     progress.index.push(PathChange::Remove(path.into()));
     progress.bases.push(PathChange::Remove(path.into()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_stays_active_within_the_overlap_before_the_last_sync() -> Result<(), SyncError> {
+        let settings = Settings {
+            tombstone_overlap_seconds: 60,
+            ..Settings::default()
+        };
+        let base = BaseEntry {
+            content_hash: "sha256:base".into(),
+            revision: "r1".into(),
+        };
+        let now = parse_timestamp("2026-01-01T13:00:00Z")?;
+        for (deleted_at, active) in [
+            ("2026-01-01T11:59:00Z", true),
+            ("2026-01-01T11:58:59Z", false),
+        ] {
+            let record = DeletionRecord {
+                path: "a.md".into(),
+                content_hash: base.content_hash.clone(),
+                deleted_at: deleted_at.into(),
+                ..Default::default()
+            };
+            let history =
+                DeletionHistory::read(vec![record], Some("2026-01-01T12:00:00Z"), now, &settings)?;
+            assert_eq!(
+                history.matching("a.md", &base).is_some(),
+                active,
+                "{deleted_at}"
+            );
+        }
+        Ok(())
+    }
 }

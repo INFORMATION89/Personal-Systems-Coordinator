@@ -40,6 +40,13 @@
       "mac": {
         "local_files": {
           "notes/a.md": "base"
+        },
+        "last_report": {
+          "unavailable_files": [
+            "notes/a.md"
+          ],
+          "deleted": 0,
+          "uploaded": 0
         }
       }
     },
