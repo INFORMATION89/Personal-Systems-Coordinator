@@ -393,10 +393,16 @@ fn classify<'a>(
             expected: None,
             file,
         },
-        (Some(local), None, None) => Change::Upload {
-            local,
-            revision: None,
-        },
+        // Absent remotely: new here, or edited since it was last shared. Either way
+        // the local bytes exist nowhere else, so create them.
+        (Some(local), None, base)
+            if base.is_none_or(|base| local.content_hash != base.content_hash) =>
+        {
+            Change::Upload {
+                local,
+                revision: None,
+            }
+        }
         _ => Change::Deferred,
     }
 }

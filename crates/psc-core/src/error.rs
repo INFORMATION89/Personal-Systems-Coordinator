@@ -34,7 +34,11 @@ pub enum PscError {
         pending_deletions: u64,
         /// Number of files in the app.
         total_files: u64,
+        /// Identifier of this exact batch; pass it back to confirm the batch.
+        batch_id: String,
     },
+    /// The deletion batch being confirmed is no longer the one awaiting approval.
+    StaleDeletionBatch,
     /// The metadata requires a newer PSC reader.
     UpdateRequired {
         /// Minimum reader version required by the metadata.
@@ -118,6 +122,7 @@ impl fmt::Display for PscError {
             Self::PermissionDenied => "permission_denied",
             Self::ProviderError { .. } => "provider_error",
             Self::ConfirmationRequired { .. } => "confirmation_required",
+            Self::StaleDeletionBatch => "stale_deletion_batch",
             Self::UpdateRequired { .. } => "update_required",
             Self::RouteMismatch { .. } => "route_mismatch",
             Self::FolderNameConflict { .. } => "folder_name_conflict",

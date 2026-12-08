@@ -443,7 +443,10 @@ impl Device {
     fn confirm_pending_deletions(&mut self) -> io::Result<()> {
         self.store
             .try_sync()
-            .and_then(|mut session| session.confirm_pending_deletions())
+            .and_then(|mut session| {
+                let batch = session.pending_deletion_batch()?.unwrap_or_default();
+                session.confirm_pending_deletions(&batch)
+            })
             .map_err(io::Error::other)
     }
 }

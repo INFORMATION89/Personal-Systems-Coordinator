@@ -210,7 +210,12 @@ async fn assert_metadata_listing(psc: &Arc<Psc>) -> TestResult {
 fn assert_deletion_approval(fixture: &Fixture, psc: &Psc) -> TestResult {
     let mut state = StateStore::open_existing(&fixture.state())?;
     assert!(!state.try_sync()?.deletion_batch_approved("first")?);
-    psc.confirm_pending_deletions()?;
+    assert_eq!(
+        psc.confirm_pending_deletions("changed".into()),
+        Err(PscError::StaleDeletionBatch)
+    );
+    assert!(!state.try_sync()?.deletion_batch_approved("first")?);
+    psc.confirm_pending_deletions("first".into())?;
     assert!(state.try_sync()?.deletion_batch_approved("first")?);
     assert!(!state.try_sync()?.deletion_batch_approved("changed")?);
     Ok(())

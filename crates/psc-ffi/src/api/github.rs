@@ -15,7 +15,7 @@ const DEVICE_URL: &str = "https://github.com/login/device/code";
 const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 
 /// GitHub credentials the host must keep in platform-protected storage.
-#[derive(uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct GitHubCredential {
     /// The token used for GitHub API requests.
     pub access_token: String,
@@ -79,6 +79,7 @@ pub(super) fn credential_key(app: &str, device: &str) -> String {
     format!("psc/{app}/{device}/{ROUTE}")
 }
 
+#[derive(Clone)]
 pub(super) struct GitHubTarget {
     owner: String,
     repository: String,
@@ -118,27 +119,41 @@ impl GitHubTarget {
         })
     }
 
-    pub(super) fn repository(
-        self,
+    /// A repository client for this target, signed in with `credential`.
+    pub(super) fn link(
+        &self,
         credential: &GitHubCredential,
         settings: &Settings,
-    ) -> Result<GitHubRepository, PscError> {
-        GitHubRepository::new(
+    ) -> Result<GitHubLink, PscError> {
+        let repository = GitHubRepository::new(
             repository_config(
-                self.owner,
-                self.repository,
-                self.branch,
+                self.owner.clone(),
+                self.repository.clone(),
+                self.branch.clone(),
                 concat!("psc/", env!("CARGO_PKG_VERSION")).into(),
                 settings,
             ),
             &credential.access_token,
             http(settings)?,
         )
-        .map_err(repository_error)
+        .map_err(repository_error)?;
+        Ok(GitHubLink {
+            target: self.clone(),
+            access_token: credential.access_token.clone(),
+            repository,
+        })
     }
 }
 
+/// A signed-in repository client and what is needed to rebuild it with a newer token.
+pub(super) struct GitHubLink {
+    pub(super) target: GitHubTarget,
+    pub(super) access_token: String,
+    pub(super) repository: GitHubRepository,
+}
+
 pub(super) enum GitHubSignIn {
+    /// A usable credential that is already in the host store.
     Saved(GitHubCredential),
     Device {
         flow: Box<DeviceSignIn>,
@@ -147,16 +162,13 @@ pub(super) enum GitHubSignIn {
 }
 
 impl GitHubSignIn {
+    /// Use the saved credential, or start a device sign-in when there is none.
     pub(super) async fn begin(
-        lookup: CredentialLookup,
+        saved: Option<GitHubCredential>,
         config: &HostConfig,
     ) -> Result<(Self, ConnectStep), PscError> {
-        match lookup {
-            CredentialLookup::Available { credential } if credential.usable(SystemTime::now()) => {
-                return Ok((Self::Saved(credential), ConnectStep::Ready));
-            }
-            CredentialLookup::Unavailable => return Err(PscError::CredentialStorage),
-            CredentialLookup::Missing | CredentialLookup::Available { .. } => {}
+        if let Some(credential) = saved {
+            return Ok((Self::Saved(credential), ConnectStep::Ready));
         }
         let client_id = config
             .provider_client_ids
@@ -194,6 +206,23 @@ impl GitHubSignIn {
             }
         }
     }
+}
+
+/// Renew a credential against GitHub's token endpoint.
+pub(super) async fn refresh(
+    current: Credentials,
+    config: &HostConfig,
+) -> Result<Credentials, AuthError> {
+    let client_id = config
+        .provider_client_ids
+        .get(ROUTE)
+        .ok_or(AuthError::InvalidConfiguration)?;
+    let endpoint = Url::parse(TOKEN_URL).map_err(|_| AuthError::InvalidConfiguration)?;
+    let auth = AuthClient::new(
+        HttpClient::new(http_settings(&config.settings)).map_err(AuthError::Transport)?,
+        config.settings.max_file_size_bytes,
+    );
+    DeviceSignIn::refresh(client_id.clone(), endpoint, &current, &auth).await
 }
 
 pub(super) fn adapter<'a>(
@@ -257,7 +286,7 @@ fn http_error(error: HttpError) -> PscError {
     }
 }
 
-fn auth_error(error: AuthError) -> PscError {
+pub(super) fn auth_error(error: AuthError) -> PscError {
     match error {
         AuthError::Denied => PscError::PermissionDenied,
         AuthError::Expired => PscError::AuthExpired,

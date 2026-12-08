@@ -278,18 +278,100 @@ fn deletion_confirmation_survives_restart_and_is_bound_to_one_batch()
         let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
         let mut session = state.try_sync()?;
         assert!(!session.deletion_batch_approved("first batch")?);
-        session.confirm_pending_deletions()?;
+        assert_eq!(
+            session.pending_deletion_batch()?.as_deref(),
+            Some("first batch")
+        );
+        session.confirm_pending_deletions("first batch")?;
     }
     let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
     let mut session = state.try_sync()?;
     assert!(session.deletion_batch_approved("first batch")?);
     assert!(!session.deletion_batch_approved("different batch")?);
     assert!(!session.deletion_batch_approved("first batch")?);
-    session.confirm_pending_deletions()?;
+    session.confirm_pending_deletions("first batch")?;
     let mut progress = progress("r1", 1);
     progress.last_sync_at = Some("2026-01-01T12:00:00Z".into());
     session.commit_progress(&progress)?;
     assert!(!session.deletion_batch_approved("first batch")?);
+    Ok(())
+}
+
+#[test]
+fn confirming_a_replaced_deletion_batch_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let mut state = StateStore::open(&directory.path().join("state.sqlite"), scope(), DEVICE_ID)?;
+    let mut session = state.try_sync()?;
+    assert_eq!(
+        session.confirm_pending_deletions("anything"),
+        Err(StateError::StaleDeletionBatch),
+        "no batch is awaiting approval"
+    );
+    assert!(!session.deletion_batch_approved("batch A")?);
+    // A later sync proposed a different batch: the user only saw A.
+    assert!(!session.deletion_batch_approved("batch B")?);
+    assert_eq!(
+        session.confirm_pending_deletions("batch A"),
+        Err(StateError::StaleDeletionBatch)
+    );
+    assert!(!session.deletion_batch_approved("batch B")?);
+    session.confirm_pending_deletions("batch B")?;
+    assert!(session.deletion_batch_approved("batch B")?);
+    Ok(())
+}
+
+#[test]
+fn a_reader_holding_a_snapshot_does_not_block_a_commit() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    let mut state = StateStore::open(&path, scope(), DEVICE_ID)?
+        .with_busy_timeout(Duration::from_millis(50))?;
+    let journal_mode: String =
+        state
+            .connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    assert_eq!(journal_mode, "wal");
+    // A host status check that is still reading when the sync commits.
+    let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    reader.execute_batch("BEGIN")?;
+    reader.query_row("SELECT checkpoint FROM scope WHERE slot = 1", [], |row| {
+        row.get::<_, Option<String>>(0)
+    })?;
+    let mut sync = state.try_sync()?;
+    sync.commit_progress(&progress("r1", 1))?;
+    // The reader still sees its own snapshot; the commit is durable for new readers.
+    assert_eq!(
+        StateInspection::open(&path)?.status()?.route,
+        None,
+        "inspection works while committed"
+    );
+    assert_eq!(sync.snapshot()?.checkpoint.as_deref(), Some("r1"));
+    Ok(())
+}
+
+#[test]
+fn concurrent_opens_of_one_state_file_all_succeed() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    // Creation and migration happen once, in one place; later opens may overlap.
+    drop(StateStore::open(&path, scope(), DEVICE_ID)?);
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+                state.try_sync().map(|_| ()).or_else(|error| {
+                    // Another opener may hold the sync lock; opening itself must work.
+                    (error == StateError::SyncInProgress)
+                        .then_some(())
+                        .ok_or(error)
+                })
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().map_err(|_| "thread panicked")??;
+    }
     Ok(())
 }
 
@@ -454,5 +536,23 @@ fn inspection_reads_older_state_and_rejects_unknown_versions_without_migrating()
     assert_eq!(reader.status(), Err(StateError::Storage));
     assert_eq!(reader.conflicts(), Err(StateError::Storage));
     assert_eq!(std::fs::read(&path)?, previous);
+    Ok(())
+}
+
+#[test]
+fn inspection_reads_a_closed_database_that_has_no_wal_files()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.db");
+    drop(StateStore::open(&path, scope(), DEVICE_ID)?);
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.clone().into_os_string();
+        sidecar.push(suffix);
+        assert!(!Path::new(&sidecar).try_exists()?, "{suffix} remains");
+    }
+    let before = std::fs::read(&path)?;
+    let status = StateInspection::open(&path)?.status()?;
+    assert_eq!(status.last_sync_at, None);
+    assert_eq!(std::fs::read(&path)?, before);
     Ok(())
 }

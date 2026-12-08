@@ -616,7 +616,9 @@ impl Device {
                 fs::rename(fixture_path(&self.content, from_path)?, destination)?;
             }
             Operation::ConfirmPendingDeletions { .. } => {
-                self.state.try_sync()?.confirm_pending_deletions()?;
+                let mut session = self.state.try_sync()?;
+                let batch = session.pending_deletion_batch()?.unwrap_or_default();
+                session.confirm_pending_deletions(&batch)?;
             }
             Operation::ConnectRoute {
                 route,
@@ -938,7 +940,7 @@ async fn replays_shared_scenarios_through_the_github_adapter()
             injected += 1;
         }
     }
-    assert_eq!((ordinary, injected), (31, 18));
+    assert_eq!((ordinary, injected), (33, 18));
     // Every shared scenario the GitHub replay cannot run, with the reason and
     // where the behaviour is covered instead. A new fixture that is not listed
     // here fails the test, so exclusions cannot grow unnoticed.
