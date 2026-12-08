@@ -453,56 +453,176 @@ fn the_engine_defers_an_online_only_subtree_and_syncs_other_paths() -> io::Resul
     Ok(())
 }
 
+/// Two Windows devices sharing one folder, with enough other files that one rename
+/// is not a mass deletion.
 #[cfg(target_os = "windows")]
-fn names(directory: &Path) -> io::Result<Vec<String>> {
-    let mut names = fs::read_dir(directory)?
-        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
-        .collect::<io::Result<Vec<_>>>()?;
-    names.sort_unstable();
-    Ok(names)
+struct Pair {
+    workspace: tempfile::TempDir,
+    laptop: Device,
+    desktop: Device,
+    remote: FolderAdapter<IsolatedWriters>,
+    settings: Settings,
+    _local: [tempfile::TempDir; 2],
 }
 
-/// A known Windows limitation (docs/APP_INTEGRATION.md): a case-only rename stays on the
-/// device that made it. This records that neither side loses content in the meantime.
+#[cfg(target_os = "windows")]
+impl Pair {
+    fn new() -> io::Result<Self> {
+        let workspace = tempfile::tempdir()?;
+        let local = [tempfile::tempdir()?, tempfile::tempdir()?];
+        let settings = Settings::default();
+        let mut remote = checked(FolderAdapter::open(
+            workspace.path(),
+            config(&settings),
+            IsolatedWriters::default(),
+        ))?;
+        checked(checked(immediate(open_workspace(
+            &mut remote,
+            &settings,
+            WORKSPACE,
+            APP_ID,
+            OffsetDateTime::UNIX_EPOCH,
+        )))?)?;
+        let mut laptop = Device::new(local[0].path(), MAC, "Laptop", &settings)?;
+        let mut desktop = Device::new(local[1].path(), PHONE, "Desktop", &settings)?;
+        let notes = laptop.content.path.join("notes");
+        fs::create_dir_all(&notes)?;
+        for index in 0..30 {
+            fs::write(notes.join(format!("{index}.md")), index.to_string())?;
+        }
+        fs::write(notes.join("a.md"), b"first")?;
+        laptop.sync(&mut remote, &settings, OffsetDateTime::UNIX_EPOCH)?;
+        desktop.sync(&mut remote, &settings, OffsetDateTime::UNIX_EPOCH)?;
+        Ok(Self {
+            workspace,
+            laptop,
+            desktop,
+            remote,
+            settings,
+            _local: local,
+        })
+    }
+
+    fn sync(&mut self, laptop: bool, seconds: i64) -> io::Result<SyncReport> {
+        let device = if laptop {
+            &mut self.laptop
+        } else {
+            &mut self.desktop
+        };
+        let now = OffsetDateTime::UNIX_EPOCH + SignedDuration::seconds(seconds);
+        device.sync(&mut self.remote, &self.settings, now)
+    }
+
+    /// The spellings and contents of the `a` notes in one copy of the app folder.
+    fn notes(directory: &Path) -> io::Result<Vec<(String, String)>> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(directory.join("notes"))? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(['a', 'A']) {
+                found.push((name, fs::read_to_string(entry.path())?));
+            }
+        }
+        found.sort_unstable();
+        Ok(found)
+    }
+
+    fn everywhere(&self, name: &str, content: &str) -> io::Result<()> {
+        let expected = vec![(name.to_owned(), content.to_owned())];
+        for directory in [
+            &self.laptop.content.path,
+            &self.desktop.content.path,
+            &self.workspace.path().join(APP),
+        ] {
+            assert_eq!(Self::notes(directory)?, expected, "{}", directory.display());
+        }
+        Ok(())
+    }
+
+    fn rename(directory: &Path, from: &str, to: &str) -> io::Result<()> {
+        let notes = directory.join("notes");
+        fs::rename(notes.join(from), notes.join(to))
+    }
+
+    fn quiet(&mut self, seconds: i64) -> io::Result<()> {
+        for laptop in [true, false] {
+            let report = self.sync(laptop, seconds)?;
+            assert_eq!(
+                (report.uploaded, report.downloaded, report.deleted),
+                (0, 0, 0),
+                "{report:?}"
+            );
+        }
+        Ok(())
+    }
+}
+
 #[cfg(target_os = "windows")]
 #[test]
-fn a_case_only_rename_stays_local_and_loses_nothing() -> io::Result<()> {
-    let workspace = tempfile::tempdir()?;
-    let local = tempfile::tempdir()?;
-    let settings = Settings::default();
-    let now = OffsetDateTime::UNIX_EPOCH;
-    let mut remote = checked(FolderAdapter::open(
-        workspace.path(),
-        config(&settings),
-        IsolatedWriters::default(),
-    ))?;
-    checked(checked(immediate(open_workspace(
-        &mut remote,
-        &settings,
-        WORKSPACE,
-        APP_ID,
-        now,
-    )))?)?;
-    let mut device = Device::new(local.path(), MAC, "Laptop", &settings)?;
-    let notes = device.content.path.join("notes");
-    fs::create_dir_all(&notes)?;
-    // Enough other files that one missing name is not a mass deletion.
-    for index in 0..30 {
-        fs::write(notes.join(format!("{index}.md")), index.to_string())?;
+fn a_case_only_rename_reaches_the_other_device_and_back() -> io::Result<()> {
+    let mut pair = Pair::new()?;
+    Pair::rename(&pair.laptop.content.path, "a.md", "A.md")?;
+    pair.sync(true, 1)?;
+    pair.sync(false, 2)?;
+    pair.everywhere("A.md", "first")?;
+    pair.quiet(3)?;
+
+    Pair::rename(&pair.desktop.content.path, "A.md", "a.md")?;
+    pair.sync(false, 4)?;
+    pair.sync(true, 5)?;
+    pair.everywhere("a.md", "first")?;
+    pair.quiet(6)
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn a_case_only_rename_with_an_edit_reaches_the_other_device() -> io::Result<()> {
+    let mut pair = Pair::new()?;
+    Pair::rename(&pair.laptop.content.path, "a.md", "A.md")?;
+    fs::write(pair.laptop.content.path.join("notes/A.md"), b"second")?;
+    pair.sync(true, 1)?;
+    pair.sync(false, 2)?;
+    pair.everywhere("A.md", "second")?;
+    pair.quiet(3)
+}
+
+/// One device changes the capitals while the other edits the note: both versions survive.
+#[cfg(target_os = "windows")]
+#[test]
+fn a_case_only_rename_against_an_edit_keeps_both_versions() -> io::Result<()> {
+    let mut pair = Pair::new()?;
+    Pair::rename(&pair.laptop.content.path, "a.md", "A.md")?;
+    fs::write(
+        pair.desktop.content.path.join("notes/a.md"),
+        b"desktop edit",
+    )?;
+    pair.sync(true, 1)?;
+    for seconds in 2..6 {
+        pair.sync(false, seconds)?;
+        pair.sync(true, seconds)?;
     }
-    fs::write(notes.join("a.md"), b"first")?;
-    device.sync(&mut remote, &settings, now)?;
-    let shared = workspace.path().join(APP).join("notes");
+    let desktop = Pair::notes(&pair.desktop.content.path)?;
+    let laptop = Pair::notes(&pair.laptop.content.path)?;
+    assert!(desktop.iter().any(|(_, content)| content == "desktop edit"));
+    assert!(desktop.iter().any(|(_, content)| content == "first"));
+    assert!(laptop.iter().any(|(_, content)| content == "first"));
+    // The other version is kept once, not copied again on every sync.
+    assert!(desktop.len() <= 2, "{desktop:?}");
+    assert!(laptop.len() <= 2, "{laptop:?}");
 
-    fs::rename(notes.join("a.md"), notes.join("A.md"))?;
-    let renamed = device.sync(&mut remote, &settings, now)?;
-    fs::write(notes.join("A.md"), b"edited after the rename")?;
-    let edited = device.sync(&mut remote, &settings, now)?;
-    println!("{renamed:?}\n{edited:?}");
-
-    assert!(names(&shared)?.contains(&"a.md".into()));
-    assert_eq!(fs::read(shared.join("a.md"))?, b"first");
-    assert_eq!(fs::read(notes.join("A.md"))?, b"edited after the rename");
-    assert_eq!((renamed.deleted, edited.deleted), (0, 0));
+    // The unresolved conflict does not hold up other notes in either direction.
+    fs::write(
+        pair.desktop.content.path.join("notes/0.md"),
+        b"from desktop",
+    )?;
+    fs::write(pair.laptop.content.path.join("notes/1.md"), b"from laptop")?;
+    pair.sync(false, 6)?;
+    pair.sync(true, 7)?;
+    pair.sync(false, 8)?;
+    for device in [&pair.laptop, &pair.desktop] {
+        let notes = device.content.path.join("notes");
+        assert_eq!(fs::read(notes.join("0.md"))?, b"from desktop");
+        assert_eq!(fs::read(notes.join("1.md"))?, b"from laptop");
+    }
     Ok(())
 }

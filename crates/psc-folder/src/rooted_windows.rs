@@ -6,6 +6,8 @@
 //! the open handle's volume serial number, file index, size and write time.
 //!
 //! Differences from Unix, kept explicit rather than hidden:
+//! - Windows finds a file under any capitalisation. Reads and lookups report a file
+//!   only under the spelling on disk, so `a.md` and `A.md` stay distinct paths.
 //! - Create-only installs use a hard link (atomic, fails if the name exists),
 //!   then drop the scratch name. Volumes without hard links (FAT, exFAT) fail
 //!   closed with a storage error; nothing is ever overwritten.
@@ -19,7 +21,7 @@
 //!   final operation by path, so the last step is not fully descriptor-relative.
 
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
@@ -40,6 +42,7 @@ static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct Rooted {
     root: Dir,
+    path: PathBuf,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,6 +86,7 @@ impl Rooted {
     pub(crate) fn open(path: &Path) -> Result<Self, AdapterError> {
         Ok(Self {
             root: Dir::open_ambient_dir(path, ambient_authority()).map_err(io_error)?,
+            path: path.into(),
         })
     }
 
@@ -143,7 +147,17 @@ impl Rooted {
         let Some(parent) = self.open_directory(directory, DirectoryAccess::Existing)? else {
             return Ok(None);
         };
-        stat(&parent, name)
+        Ok(stat(&parent, name)?
+            .filter(|found| found.kind != Kind::File || self.spelled_as_on_disk(path)))
+    }
+
+    /// Whether the file at `path` is stored with this capitalisation. This only compares
+    /// names; every operation stays handle-relative. Unanswerable counts as a match.
+    fn spelled_as_on_disk(&self, path: &str) -> bool {
+        let full = path
+            .split('/')
+            .fold(self.path.clone(), |full, name| full.join(name));
+        std::fs::canonicalize(&full).map_or(true, |found| found.file_name() == full.file_name())
     }
 
     pub(crate) fn read(
@@ -158,6 +172,9 @@ impl Rooted {
         let Some(initial) = stat(&parent, name)? else {
             return Ok(None);
         };
+        if initial.kind == Kind::File && !self.spelled_as_on_disk(path) {
+            return Ok(None);
+        }
         regular_and_local(&initial)?;
         let size = initial.size;
         if size > max_bytes {
