@@ -324,7 +324,14 @@ impl LocalFiles for FixtureFolder<'_> {
         if let Some(cancel) = self.cancel_before_put.take() {
             cancel.cancel();
         }
-        match fs::read(self.content.join(path)) {
+        // Like the real device folder, find a file only under the spelling on disk.
+        let wanted = self.content.join(path);
+        if cfg!(windows)
+            && fs::canonicalize(&wanted).is_ok_and(|found| found.file_name() != wanted.file_name())
+        {
+            return Ok(None);
+        }
+        match fs::read(wanted) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(AdapterError::Storage.into()),
@@ -437,6 +444,117 @@ async fn engine_publishes_content_and_metadata_with_one_commit_and_then_advances
         publish_cycle(race).await?;
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn a_case_only_rename_travels_through_github_to_another_windows_device()
+-> Result<(), Box<dyn std::error::Error>> {
+    let scratch = tempfile::tempdir()?;
+    let repository = selected_with(10, 500_000)?;
+    let network = Recorded(Mutex::new(Replies::new(false, false)));
+    let mut sender = CaseDevice::new(scratch.path(), "sender", DEVICE)?;
+    let mut receiver = CaseDevice::new(
+        scratch.path(),
+        "receiver",
+        "0b4a52a6-7e0b-4c0e-9d3c-3a1f6f6d9c11",
+    )?;
+    // Enough other notes that one removal is not held for confirmation.
+    for index in 0..30 {
+        fs::write(
+            sender.content.join(format!("{index}.md")),
+            index.to_string(),
+        )?;
+    }
+    fs::write(sender.content.join(NOTE), b"first note")?;
+    sender.sync(&repository, &network).await?;
+    receiver.sync(&repository, &network).await?;
+
+    fs::rename(sender.content.join(NOTE), sender.content.join("Note.md"))?;
+    sender.sync(&repository, &network).await?;
+    receiver.sync(&repository, &network).await?;
+    sender.sync(&repository, &network).await?;
+
+    {
+        let replies = network
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("recorded state lock"))?;
+        assert!(replies.files.contains_key("Sample/Note.md"));
+        assert!(!replies.files.contains_key(PROVIDER_NOTE));
+    }
+    for device in [&sender, &receiver] {
+        let names: Vec<_> = fs::read_dir(&device.content)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<_>>()?;
+        assert!(names.iter().any(|name| name == "Note.md"), "{names:?}");
+        assert!(!names.iter().any(|name| name == NOTE), "{names:?}");
+        assert_eq!(names.len(), 31);
+        assert_eq!(fs::read(device.content.join("Note.md"))?, b"first note");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+struct CaseDevice {
+    content: std::path::PathBuf,
+    staging: std::path::PathBuf,
+    state: StateStore,
+}
+
+#[cfg(target_os = "windows")]
+impl CaseDevice {
+    fn new(root: &Path, name: &str, id: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let content = root.join(name);
+        fs::create_dir(&content)?;
+        let scope = Scope {
+            workspace_id: WORKSPACE,
+            app_id: "sample",
+        };
+        let mut state = StateStore::open(&root.join(format!("{name}.sqlite")), scope, id)?;
+        state.try_sync()?.bind_route("github")?;
+        Ok(Self {
+            content,
+            staging: root.join(format!("{name}-staging")),
+            state,
+        })
+    }
+
+    async fn sync(
+        &mut self,
+        repository: &Repository,
+        network: &Recorded,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut local = FixtureFolder {
+            content: &self.content,
+            staging: &self.staging,
+            cancel_before_put: None,
+            install_faults: &mut [],
+        };
+        let mut adapter = Batch::new(repository, network, config())?;
+        let cancel = CancellationToken::default();
+        let options = SyncOptions {
+            device: ConflictContext {
+                device_label: "Synthetic Windows",
+                now: OffsetDateTime::UNIX_EPOCH,
+            },
+            app: &SAMPLE_APP,
+            cancel: &cancel,
+            budget: None,
+        };
+        SyncStatus::default()
+            .sync_now(
+                &mut self.state,
+                &mut local,
+                &mut adapter,
+                &Settings::default(),
+                options,
+                |_| {},
+            )
+            .await
+            .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        Ok(())
+    }
 }
 
 /// What happens around the single ref update.
