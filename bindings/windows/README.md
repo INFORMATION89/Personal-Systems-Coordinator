@@ -7,7 +7,7 @@ Do not publish it.
 ## Build and check
 
 You need Windows, the workspace's pinned Rust toolchain with the MSVC build
-tools, the .NET 8 SDK, and Git. For arm64, also install the Visual Studio ARM64
+tools, the .NET 8 SDK, Python 3.11 or newer, and Git. For arm64, also install the Visual Studio ARM64
 C++ build tools.
 
 ```powershell
@@ -37,6 +37,14 @@ builds are not byte-identical, so a checksum identifies one built file.
 ```powershell
 Get-FileHash C:\path\to\new\psc-nuget\*.nupkg -Algorithm SHA256
 ```
+
+## Third-party notices
+
+The `.nupkg` carries `third-party/`: the licence files of every outside Rust
+crate that `psc-ffi` depends on for the built architectures, an `index.json`
+naming each crate, version and licence, and the Rust standard library's notices.
+The build fails if a crate has no notice file, or if the package gains a NuGet
+dependency (it has none today). The build needs Python 3.11 or newer.
 
 ## Use the package
 
@@ -81,6 +89,5 @@ without regard to letter case.
 ## Not verified
 
 A running WinUI 3 app, arm64 hardware, packaged (MSIX) apps, live GitHub sign-in
-from Windows and cloud-drive folders are untested. The package carries no
-third-party notices or software bill of materials for the Rust libraries inside
-`psc_ffi.dll`; add them before it leaves the owner's machines.
+from Windows and cloud-drive folders are untested. The package is unsigned and
+carries no software bill of materials.

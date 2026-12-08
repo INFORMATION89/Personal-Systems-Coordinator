@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/b21-windows-package.yml'
       - 'bindings/windows/**'
+      - 'release/**'
       - 'crates/**'
       - 'Cargo.lock'
   workflow_dispatch:

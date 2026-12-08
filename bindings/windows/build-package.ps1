@@ -39,7 +39,8 @@ try {
     }
 
     $project = (New-Item -ItemType Directory -Path "$scratch\PSC").FullName
-    Copy-Item bindings\windows\PSC\*.cs, bindings\windows\PSC\PSC.csproj, LICENSE, NOTICE $project
+    Copy-Item bindings\windows\PSC\*.cs, bindings\windows\PSC\PSC.csproj, LICENSE, NOTICE,
+        THIRD_PARTY_NOTICES.md $project
 
     # Link the C runtime statically so apps need no Visual C++ redistributable.
     $env:RUSTFLAGS = '-C target-feature=+crt-static'
@@ -50,6 +51,11 @@ try {
         $native = (New-Item -ItemType Directory -Path "$project\runtimes\win-$architecture\native").FullName
         Copy-Item "$scratch\build\$target\release\psc_ffi.dll" $native
     }
+
+    # Notices for the Rust crates and standard library linked into psc_ffi.dll.
+    Invoke-Tool cargo fetch --locked
+    Invoke-Tool python -B release\windows_notices.py "$project\third-party" `
+        @($Architectures | ForEach-Object { $targets[$_] })
 
     $library = "$scratch\build\$($targets[$Architectures[0]])\release\psc_ffi.dll"
     Invoke-Tool $Generator --library $library --config bindings\windows\uniffi.toml `
@@ -66,6 +72,19 @@ try {
     Invoke-Tool dotnet pack "$project\PSC.csproj" -c Release "-p:Version=$version" -o $output
 
     $package = Get-Item "$output\PersonalSystemsCoordinator.$version.nupkg"
+    # The notices cover Rust only, so stop if the package ever gains a NuGet dependency.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
+    try {
+        $entry = $archive.Entries | Where-Object { $_.FullName -like '*.nuspec' }
+        $reader = [IO.StreamReader]::new($entry.Open())
+        $nuspec = $reader.ReadToEnd()
+        $reader.Dispose()
+    }
+    finally { $archive.Dispose() }
+    if ($nuspec -match '<dependency\s') {
+        throw 'The package has NuGet dependencies; add their notices before shipping it.'
+    }
     $hash = (Get-FileHash $package -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$($package.FullName).sha256", "$hash  $($package.Name)`n")
 
