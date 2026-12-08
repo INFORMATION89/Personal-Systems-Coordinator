@@ -51,10 +51,13 @@ impl DeletionHistory {
         Ok(history)
     }
 
+    /// The newest active record for these bytes. A note restored unchanged and
+    /// deleted again leaves the earlier record behind.
     pub(super) fn matching(&self, path: &str, base: &BaseEntry) -> Option<&DeletionRecord> {
         self.active
             .iter()
-            .find(|record| record.path == path && record.content_hash == base.content_hash)
+            .filter(|record| record.path == path && record.content_hash == base.content_hash)
+            .max_by_key(|record| parse_timestamp(&record.deleted_at).ok())
     }
 
     pub(super) async fn forget_expired(
@@ -235,13 +238,19 @@ async fn remove_incoming(
     local: &IndexEntry,
     record: &DeletionRecord,
 ) -> Result<(), SyncError> {
-    let id = content_hash(
+    let mut id = content_hash(
         format!(
             "local\0{}\0{}\0{}\0{}",
             path, local.content_hash, record.device_id, record.deleted_at
         )
         .as_bytes(),
     );
+    // Each removal needs its own copy: one already here belongs to an earlier
+    // removal and would make this one look recreated. The name is journaled
+    // before the file moves, so recovery never derives it again.
+    while cycle.local.staged_removal(&id)?.is_some() {
+        id = content_hash(id.as_bytes());
+    }
     let operation = PendingFileOperation::Deletion {
         path: path.into(),
         expected_revision: local.modified_at_ns.to_string(),
@@ -537,6 +546,42 @@ pub(super) fn forget_path(progress: &mut Progress, path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_matching_record_is_used_whatever_the_order() -> Result<(), SyncError> {
+        let base = BaseEntry {
+            content_hash: "sha256:base".into(),
+            revision: "r1".into(),
+        };
+        let record = |deleted_at: &str| DeletionRecord {
+            path: "a.md".into(),
+            content_hash: base.content_hash.clone(),
+            deleted_at: deleted_at.into(),
+            ..Default::default()
+        };
+        // The last one is earlier than it looks: its offset is ahead of UTC.
+        let records = [
+            record("2026-01-01T12:00:00Z"),
+            record("2026-01-01T12:30:00.5Z"),
+            record("2026-01-01T13:00:00+01:00"),
+        ];
+        let now = parse_timestamp("2026-01-01T13:00:00Z")?;
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+            let history = DeletionHistory::read(
+                order.map(|index| records[index].clone()).to_vec(),
+                None,
+                now,
+                &Settings::default(),
+            )?;
+            assert_eq!(
+                history
+                    .matching("a.md", &base)
+                    .map(|found| &*found.deleted_at),
+                Some("2026-01-01T12:30:00.5Z")
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_record_stays_active_within_the_overlap_before_the_last_sync() -> Result<(), SyncError> {

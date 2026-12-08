@@ -90,3 +90,7 @@
 | Step | Task | Tier | Status | Waiting for | PR |
 |---|---|---|---|---|---|
 | B22 | App integration guide and compatibility policy | C | Done | The guide merged in #53. The proposed stable package policy needs owner approval before publication. | #53 |
+
+### Follow-ups
+
+- **An old tombstone outlives a restore.** Publishing a file again does not remove its earlier tombstone. If the restored file then leaves the shared copy without a new tombstone (removed by hand on GitHub, for example) within the overlap window of the old one, devices treat the old tombstone as confirmation and move their copy to recovery. No bytes are lost. Retiring matching tombstones when a file is published again would close this; it changes deletion behaviour and needs its own review.
