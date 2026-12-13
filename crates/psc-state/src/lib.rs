@@ -328,15 +328,23 @@ impl SyncSession<'_> {
 
     /// Bind the first selected route, or verify the previously bound route.
     pub fn bind_route(&mut self, requested: &str) -> Result<(), StateError> {
+        self.bind_route_at(requested, None)
+    }
+
+    /// Bind the route like [`Self::bind_route`], recording where it points (for example
+    /// repository and branch). A base kept at disconnect is reused only for the same route
+    /// and the same place.
+    pub fn bind_route_at(&mut self, requested: &str, site: Option<&str>) -> Result<(), StateError> {
         let transaction = self
             .state
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (bound, retained): (Option<String>, Option<String>) = transaction.query_row(
-            "SELECT route, base_route FROM scope WHERE slot = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (bound, retained, retained_site): (Option<String>, Option<String>, Option<String>) =
+            transaction.query_row(
+                "SELECT route, base_route, base_site FROM scope WHERE slot = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
         match bound {
             Some(expected_route) if expected_route != requested => {
                 return Err(StateError::RouteMismatch {
@@ -348,13 +356,16 @@ impl SyncSession<'_> {
             None => {
                 // A base kept at disconnect describes the common state on its own route only.
                 // Another route's revisions mean nothing here, so start that route from scratch.
-                if retained.as_deref().is_some_and(|kept| kept != requested) {
+                if retained.is_some()
+                    && (retained.as_deref() != Some(requested) || retained_site.as_deref() != site)
+                {
                     transaction.execute("DELETE FROM local_index", [])?;
                     transaction.execute("DELETE FROM common_base", [])?;
                 }
                 transaction.execute(
-                    "UPDATE scope SET route = ?1, base_route = NULL WHERE slot = 1",
-                    [requested],
+                    "UPDATE scope SET route = ?1, site = ?2, base_route = NULL, base_site = NULL
+                     WHERE slot = 1",
+                    rusqlite::params![requested, site],
                 )?;
             }
         }
@@ -400,9 +411,29 @@ impl SyncSession<'_> {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute(
-            "UPDATE scope SET base_route = route, route = NULL, checkpoint = NULL,
+            "UPDATE scope SET base_route = route, base_site = site, route = NULL, site = NULL,
+                              checkpoint = NULL,
                               last_sync_at = NULL, deletion_batch = NULL, deletion_confirmed = 0
              WHERE slot = 1 AND route IS NOT NULL",
+            [],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Forget what the device last shared, for when the host removes the local files too.
+    ///
+    /// Reconnecting then sees every remote file as new and downloads it, instead of reading
+    /// the missing local files as deletions.
+    pub fn discard_base(&mut self) -> Result<(), StateError> {
+        let transaction = self
+            .state
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute("DELETE FROM local_index", [])?;
+        transaction.execute("DELETE FROM common_base", [])?;
+        transaction.execute(
+            "UPDATE scope SET base_route = NULL, base_site = NULL WHERE slot = 1",
             [],
         )?;
         transaction.commit()?;

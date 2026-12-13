@@ -971,7 +971,7 @@ impl Reconnect {
             device
                 .state
                 .try_sync()
-                .and_then(|mut session| session.bind_route("folder")),
+                .and_then(|mut session| session.bind_route_at("folder", Some("here"))),
         )
     }
 
@@ -993,6 +993,23 @@ impl Reconnect {
                 .and_then(|mut session| session.disconnect_route()),
         )?;
         Self::connect(&mut self.phone)
+    }
+
+    /// Disconnect the phone as the host does when it also removes the local files, then
+    /// connect it to the folder at `site`.
+    fn phone_disconnects_and_removes_files(&mut self, site: &str) -> io::Result<()> {
+        checked(self.phone.state.try_sync().and_then(|mut session| {
+            session.disconnect_route()?;
+            session.discard_base()
+        }))?;
+        fs::remove_file(self.phone.content.path.join(NOTE))?;
+        fs::remove_file(self.phone.content.path.join(KEPT))?;
+        checked(
+            self.phone
+                .state
+                .try_sync()
+                .and_then(|mut session| session.bind_route_at("folder", Some(site))),
+        )
     }
 
     fn exists(device: &Device, name: &str) -> bool {
@@ -1019,6 +1036,63 @@ fn an_unsent_delete_survives_disconnecting_and_reconnecting() -> io::Result<()> 
     );
     assert!(Reconnect::exists(&case.mac, KEPT));
     assert!(Reconnect::exists(&case.phone, KEPT));
+    Ok(())
+}
+
+/// Disconnecting with the local files removed must forget what was shared. Otherwise the
+/// missing files read as the user's deletions and the whole shared copy would be proposed
+/// for removal.
+#[test]
+fn disconnecting_with_the_files_removed_does_not_turn_them_into_deletions() -> io::Result<()> {
+    let mut case = Reconnect::new()?;
+    case.phone_disconnects_and_removes_files("here")?;
+    let report = case.phone_syncs(10)?;
+    assert!(
+        report.pending_deletions.is_empty(),
+        "removals were proposed"
+    );
+    assert_eq!(report.deleted, 0);
+    assert_eq!(report.downloaded, 2);
+    assert!(
+        Reconnect::exists(&case.phone, NOTE),
+        "the note was not downloaded again"
+    );
+    assert!(Reconnect::exists(&case.phone, KEPT));
+    case.mac_syncs(11)?;
+    assert!(
+        Reconnect::exists(&case.mac, NOTE),
+        "the shared copy lost a note"
+    );
+    assert!(Reconnect::exists(&case.mac, KEPT));
+    Ok(())
+}
+
+/// A base kept at disconnect is only for the place it was made. Another place (a fork or a
+/// copy carrying the same workspace marker) must not read missing files as deletions.
+#[test]
+fn a_kept_base_is_not_applied_to_a_different_place() -> io::Result<()> {
+    let mut case = Reconnect::new()?;
+    checked(
+        case.phone
+            .state
+            .try_sync()
+            .and_then(|mut session| session.disconnect_route()),
+    )?;
+    fs::remove_file(case.phone.content.path.join(NOTE))?;
+    // The folder is now a different place: the note is simply missing here, not deleted.
+    checked(
+        case.phone
+            .state
+            .try_sync()
+            .and_then(|mut session| session.bind_route_at("folder", Some("elsewhere"))),
+    )?;
+    case.phone_syncs(10)?;
+    assert!(
+        Reconnect::exists(&case.phone, NOTE),
+        "the base was applied to another place"
+    );
+    case.mac_syncs(11)?;
+    assert!(Reconnect::exists(&case.mac, NOTE));
     Ok(())
 }
 

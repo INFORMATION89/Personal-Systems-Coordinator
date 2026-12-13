@@ -87,6 +87,16 @@ pub(super) struct GitHubTarget {
 }
 
 impl GitHubTarget {
+    /// Where this target points; owner and repository names are not case-sensitive on GitHub.
+    pub(super) fn site(&self) -> String {
+        format!(
+            "{}/{}@{}",
+            self.owner.to_ascii_lowercase(),
+            self.repository.to_ascii_lowercase(),
+            self.branch
+        )
+    }
+
     pub(super) fn new(
         owner: String,
         repository: String,

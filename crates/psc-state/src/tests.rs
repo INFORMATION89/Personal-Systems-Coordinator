@@ -609,3 +609,45 @@ fn disconnecting_keeps_the_base_for_its_own_route_only() -> Result<(), Box<dyn s
     assert!(other.index.is_empty() && other.bases.is_empty());
     Ok(())
 }
+
+#[test]
+fn a_kept_base_needs_the_same_place_as_well_as_the_same_route()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    let mut state = StateStore::open(
+        &path,
+        Scope {
+            workspace_id: WORKSPACE_ID,
+            app_id: "commonplace",
+        },
+        DEVICE_ID,
+    )?;
+    let mut sync = state.try_sync()?;
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    sync.commit_progress(&Progress {
+        index: Vec::new(),
+        bases: vec![PathChange::Set {
+            path: "a.md".into(),
+            entry: BaseEntry {
+                content_hash: "h".into(),
+                revision: "r".into(),
+            },
+        }],
+        checkpoint: None,
+        last_sync_at: None,
+    })?;
+    sync.disconnect_route()?;
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    assert_eq!(sync.snapshot()?.bases.len(), 1);
+
+    sync.disconnect_route()?;
+    sync.bind_route_at("github", Some("owner/fork@main"))?;
+    assert!(sync.snapshot()?.bases.is_empty());
+
+    sync.disconnect_route()?;
+    sync.discard_base()?;
+    sync.bind_route_at("github", Some("owner/fork@main"))?;
+    assert!(sync.snapshot()?.bases.is_empty());
+    Ok(())
+}
