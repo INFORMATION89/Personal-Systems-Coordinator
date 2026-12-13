@@ -256,13 +256,30 @@ pub(crate) async fn register_app(
     .await
 }
 
+/// When this device last synced, and whether that sync shared anything.
+#[derive(Clone, Copy)]
+pub(crate) enum LastSync<'a> {
+    /// The sync uploaded, downloaded, removed or renamed something.
+    Shared(&'a str),
+    /// The sync found nothing to share, so an existing status keeps its time.
+    Idle(&'a str),
+}
+
+impl<'a> LastSync<'a> {
+    fn time(self) -> &'a str {
+        match self {
+            Self::Shared(time) | Self::Idle(time) => time,
+        }
+    }
+}
+
 pub(crate) async fn publish_device(
     remote: &mut impl StorageAdapter,
     settings: &Settings,
     state: &Snapshot,
     app: &AppProfile<'_>,
     label: &str,
-    last_sync_at: &str,
+    last_sync: LastSync<'_>,
     check: impl Fn() -> Result<(), SyncError>,
 ) -> Result<(), SyncError> {
     update(remote, settings, check, |catalog| {
@@ -279,14 +296,21 @@ pub(crate) async fn publish_device(
             platform: app.platform.into(),
             app_version: app.app_version.into(),
             psc_version: env!("CARGO_PKG_VERSION").into(),
-            last_sync_at: last_sync_at.into(),
+            last_sync_at: last_sync.time().into(),
             extra: BTreeMap::new(),
         });
         status.label = label.into();
         status.platform = app.platform.into();
         status.app_version = app.app_version.into();
         status.psc_version = env!("CARGO_PKG_VERSION").into();
-        status.last_sync_at = last_sync_at.into();
+        // A sync that changed nothing must not create a commit just to move the
+        // timestamp; the next sync that shares something refreshes it.
+        match (last_sync, prior) {
+            (LastSync::Idle(_), Some(prior)) => {
+                status.last_sync_at.clone_from(&prior.last_sync_at);
+            }
+            _ => status.last_sync_at = last_sync.time().into(),
+        }
         if prior == Some(&status) {
             return Ok(Mutation::Keep(()));
         }

@@ -344,6 +344,7 @@ Generated bindings are build output. They are never edited by hand and never com
 - **Log sink:** where PSC's redacted logs go.
 - **Network state** (optional): hints for "offline" and "metered".
 - **File coordination:** for workspace initialization and sync, the host grants a lease only when it can coordinate every writer of the requested directories. Folder sync needs access to the workspace, the app's local content and the private recovery directory. GitHub sync uses the provider's guarded commit and needs a lease for the local content and recovery directory. PSC releases the lease after the operation.
+- **Disconnect keeps what was last shared:** `disconnect_route` clears the route, checkpoint and deletion approvals but keeps the local index and common base, tagged with the route they belong to (state migration 004, `scope.base_route`). Reconnecting to the same route resumes from them, so a note deleted but not yet sent stays deleted; binding a different route discards them. Without this, an unsent deletion looked like a new remote file and was restored. A device status record is rewritten only when a sync shared something or its other fields changed.
 - **Local cleanup:** after a disconnect succeeds with `keep_local_files: false`, the host removes only its app-owned files under the same coordination contract. An interrupted sync must recover before disconnect can proceed.
 
 ### 8.4 Packaging

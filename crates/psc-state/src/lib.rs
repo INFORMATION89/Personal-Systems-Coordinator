@@ -21,7 +21,13 @@ use rusqlite_migration::{M, Migrations};
 const INITIAL_SCHEMA: &str = include_str!("../migrations/001_state.sql");
 const CONFLICT_SCHEMA: &str = include_str!("../migrations/002_conflict_copies.sql");
 const DELETION_SCHEMA: &str = include_str!("../migrations/003_deletion_approval.sql");
-const SCHEMA: [&str; 3] = [INITIAL_SCHEMA, CONFLICT_SCHEMA, DELETION_SCHEMA];
+const DISCONNECT_SCHEMA: &str = include_str!("../migrations/004_disconnect_base.sql");
+const SCHEMA: [&str; 4] = [
+    INITIAL_SCHEMA,
+    CONFLICT_SCHEMA,
+    DELETION_SCHEMA,
+    DISCONNECT_SCHEMA,
+];
 
 /// Milliseconds a connection waits for another connection's lock before reporting a storage
 /// error. Hosts override it through `Settings::state_busy_timeout_ms`.
@@ -326,10 +332,11 @@ impl SyncSession<'_> {
             .state
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let bound: Option<String> =
-            transaction.query_row("SELECT route FROM scope WHERE slot = 1", [], |row| {
-                row.get(0)
-            })?;
+        let (bound, retained): (Option<String>, Option<String>) = transaction.query_row(
+            "SELECT route, base_route FROM scope WHERE slot = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
         match bound {
             Some(expected_route) if expected_route != requested => {
                 return Err(StateError::RouteMismatch {
@@ -339,7 +346,16 @@ impl SyncSession<'_> {
             }
             Some(_) => {}
             None => {
-                transaction.execute("UPDATE scope SET route = ?1 WHERE slot = 1", [requested])?;
+                // A base kept at disconnect describes the common state on its own route only.
+                // Another route's revisions mean nothing here, so start that route from scratch.
+                if retained.as_deref().is_some_and(|kept| kept != requested) {
+                    transaction.execute("DELETE FROM local_index", [])?;
+                    transaction.execute("DELETE FROM common_base", [])?;
+                }
+                transaction.execute(
+                    "UPDATE scope SET route = ?1, base_route = NULL WHERE slot = 1",
+                    [requested],
+                )?;
             }
         }
         transaction.commit()?;
@@ -361,7 +377,13 @@ impl SyncSession<'_> {
         Ok(())
     }
 
-    /// Release the route and its progress while retaining files and conflict records.
+    /// Release the route while retaining files, conflict records and what the device last
+    /// shared with that route.
+    ///
+    /// The local index and common base stay, tagged with their route, so a note deleted but
+    /// not yet sent is still recognised as deleted, not as new on the remote, when the same
+    /// route is connected again. Binding a different route discards them. The checkpoint is
+    /// cleared so the next sync reconciles in full.
     ///
     /// Recovery from an interrupted operation still needs the original route.
     pub fn disconnect_route(&mut self) -> Result<(), StateError> {
@@ -377,16 +399,12 @@ impl SyncSession<'_> {
             .state
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let disconnected = transaction.execute(
-            "UPDATE scope SET route = NULL, checkpoint = NULL, last_sync_at = NULL,
-                              deletion_batch = NULL, deletion_confirmed = 0
+        transaction.execute(
+            "UPDATE scope SET base_route = route, route = NULL, checkpoint = NULL,
+                              last_sync_at = NULL, deletion_batch = NULL, deletion_confirmed = 0
              WHERE slot = 1 AND route IS NOT NULL",
             [],
         )?;
-        if disconnected != 0 {
-            transaction.execute("DELETE FROM local_index", [])?;
-            transaction.execute("DELETE FROM common_base", [])?;
-        }
         transaction.commit()?;
         Ok(())
     }
