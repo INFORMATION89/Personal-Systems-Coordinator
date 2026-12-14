@@ -339,12 +339,16 @@ impl SyncSession<'_> {
             .state
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (bound, retained, retained_site): (Option<String>, Option<String>, Option<String>) =
-            transaction.query_row(
-                "SELECT route, base_route, base_site FROM scope WHERE slot = 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
+        let (bound, bound_site, retained, retained_site): (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = transaction.query_row(
+            "SELECT route, site, base_route, base_site FROM scope WHERE slot = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
         match bound {
             Some(expected_route) if expected_route != requested => {
                 return Err(StateError::RouteMismatch {
@@ -352,7 +356,25 @@ impl SyncSession<'_> {
                     requested_route: requested.into(),
                 });
             }
-            Some(_) => {}
+            Some(expected_route) => {
+                // Another place while still connected: the base here describes the old one.
+                // The place itself is left out of the error on purpose.
+                if matches!((bound_site.as_deref(), site), (Some(stored), Some(wanted)) if stored != wanted)
+                {
+                    return Err(StateError::RouteMismatch {
+                        expected_route,
+                        requested_route: requested.into(),
+                    });
+                }
+                // A device connected before sites were recorded learns its place on the next
+                // bind, so a later disconnect can keep its base for that place.
+                if let (None, Some(requested_site)) = (bound_site.as_deref(), site) {
+                    transaction.execute(
+                        "UPDATE scope SET site = ?1 WHERE slot = 1 AND site IS NULL",
+                        [requested_site],
+                    )?;
+                }
+            }
             None => {
                 // A base kept at disconnect describes the common state on its own route only.
                 // Another route's revisions mean nothing here, so start that route from scratch.
