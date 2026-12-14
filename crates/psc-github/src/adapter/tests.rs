@@ -77,3 +77,19 @@ async fn unsupported_changes_are_refused_without_side_effects()
     transport.complete()?;
     Ok(())
 }
+
+#[test]
+fn a_failed_request_is_a_network_error_not_a_storage_error() {
+    for error in [HttpError::Timeout, HttpError::Failed] {
+        assert_eq!(
+            adapter_error(RepositoryError::Transport(error)),
+            AdapterError::ProviderError { http_status: None }
+        );
+    }
+    for error in [HttpError::Offline, HttpError::Connection] {
+        assert_eq!(
+            adapter_error(RepositoryError::Transport(error)),
+            AdapterError::Offline
+        );
+    }
+}

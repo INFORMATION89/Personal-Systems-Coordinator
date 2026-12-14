@@ -386,6 +386,7 @@ fn migration_failure_rolls_back_schema_and_version() -> Result<(), Box<dyn std::
         M::up(INITIAL_SCHEMA),
         M::up(CONFLICT_SCHEMA),
         M::up(DELETION_SCHEMA),
+        M::up(DISCONNECT_SCHEMA),
         M::up(
             "CREATE TABLE partial_migration(value TEXT); INSERT INTO missing_table VALUES ('x');",
         ),
@@ -394,7 +395,7 @@ fn migration_failure_rolls_back_schema_and_version() -> Result<(), Box<dyn std::
     let version: i64 = state
         .connection
         .pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     let table_count: i64 = state.connection.query_row(
         "SELECT count(*) FROM sqlite_schema WHERE name = 'partial_migration'",
         [],
@@ -416,7 +417,7 @@ fn a_future_schema_is_not_rewritten() -> Result<(), Box<dyn std::error::Error>> 
     let path = directory.path().join("state.sqlite");
     {
         let state = StateStore::open(&path, scope(), DEVICE_ID)?;
-        state.connection.pragma_update(None, "user_version", 4)?;
+        state.connection.pragma_update(None, "user_version", 5)?;
     }
     assert!(matches!(
         StateStore::open(&path, scope(), DEVICE_ID),
@@ -424,7 +425,7 @@ fn a_future_schema_is_not_rewritten() -> Result<(), Box<dyn std::error::Error>> 
     ));
     let current = Connection::open(path)?;
     let version: i64 = current.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     Ok(())
 }
 
@@ -554,5 +555,190 @@ fn inspection_reads_a_closed_database_that_has_no_wal_files()
     let status = StateInspection::open(&path)?.status()?;
     assert_eq!(status.last_sync_at, None);
     assert_eq!(std::fs::read(&path)?, before);
+    Ok(())
+}
+
+#[test]
+fn disconnecting_keeps_the_base_for_its_own_route_only() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    let mut state = StateStore::open(
+        &path,
+        Scope {
+            workspace_id: WORKSPACE_ID,
+            app_id: "commonplace",
+        },
+        DEVICE_ID,
+    )?;
+    let mut sync = state.try_sync()?;
+    sync.bind_route("folder")?;
+    sync.commit_progress(&Progress {
+        index: vec![PathChange::Set {
+            path: "a.md".into(),
+            entry: IndexEntry {
+                size_bytes: 1,
+                modified_at_ns: 1,
+                content_hash: "h".into(),
+            },
+        }],
+        bases: vec![PathChange::Set {
+            path: "a.md".into(),
+            entry: BaseEntry {
+                content_hash: "h".into(),
+                revision: "r".into(),
+            },
+        }],
+        checkpoint: Some("c".into()),
+        last_sync_at: Some("2026-01-01T00:00:00Z".into()),
+    })?;
+    sync.disconnect_route()?;
+    let kept = sync.snapshot()?;
+    assert_eq!(
+        (kept.route, kept.checkpoint, kept.last_sync_at),
+        (None, None, None)
+    );
+    assert_eq!((kept.index.len(), kept.bases.len()), (1, 1));
+
+    sync.bind_route("folder")?;
+    assert_eq!(sync.snapshot()?.bases.len(), 1);
+
+    sync.disconnect_route()?;
+    sync.bind_route("github")?;
+    let other = sync.snapshot()?;
+    assert_eq!(other.route.as_deref(), Some("github"));
+    assert!(other.index.is_empty() && other.bases.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_kept_base_needs_the_same_place_as_well_as_the_same_route()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    let mut state = StateStore::open(
+        &path,
+        Scope {
+            workspace_id: WORKSPACE_ID,
+            app_id: "commonplace",
+        },
+        DEVICE_ID,
+    )?;
+    let mut sync = state.try_sync()?;
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    sync.commit_progress(&Progress {
+        index: Vec::new(),
+        bases: vec![PathChange::Set {
+            path: "a.md".into(),
+            entry: BaseEntry {
+                content_hash: "h".into(),
+                revision: "r".into(),
+            },
+        }],
+        checkpoint: None,
+        last_sync_at: None,
+    })?;
+    sync.disconnect_route()?;
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    assert_eq!(sync.snapshot()?.bases.len(), 1);
+
+    sync.disconnect_route()?;
+    sync.bind_route_at("github", Some("owner/fork@main"))?;
+    assert!(sync.snapshot()?.bases.is_empty());
+
+    sync.disconnect_route()?;
+    sync.discard_base()?;
+    sync.bind_route_at("github", Some("owner/fork@main"))?;
+    assert!(sync.snapshot()?.bases.is_empty());
+    Ok(())
+}
+
+fn base_progress() -> Progress {
+    Progress {
+        index: Vec::new(),
+        bases: vec![PathChange::Set {
+            path: "a.md".into(),
+            entry: BaseEntry {
+                content_hash: "h".into(),
+                revision: "r".into(),
+            },
+        }],
+        checkpoint: None,
+        last_sync_at: None,
+    }
+}
+
+#[test]
+fn a_device_bound_before_sites_were_recorded_keeps_its_base_after_the_upgrade()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let mut state = StateStore::open(&directory.path().join("state.sqlite"), scope(), DEVICE_ID)?;
+    let mut sync = state.try_sync()?;
+    sync.bind_route("github")?;
+    sync.commit_progress(&base_progress())?;
+    // First launch after the upgrade: the app now passes the place.
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    sync.disconnect_route()?;
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    assert_eq!(
+        sync.snapshot()?.bases.len(),
+        1,
+        "base discarded after upgrade"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_version_3_database_bound_with_a_checkpoint_keeps_its_base_after_migration()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempdir()?;
+    let path = directory.path().join("state.sqlite");
+    {
+        let mut old = Connection::open(&path)?;
+        Migrations::new(vec![
+            M::up(INITIAL_SCHEMA),
+            M::up(CONFLICT_SCHEMA),
+            M::up(DELETION_SCHEMA),
+        ])
+        .to_latest(&mut old)?;
+        let scope = scope();
+        old.execute(
+            "INSERT INTO scope (slot, workspace_id, app_id, device_id, route, checkpoint)
+             VALUES (1, ?1, ?2, ?3, 'github', 'cp')",
+            params![scope.workspace_id, scope.app_id, DEVICE_ID],
+        )?;
+        old.execute(
+            "INSERT INTO common_base (path, content_hash, revision) VALUES (?1, 'h', 'r')",
+            params![PATH],
+        )?;
+    }
+    let mut state = StateStore::open(&path, scope(), DEVICE_ID)?;
+    let mut sync = state.try_sync()?;
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    sync.disconnect_route()?;
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    assert_eq!(
+        sync.snapshot()?.bases.len(),
+        1,
+        "base lost across the upgrade"
+    );
+    Ok(())
+}
+
+#[test]
+fn binding_to_another_place_while_connected_is_refused_and_changes_nothing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let mut state = StateStore::open(&directory.path().join("state.sqlite"), scope(), DEVICE_ID)?;
+    let mut sync = state.try_sync()?;
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    sync.commit_progress(&base_progress())?;
+    let before = sync.snapshot()?;
+    let refused = sync.bind_route_at("github", Some("owner/fork@main"));
+    assert!(matches!(refused, Err(StateError::RouteMismatch { .. })));
+    assert_eq!(sync.snapshot()?, before);
+    // The same place, or no place given, is still fine while connected.
+    sync.bind_route_at("github", Some("owner/notes@main"))?;
+    sync.bind_route("github")?;
+    assert_eq!(sync.snapshot()?, before);
     Ok(())
 }

@@ -21,7 +21,13 @@ use rusqlite_migration::{M, Migrations};
 const INITIAL_SCHEMA: &str = include_str!("../migrations/001_state.sql");
 const CONFLICT_SCHEMA: &str = include_str!("../migrations/002_conflict_copies.sql");
 const DELETION_SCHEMA: &str = include_str!("../migrations/003_deletion_approval.sql");
-const SCHEMA: [&str; 3] = [INITIAL_SCHEMA, CONFLICT_SCHEMA, DELETION_SCHEMA];
+const DISCONNECT_SCHEMA: &str = include_str!("../migrations/004_disconnect_base.sql");
+const SCHEMA: [&str; 4] = [
+    INITIAL_SCHEMA,
+    CONFLICT_SCHEMA,
+    DELETION_SCHEMA,
+    DISCONNECT_SCHEMA,
+];
 
 /// Milliseconds a connection waits for another connection's lock before reporting a storage
 /// error. Hosts override it through `Settings::state_busy_timeout_ms`.
@@ -322,14 +328,27 @@ impl SyncSession<'_> {
 
     /// Bind the first selected route, or verify the previously bound route.
     pub fn bind_route(&mut self, requested: &str) -> Result<(), StateError> {
+        self.bind_route_at(requested, None)
+    }
+
+    /// Bind the route like [`Self::bind_route`], recording where it points (for example
+    /// repository and branch). A base kept at disconnect is reused only for the same route
+    /// and the same place.
+    pub fn bind_route_at(&mut self, requested: &str, site: Option<&str>) -> Result<(), StateError> {
         let transaction = self
             .state
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let bound: Option<String> =
-            transaction.query_row("SELECT route FROM scope WHERE slot = 1", [], |row| {
-                row.get(0)
-            })?;
+        let (bound, bound_site, retained, retained_site): (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = transaction.query_row(
+            "SELECT route, site, base_route, base_site FROM scope WHERE slot = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
         match bound {
             Some(expected_route) if expected_route != requested => {
                 return Err(StateError::RouteMismatch {
@@ -337,9 +356,39 @@ impl SyncSession<'_> {
                     requested_route: requested.into(),
                 });
             }
-            Some(_) => {}
+            Some(expected_route) => {
+                // Another place while still connected: the base here describes the old one.
+                // The place itself is left out of the error on purpose.
+                if matches!((bound_site.as_deref(), site), (Some(stored), Some(wanted)) if stored != wanted)
+                {
+                    return Err(StateError::RouteMismatch {
+                        expected_route,
+                        requested_route: requested.into(),
+                    });
+                }
+                // A device connected before sites were recorded learns its place on the next
+                // bind, so a later disconnect can keep its base for that place.
+                if let (None, Some(requested_site)) = (bound_site.as_deref(), site) {
+                    transaction.execute(
+                        "UPDATE scope SET site = ?1 WHERE slot = 1 AND site IS NULL",
+                        [requested_site],
+                    )?;
+                }
+            }
             None => {
-                transaction.execute("UPDATE scope SET route = ?1 WHERE slot = 1", [requested])?;
+                // A base kept at disconnect describes the common state on its own route only.
+                // Another route's revisions mean nothing here, so start that route from scratch.
+                if retained.is_some()
+                    && (retained.as_deref() != Some(requested) || retained_site.as_deref() != site)
+                {
+                    transaction.execute("DELETE FROM local_index", [])?;
+                    transaction.execute("DELETE FROM common_base", [])?;
+                }
+                transaction.execute(
+                    "UPDATE scope SET route = ?1, site = ?2, base_route = NULL, base_site = NULL
+                     WHERE slot = 1",
+                    rusqlite::params![requested, site],
+                )?;
             }
         }
         transaction.commit()?;
@@ -361,7 +410,13 @@ impl SyncSession<'_> {
         Ok(())
     }
 
-    /// Release the route and its progress while retaining files and conflict records.
+    /// Release the route while retaining files, conflict records and what the device last
+    /// shared with that route.
+    ///
+    /// The local index and common base stay, tagged with their route, so a note deleted but
+    /// not yet sent is still recognised as deleted, not as new on the remote, when the same
+    /// route is connected again. Binding a different route discards them. The checkpoint is
+    /// cleared so the next sync reconciles in full.
     ///
     /// Recovery from an interrupted operation still needs the original route.
     pub fn disconnect_route(&mut self) -> Result<(), StateError> {
@@ -377,16 +432,32 @@ impl SyncSession<'_> {
             .state
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let disconnected = transaction.execute(
-            "UPDATE scope SET route = NULL, checkpoint = NULL, last_sync_at = NULL,
-                              deletion_batch = NULL, deletion_confirmed = 0
+        transaction.execute(
+            "UPDATE scope SET base_route = route, base_site = site, route = NULL, site = NULL,
+                              checkpoint = NULL,
+                              last_sync_at = NULL, deletion_batch = NULL, deletion_confirmed = 0
              WHERE slot = 1 AND route IS NOT NULL",
             [],
         )?;
-        if disconnected != 0 {
-            transaction.execute("DELETE FROM local_index", [])?;
-            transaction.execute("DELETE FROM common_base", [])?;
-        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Forget what the device last shared, for when the host removes the local files too.
+    ///
+    /// Reconnecting then sees every remote file as new and downloads it, instead of reading
+    /// the missing local files as deletions.
+    pub fn discard_base(&mut self) -> Result<(), StateError> {
+        let transaction = self
+            .state
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute("DELETE FROM local_index", [])?;
+        transaction.execute("DELETE FROM common_base", [])?;
+        transaction.execute(
+            "UPDATE scope SET base_route = NULL, base_site = NULL WHERE slot = 1",
+            [],
+        )?;
         transaction.commit()?;
         Ok(())
     }

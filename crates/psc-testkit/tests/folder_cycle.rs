@@ -18,7 +18,10 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use psc_adapter::{AdapterError, Change, StorageAdapter, WriteGuard};
+use psc_adapter::{
+    AdapterError, Applied, Capabilities, Change, DeletionRecord, Listing, MetadataSnapshot,
+    StorageAdapter, StoredFile, WriteGuard,
+};
 use psc_core::config::Settings;
 use psc_core::scanner::{ScanResult, scan_local};
 use psc_core::sync::{
@@ -87,6 +90,8 @@ fn checked<T, E: std::fmt::Debug>(result: Result<T, E>) -> io::Result<T> {
 struct LocalFolder {
     /// Fail once, just after the next file is moved into recovery.
     stop_after_staging: bool,
+    /// Ask the running sync to stop once this many local files have been read.
+    cancel_after_reads: Option<(usize, CancellationToken)>,
     path: PathBuf,
     files: FolderAdapter<IsolatedWriters>,
     settings: Settings,
@@ -102,6 +107,12 @@ impl LocalFiles for LocalFolder {
     }
 
     fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        if let Some((remaining, token)) = &mut self.cancel_after_reads {
+            *remaining = remaining.saturating_sub(1);
+            if *remaining == 0 {
+                token.cancel();
+            }
+        }
         Ok(immediate(self.files.get(path))??.map(|file| file.bytes))
     }
 
@@ -173,6 +184,7 @@ impl Device {
         Ok(Self {
             content: LocalFolder {
                 stop_after_staging: false,
+                cancel_after_reads: None,
                 files: checked(FolderAdapter::open(
                     root,
                     config(settings),
@@ -196,7 +208,7 @@ impl Device {
 
     fn sync(
         &mut self,
-        remote: &mut FolderAdapter<IsolatedWriters>,
+        remote: &mut (impl StorageAdapter + Send),
         settings: &Settings,
         now: OffsetDateTime,
     ) -> io::Result<SyncReport> {
@@ -207,7 +219,11 @@ impl Device {
             app_version: "1.0.0",
             platform: "macos",
         };
-        let cancel = CancellationToken::default();
+        let cancel = self
+            .content
+            .cancel_after_reads
+            .as_ref()
+            .map_or_else(CancellationToken::default, |(_, token)| token.clone());
         let opts = SyncOptions {
             device: ConflictContext {
                 device_label: self.label,
@@ -893,6 +909,403 @@ fn a_case_only_rename_against_an_edit_keeps_both_versions() -> io::Result<()> {
         let notes = device.content.path.join("notes");
         assert_eq!(fs::read(notes.join("0.md"))?, b"from desktop");
         assert_eq!(fs::read(notes.join("1.md"))?, b"from laptop");
+    }
+    Ok(())
+}
+
+/// A phone and a Mac share two notes. Used for the disconnect-and-reconnect cases.
+struct Reconnect {
+    mac: Device,
+    phone: Device,
+    remote: FolderAdapter<IsolatedWriters>,
+    settings: Settings,
+    directories: [tempfile::TempDir; 3],
+}
+
+const KEPT: &str = "notes/b.md";
+
+impl Reconnect {
+    fn new() -> io::Result<Self> {
+        let directories = [
+            tempfile::tempdir()?,
+            tempfile::tempdir()?,
+            tempfile::tempdir()?,
+        ];
+        let settings = Settings {
+            mass_delete_percent_threshold: 100,
+            ..Settings::default()
+        };
+        let mut remote = checked(FolderAdapter::open(
+            directories[0].path(),
+            config(&settings),
+            IsolatedWriters::default(),
+        ))?;
+        checked(checked(immediate(open_workspace(
+            &mut remote,
+            &settings,
+            WORKSPACE,
+            APP_ID,
+            at(0),
+        )))?)?;
+        let mut mac = Device::new(directories[1].path(), MAC, "Mac", &settings)?;
+        let mut phone = Device::new(directories[2].path(), PHONE, "Phone", &settings)?;
+        Self::connect(&mut mac)?;
+        Self::connect(&mut phone)?;
+        fs::create_dir_all(mac.content.path.join("notes"))?;
+        fs::write(mac.content.path.join(NOTE), BYTES)?;
+        fs::write(mac.content.path.join(KEPT), b"kept")?;
+        mac.sync(&mut remote, &settings, at(0))?;
+        phone.sync(&mut remote, &settings, at(0))?;
+        Ok(Self {
+            mac,
+            phone,
+            remote,
+            settings,
+            directories,
+        })
+    }
+
+    /// Bind the device to the folder route, as the apps do when the user connects.
+    fn connect(device: &mut Device) -> io::Result<()> {
+        checked(
+            device
+                .state
+                .try_sync()
+                .and_then(|mut session| session.bind_route_at("folder", Some("here"))),
+        )
+    }
+
+    fn phone_syncs(&mut self, seconds: i64) -> io::Result<SyncReport> {
+        self.phone
+            .sync(&mut self.remote, &self.settings, at(seconds))
+    }
+
+    fn mac_syncs(&mut self, seconds: i64) -> io::Result<SyncReport> {
+        self.mac.sync(&mut self.remote, &self.settings, at(seconds))
+    }
+
+    /// Disconnect the phone without syncing first, then connect it to the same folder again.
+    fn phone_disconnects(&mut self) -> io::Result<()> {
+        checked(
+            self.phone
+                .state
+                .try_sync()
+                .and_then(|mut session| session.disconnect_route()),
+        )?;
+        Self::connect(&mut self.phone)
+    }
+
+    /// Disconnect the phone as the host does when it also removes the local files, then
+    /// connect it to the folder at `site`.
+    fn phone_disconnects_and_removes_files(&mut self, site: &str) -> io::Result<()> {
+        checked(self.phone.state.try_sync().and_then(|mut session| {
+            session.disconnect_route()?;
+            session.discard_base()
+        }))?;
+        fs::remove_file(self.phone.content.path.join(NOTE))?;
+        fs::remove_file(self.phone.content.path.join(KEPT))?;
+        checked(
+            self.phone
+                .state
+                .try_sync()
+                .and_then(|mut session| session.bind_route_at("folder", Some(site))),
+        )
+    }
+
+    fn exists(device: &Device, name: &str) -> bool {
+        device.content.path.join(name).exists()
+    }
+}
+
+/// The reappearing-note scenario: delete on the phone, disconnect without syncing,
+/// reconnect, sync. The deletion must not be undone.
+#[test]
+fn an_unsent_delete_survives_disconnecting_and_reconnecting() -> io::Result<()> {
+    let mut case = Reconnect::new()?;
+    fs::remove_file(case.phone.content.path.join(NOTE))?;
+    case.phone_disconnects()?;
+    case.phone_syncs(10)?;
+    assert!(
+        !Reconnect::exists(&case.phone, NOTE),
+        "the deleted note came back on the phone"
+    );
+    case.mac_syncs(11)?;
+    assert!(
+        !Reconnect::exists(&case.mac, NOTE),
+        "the deletion did not reach the Mac"
+    );
+    assert!(Reconnect::exists(&case.mac, KEPT));
+    assert!(Reconnect::exists(&case.phone, KEPT));
+    Ok(())
+}
+
+/// Disconnecting with the local files removed must forget what was shared. Otherwise the
+/// missing files read as the user's deletions and the whole shared copy would be proposed
+/// for removal.
+#[test]
+fn disconnecting_with_the_files_removed_does_not_turn_them_into_deletions() -> io::Result<()> {
+    let mut case = Reconnect::new()?;
+    case.phone_disconnects_and_removes_files("here")?;
+    let report = case.phone_syncs(10)?;
+    assert!(
+        report.pending_deletions.is_empty(),
+        "removals were proposed"
+    );
+    assert_eq!(report.deleted, 0);
+    assert_eq!(report.downloaded, 2);
+    assert!(
+        Reconnect::exists(&case.phone, NOTE),
+        "the note was not downloaded again"
+    );
+    assert!(Reconnect::exists(&case.phone, KEPT));
+    case.mac_syncs(11)?;
+    assert!(
+        Reconnect::exists(&case.mac, NOTE),
+        "the shared copy lost a note"
+    );
+    assert!(Reconnect::exists(&case.mac, KEPT));
+    Ok(())
+}
+
+/// A base kept at disconnect is only for the place it was made. Another place (a fork or a
+/// copy carrying the same workspace marker) must not read missing files as deletions.
+#[test]
+fn a_kept_base_is_not_applied_to_a_different_place() -> io::Result<()> {
+    let mut case = Reconnect::new()?;
+    checked(
+        case.phone
+            .state
+            .try_sync()
+            .and_then(|mut session| session.disconnect_route()),
+    )?;
+    fs::remove_file(case.phone.content.path.join(NOTE))?;
+    // The folder is now a different place: the note is simply missing here, not deleted.
+    checked(
+        case.phone
+            .state
+            .try_sync()
+            .and_then(|mut session| session.bind_route_at("folder", Some("elsewhere"))),
+    )?;
+    case.phone_syncs(10)?;
+    assert!(
+        Reconnect::exists(&case.phone, NOTE),
+        "the base was applied to another place"
+    );
+    case.mac_syncs(11)?;
+    assert!(Reconnect::exists(&case.mac, NOTE));
+    Ok(())
+}
+
+/// The Mac edits the other note while the phone is disconnected. Neither side loses work.
+#[test]
+fn another_devices_edit_made_while_disconnected_is_not_lost() -> io::Result<()> {
+    let mut case = Reconnect::new()?;
+    fs::remove_file(case.phone.content.path.join(NOTE))?;
+    case.phone_disconnects()?;
+    fs::write(case.mac.content.path.join(KEPT), b"edited on the Mac")?;
+    case.mac_syncs(10)?;
+    case.phone_syncs(11)?;
+    assert!(!Reconnect::exists(&case.phone, NOTE));
+    assert_eq!(
+        fs::read(case.phone.content.path.join(KEPT))?,
+        b"edited on the Mac"
+    );
+    case.mac_syncs(12)?;
+    assert!(!Reconnect::exists(&case.mac, NOTE));
+    assert_eq!(
+        fs::read(case.mac.content.path.join(KEPT))?,
+        b"edited on the Mac"
+    );
+    Ok(())
+}
+
+/// The shared device-status files, as raw bytes keyed by path.
+fn device_status_files(root: &std::path::Path) -> io::Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.to_string_lossy().contains("devices") {
+                found.insert(path.clone(), fs::read(&path)?);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A sync that finds nothing to share must not touch the shared device status, so
+/// idle syncs create no new workspace history.
+#[test]
+fn a_sync_that_changes_nothing_leaves_the_shared_device_status_alone() -> io::Result<()> {
+    let mut case = Reconnect::new()?;
+    case.mac_syncs(5)?;
+    let root = case.directories[0].path().to_path_buf();
+    let before = device_status_files(&root)?;
+    assert!(!before.is_empty(), "no device status was written");
+    case.mac_syncs(100)?;
+    case.phone_syncs(200)?;
+    assert_eq!(device_status_files(&root)?, before);
+    // A sync that does share something refreshes the status again.
+    fs::write(case.mac.content.path.join(KEPT), b"changed")?;
+    case.mac_syncs(300)?;
+    assert_ne!(device_status_files(&root)?, before);
+    Ok(())
+}
+
+/// Stopping a sync at any point while two new notes are being sent never leaves a partial
+/// file: each note is either absent or whole, and the next sync finishes the job. For
+/// some stop points exactly one note has been sent, which shows the stop landed between
+/// the two uploads.
+#[test]
+fn stopping_between_uploads_never_leaves_a_partial_file() -> io::Result<()> {
+    let (first, second) = ("notes/c.md", "notes/d.md");
+    let contents: [(&str, &[u8]); 2] = [(first, b"first note"), (second, b"second note")];
+    let mut stopped_between = false;
+    for reads in 1..=6 {
+        let mut case = Reconnect::new()?;
+        for (name, bytes) in contents {
+            fs::write(case.phone.content.path.join(name), bytes)?;
+        }
+        case.phone.content.cancel_after_reads = Some((reads, CancellationToken::default()));
+        let _ = case.phone_syncs(10);
+        case.phone.content.cancel_after_reads = None;
+        let root = case.directories[0].path().join(APP);
+        let mut sent = 0;
+        for (name, bytes) in contents {
+            if let Ok(found) = fs::read(root.join(name)) {
+                assert_eq!(found, bytes, "partial upload at stop point {reads}");
+                sent += 1;
+            }
+        }
+        stopped_between |= sent == 1;
+        case.phone_syncs(11)?;
+        case.mac_syncs(12)?;
+        for (name, bytes) in contents {
+            assert_eq!(fs::read(case.mac.content.path.join(name))?, bytes);
+        }
+    }
+    assert!(stopped_between, "no stop point landed between the uploads");
+    Ok(())
+}
+
+/// A route whose sign-in was revoked: the listed calls answer 401, the rest pass through.
+struct SignedOut<'a> {
+    inner: &'a mut FolderAdapter<IsolatedWriters>,
+    refuse: Refused,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    Listing,
+    Writing,
+}
+
+impl StorageAdapter for SignedOut<'_> {
+    fn route_id(&self) -> Option<&str> {
+        self.inner.route_id()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+
+    fn list(&mut self) -> impl Future<Output = Result<Listing, AdapterError>> + Send {
+        let refused = self.refuse == Refused::Listing;
+        let inner = &mut *self.inner;
+        async move {
+            if refused {
+                Err(AdapterError::AuthExpired)
+            } else {
+                inner.list().await
+            }
+        }
+    }
+
+    fn get(
+        &mut self,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<StoredFile>, AdapterError>> + Send {
+        self.inner.get(path)
+    }
+
+    fn apply(
+        &mut self,
+        change: Change<'_>,
+    ) -> impl Future<Output = Result<Applied, AdapterError>> + Send {
+        let refused = self.refuse == Refused::Writing;
+        let inner = &mut *self.inner;
+        async move {
+            if refused {
+                Err(AdapterError::AuthExpired)
+            } else {
+                inner.apply(change).await
+            }
+        }
+    }
+
+    fn metadata(&mut self) -> impl Future<Output = Result<MetadataSnapshot, AdapterError>> + Send {
+        self.inner.metadata()
+    }
+
+    fn tombstones(
+        &mut self,
+    ) -> impl Future<Output = Result<Vec<DeletionRecord>, AdapterError>> + Send {
+        self.inner.tombstones()
+    }
+}
+
+/// Every local file under the device's folder, as raw bytes.
+fn local_files(device: &Device) -> io::Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![device.content.path.clone()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                found.insert(path.clone(), fs::read(&path)?);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A sign-in revoked or expired during sync reports the sign-in error, changes no local
+/// file by a single byte and records no progress. Signing in again completes the sync.
+#[test]
+fn a_revoked_sign_in_leaves_every_local_file_untouched() -> io::Result<()> {
+    for refuse in [Refused::Listing, Refused::Writing] {
+        let mut case = Reconnect::new()?;
+        fs::write(case.phone.content.path.join(KEPT), b"edited offline")?;
+        fs::write(case.phone.content.path.join("notes/new.md"), b"brand new")?;
+        let files = local_files(&case.phone)?;
+        let state = checked(case.phone.state.snapshot())?;
+        let error = {
+            let mut refused = SignedOut {
+                inner: &mut case.remote,
+                refuse,
+            };
+            match case.phone.sync(&mut refused, &case.settings, at(10)) {
+                Err(error) => error,
+                Ok(report) => return Err(io::Error::other(format!("sync succeeded: {report:?}"))),
+            }
+        };
+        assert!(
+            error.to_string().contains("AuthExpired"),
+            "reported {error} instead of the sign-in error"
+        );
+        assert_eq!(local_files(&case.phone)?, files, "a local file changed");
+        assert_eq!(checked(case.phone.state.snapshot())?, state);
+        case.phone_syncs(11)?;
+        case.mac_syncs(12)?;
+        assert_eq!(
+            fs::read(case.mac.content.path.join(KEPT))?,
+            b"edited offline"
+        );
     }
     Ok(())
 }

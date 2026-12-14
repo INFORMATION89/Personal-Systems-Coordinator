@@ -590,7 +590,9 @@ fn adapter_error(error: RepositoryError) -> AdapterError {
         RepositoryError::Transport(HttpError::Offline | HttpError::Connection) => {
             AdapterError::Offline
         }
-        RepositoryError::Transport(HttpError::Timeout) => {
+        // A request that failed in transit (timeout, TLS, redirect, body) is a
+        // network problem, not a problem with local storage.
+        RepositoryError::Transport(HttpError::Timeout | HttpError::Failed) => {
             AdapterError::ProviderError { http_status: None }
         }
         _ => AdapterError::Storage,
