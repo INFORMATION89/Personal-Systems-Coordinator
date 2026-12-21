@@ -36,6 +36,8 @@ Steps are in `docs/IMPLEMENTATION_PLAN.md` (Phase A: decide; Phase B: build). **
 
 **Phase B: Build.** The owner approved Design Freeze on 2026-11-30. Build the approved design in `docs/ARCHITECTURE.md` and follow the order and tiers in `docs/IMPLEMENTATION_PLAN.md` and `docs/TASK_BOARD.md`.
 
+**Next for Commonplace (2026-12-21):** Mac sync. The ordered tasks, owner decisions and checks are in [docs/MAC_SYNC_HANDOFF.md](docs/MAC_SYNC_HANDOFF.md). Read it before working on #94, the macOS package or the Commonplace pin.
+
 Owner approval is still required for published packages, public API commitments, changes to recorded decisions, new cloud projects or OAuth clients, paid or recurring services, and broad provider scopes (for example full Google Drive access).
 
 If a task crosses a product, privacy, legal, licensing, paid-cost, public-contract or strategic architecture boundary, stop and request owner review through the pull request.
