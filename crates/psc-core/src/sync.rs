@@ -296,6 +296,11 @@ async fn publish(
     }
     new_copy_bases.append(&mut progress.bases);
     progress.bases = new_copy_bases;
+    let shared_changes = cycle.report.uploaded
+        + cycle.report.downloaded
+        + cycle.report.deleted
+        + cycle.report.renamed
+        > 0;
     let control = cycle.control;
     workspace::publish_device(
         cycle.remote,
@@ -303,7 +308,11 @@ async fn publish(
         previous,
         app,
         cycle.context.device_label,
-        now,
+        if shared_changes {
+            workspace::LastSync::Shared(now)
+        } else {
+            workspace::LastSync::Idle(now)
+        },
         || control.check(),
     )
     .await?;

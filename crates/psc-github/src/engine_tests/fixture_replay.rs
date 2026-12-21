@@ -46,7 +46,7 @@ impl WireFault {
             return Some(Self {
                 boundary: WireBoundary::ConflictTree(format!("{CONTENT}{path}")),
                 remaining: count,
-                error: RepositoryError::Transport(HttpError::Failed),
+                error: RepositoryError::Incomplete,
             });
         }
         let (boundary, error) = match (fault.action, &fault.kind) {

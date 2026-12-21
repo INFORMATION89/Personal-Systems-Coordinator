@@ -131,6 +131,14 @@ impl Location {
             Self::GitHub(_) => github::ROUTE,
         }
     }
+
+    /// Where the route points, so a retained base is never applied to another place.
+    fn site(&self) -> String {
+        match self {
+            Self::Folder(root) => root.display().to_string(),
+            Self::GitHub(link) => link.target.site(),
+        }
+    }
 }
 
 struct ActiveConnection {
@@ -275,6 +283,10 @@ impl Psc {
                 self.delete_credential(services, &snapshot.device_id)?;
             }
             session.disconnect_route()?;
+            if cleanup.is_some() {
+                // The host is about to remove the files, so what was shared no longer matches them.
+                session.discard_base()?;
+            }
             snapshot.route.is_some()
         } else {
             false
@@ -615,7 +627,7 @@ impl Psc {
                 }
             }
         }
-        session.bind_route(location.route())?;
+        session.bind_route_at(location.route(), Some(&location.site()))?;
         let mut connection = self.lock()?;
         connection.active = Some(Arc::new(ActiveConnection {
             state_path,

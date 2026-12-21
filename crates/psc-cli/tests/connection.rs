@@ -110,7 +110,8 @@ fn connect_and_disconnect_keep_files_and_clear_only_sync_progress()
     assert!(status.route.is_none());
     assert!(status.checkpoint.is_none());
     assert!(status.last_sync_at.is_none());
-    assert!(status.bases.is_empty());
+    // What the device last shared stays, so an unsent deletion is not undone on reconnecting.
+    assert!(!status.bases.is_empty());
     assert_eq!(status.device_id, DEVICE);
     assert_eq!(fs::read(root.join(MARKER))?, original_marker);
     assert_eq!(fs::read(root.join("Sample/note.md"))?, original_note);
