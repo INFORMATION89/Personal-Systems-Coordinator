@@ -92,6 +92,8 @@ pub(super) enum Removal<'a> {
         path: &'a str,
         local: &'a IndexEntry,
         record: &'a DeletionRecord,
+        /// Where the same bytes arrive in this cycle. A moved note is not a deletion.
+        moved_to: Option<&'a str>,
     },
 }
 
@@ -100,6 +102,16 @@ impl Removal<'_> {
         match self {
             Self::Outgoing { path, .. } | Self::Incoming { path, .. } => path,
         }
+    }
+
+    fn moved(&self) -> bool {
+        matches!(
+            self,
+            Self::Incoming {
+                moved_to: Some(_),
+                ..
+            }
+        )
     }
 
     fn add_to_fingerprint(&self, hasher: &mut Sha256) {
@@ -115,6 +127,7 @@ impl Removal<'_> {
                 path,
                 local,
                 record,
+                ..
             } => [
                 "incoming",
                 path,
@@ -130,12 +143,16 @@ impl Removal<'_> {
     }
 }
 
+/// Hold a large batch of deletions until the host approves it. Moves are left out of
+/// both counts and of the approved fingerprint.
 pub(super) fn require_approval(
     cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
     removals: &[Removal<'_>],
     total: usize,
 ) -> Result<(), SyncError> {
-    let pending = removals.len();
+    let deleted: Vec<_> = removals.iter().filter(|removal| !removal.moved()).collect();
+    let total = total - (removals.len() - deleted.len());
+    let pending = deleted.len();
     if pending as u64 <= cycle.settings.mass_delete_count_threshold
         && (pending as u128) * 100
             <= (total as u128) * u128::from(cycle.settings.mass_delete_percent_threshold)
@@ -143,7 +160,7 @@ pub(super) fn require_approval(
         return Ok(());
     }
     let mut fingerprint = Sha256::new();
-    for removal in removals {
+    for removal in deleted {
         removal.add_to_fingerprint(&mut fingerprint);
     }
     let batch_id = ContentHash::from_hasher(fingerprint).into_string();
@@ -181,7 +198,19 @@ pub(super) async fn apply_removals(
                 path,
                 local,
                 record,
-            } => remove_incoming(cycle, progress, path, local, record).await?,
+                moved_to,
+            } => {
+                // Not counted as a deletion only while the moved note is really here.
+                if let Some(to) = moved_to
+                    && cycle
+                        .local
+                        .read(to)?
+                        .is_none_or(|bytes| !ContentHash::of(&bytes).matches(&local.content_hash))
+                {
+                    return Err(SyncError::LocalChanged);
+                }
+                remove_incoming(cycle, progress, path, local, record).await?;
+            }
         }
     }
     Ok(())

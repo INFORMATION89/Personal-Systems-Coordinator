@@ -911,3 +911,4 @@ fn produces_a_git_compatible_blob_id() {
 mod fixture_replay;
 
 mod change_check;
+mod moves;
