@@ -135,6 +135,12 @@ impl GitHubRepository {
         self.repository.snapshot(&self.client).await
     }
 
+    /// Ask for the branch tip with one request. Pass the entity tag of an earlier answer
+    /// to let GitHub say that nothing moved.
+    pub async fn tip_if_changed(&self, etag: Option<&str>) -> Result<TipCheck, RepositoryError> {
+        self.repository.tip_if_changed(&self.client, etag).await
+    }
+
     /// Create the first workspace marker on the chosen branch of an empty repository.
     pub async fn bootstrap(
         &self,
@@ -250,19 +256,49 @@ impl Repository {
 
     async fn tip(&self, transport: &impl Transport) -> Result<GitObjectId, RepositoryError> {
         let reference: Reference = self
-            .get(
-                transport,
-                ["git", "ref", "heads"]
-                    .into_iter()
-                    .chain(self.branch.split('/')),
-                false,
-            )
+            .get(transport, self.tip_segments(), false)
             .await
-            .map_err(|error| match error {
-                RepositoryError::Http(404) => RepositoryError::BranchMissing,
-                RepositoryError::Http(409) => RepositoryError::GitDatabaseConflict,
-                error => error,
-            })?;
+            .map_err(tip_error)?;
+        self.checked_tip(reference)
+    }
+
+    /// One request for the branch tip, answered "not modified" while `etag` still matches.
+    async fn tip_if_changed(
+        &self,
+        transport: &(impl Transport + Sync),
+        etag: Option<&str>,
+    ) -> Result<TipCheck, RepositoryError> {
+        let mut request = self.request(self.tip_segments())?;
+        if let Some(etag) = etag {
+            request.headers_mut().insert(
+                header::IF_NONE_MATCH,
+                HeaderValue::from_str(etag).map_err(|_| RepositoryError::Incomplete)?,
+            );
+        }
+        let answer = transport
+            .send_conditional(request, self.max_response_bytes)
+            .await?;
+        match answer.status {
+            StatusCode::NOT_MODIFIED if etag.is_some() => Ok(TipCheck::NotModified),
+            StatusCode::OK => {
+                let reference = serde_json::from_slice(&answer.body)
+                    .map_err(|_| RepositoryError::Incomplete)?;
+                Ok(TipCheck::Tip {
+                    commit: self.checked_tip(reference)?.0,
+                    etag: answer.etag,
+                })
+            }
+            status => Err(tip_error(RepositoryError::Http(status.as_u16()))),
+        }
+    }
+
+    fn tip_segments(&self) -> impl Iterator<Item = &str> {
+        ["git", "ref", "heads"]
+            .into_iter()
+            .chain(self.branch.split('/'))
+    }
+
+    fn checked_tip(&self, reference: Reference) -> Result<GitObjectId, RepositoryError> {
         let commit_id = checked_sha(reference.object.sha)?;
         if reference.reference != format!("refs/heads/{}", self.branch) {
             return Err(RepositoryError::Incomplete);
@@ -446,21 +482,32 @@ impl Repository {
         Ok(ChangeSet::Paths(paths))
     }
 
+    fn request<'a>(
+        &self,
+        segments: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Request, RepositoryError> {
+        let mut url = self.endpoint.clone();
+        url.path_segments_mut()
+            .map_err(|()| RepositoryError::Configuration)?
+            .extend(segments);
+        let mut request = Request::new(Method::GET, url);
+        *request.headers_mut() = self.headers.clone();
+        Ok(request)
+    }
+
     async fn get<'a, T: DeserializeOwned>(
         &self,
         transport: &impl Transport,
         segments: impl IntoIterator<Item = &'a str>,
         recursive: bool,
     ) -> Result<T, RepositoryError> {
-        let mut url = self.endpoint.clone();
-        url.path_segments_mut()
-            .map_err(|()| RepositoryError::Configuration)?
-            .extend(segments);
+        let mut request = self.request(segments)?;
         if recursive {
-            url.query_pairs_mut().append_pair("recursive", "1");
+            request
+                .url_mut()
+                .query_pairs_mut()
+                .append_pair("recursive", "1");
         }
-        let mut request = Request::new(Method::GET, url);
-        *request.headers_mut() = self.headers.clone();
         let (status, body) = transport.send(request, self.max_response_bytes).await?;
         if status != StatusCode::OK {
             return Err(RepositoryError::Http(status.as_u16()));
@@ -510,6 +557,64 @@ impl Snapshot {
     }
 }
 
+/// What change checks remember between calls, in memory only.
+#[derive(Debug, Default, Clone)]
+pub struct BranchWatch {
+    /// Entity tag of the last branch tip answer, with the tip it named.
+    known: Option<(String, String)>,
+    /// Tip at which a sync last met a file it can never apply.
+    stuck: Option<String>,
+}
+
+impl BranchWatch {
+    /// Entity tag to send with the next check.
+    pub fn etag(&self) -> Option<&str> {
+        self.known.as_ref().map(|(etag, _)| etag.as_str())
+    }
+
+    /// Record the tip a sync could not get past, or clear it.
+    pub fn set_stuck(&mut self, tip: Option<String>) {
+        self.stuck = tip;
+    }
+
+    /// Whether anything is recorded that could make a check answer "unchanged".
+    pub fn is_stuck(&self) -> bool {
+        self.stuck.is_some()
+    }
+
+    /// Whether the branch has moved past what was synced. `answer` must be the reply to
+    /// a request that sent this value's [`BranchWatch::etag`].
+    pub fn moved(
+        &mut self,
+        answer: TipCheck,
+        synced: Option<&str>,
+    ) -> Result<bool, RepositoryError> {
+        let tip = match answer {
+            TipCheck::NotModified => self
+                .known
+                .as_ref()
+                .ok_or(RepositoryError::Incomplete)?
+                .1
+                .clone(),
+            TipCheck::Tip { commit, etag } => {
+                self.known = etag.map(|etag| (etag, commit.clone()));
+                commit
+            }
+        };
+        Ok(synced != Some(tip.as_str()) && self.stuck.as_deref() != Some(tip.as_str()))
+    }
+}
+
+fn tip_error(error: RepositoryError) -> RepositoryError {
+    if matches!(error, RepositoryError::Http(404)) {
+        RepositoryError::BranchMissing
+    } else if matches!(error, RepositoryError::Http(409)) {
+        RepositoryError::GitDatabaseConflict
+    } else {
+        error
+    }
+}
+
 fn component(value: &str) -> bool {
     !value.is_empty() && !matches!(value, "." | "..") && !value.contains(['/', '\\', '\0'])
 }
@@ -542,6 +647,45 @@ trait Transport {
         request: Request,
         limit: u64,
     ) -> impl Future<Output = Result<(StatusCode, Vec<u8>), RepositoryError>> + Send;
+
+    /// Send a request that may be answered "not modified", keeping the response's entity tag.
+    fn send_conditional(
+        &self,
+        request: Request,
+        limit: u64,
+    ) -> impl Future<Output = Result<Conditional, RepositoryError>> + Send
+    where
+        Self: Sync,
+    {
+        async move {
+            let (status, body) = self.send(request, limit).await?;
+            Ok(Conditional {
+                status,
+                etag: None,
+                body,
+            })
+        }
+    }
+}
+
+struct Conditional {
+    status: StatusCode,
+    etag: Option<String>,
+    body: Vec<u8>,
+}
+
+/// The answer to asking whether the branch tip moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TipCheck {
+    /// The tip still matches the entity tag that was sent.
+    NotModified,
+    /// The current branch tip.
+    Tip {
+        /// Commit the branch points at.
+        commit: String,
+        /// Entity tag to send with the next check.
+        etag: Option<String>,
+    },
 }
 
 impl Transport for HttpClient {
@@ -550,18 +694,27 @@ impl Transport for HttpClient {
         request: Request,
         limit: u64,
     ) -> Result<(StatusCode, Vec<u8>), RepositoryError> {
+        let answer = self.send_conditional(request, limit).await?;
+        Ok((answer.status, answer.body))
+    }
+
+    async fn send_conditional(
+        &self,
+        request: Request,
+        limit: u64,
+    ) -> Result<Conditional, RepositoryError> {
         let retry_safe = request.method() == Method::GET;
-        let response = self
-            .send(
-                request,
-                RequestPolicy {
-                    retry_safe,
-                    defer_rate_limits: true,
-                    ..RequestPolicy::default()
-                },
-            )
-            .await
-            .map_err(RepositoryError::Transport)?;
+        let response = HttpClient::send(
+            self,
+            request,
+            RequestPolicy {
+                retry_safe,
+                defer_rate_limits: true,
+                ..RequestPolicy::default()
+            },
+        )
+        .await
+        .map_err(RepositoryError::Transport)?;
         let status = response.status();
         if matches!(
             status,
@@ -578,8 +731,17 @@ impl Transport for HttpClient {
             {
                 return Err(error);
             }
-            return Ok((status, Vec::new()));
+            return Ok(Conditional {
+                status,
+                etag: None,
+                body: Vec::new(),
+            });
         }
+        let etag = response
+            .headers()
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
         let bytes = if status.is_success() {
             response
                 .read_body(limit)
@@ -588,7 +750,11 @@ impl Transport for HttpClient {
         } else {
             Vec::new()
         };
-        Ok((status, bytes))
+        Ok(Conditional {
+            status,
+            etag,
+            body: bytes,
+        })
     }
 }
 

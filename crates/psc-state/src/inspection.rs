@@ -65,6 +65,18 @@ impl StateInspection {
         Ok(status)
     }
 
+    /// Read the remote checkpoint of the last completed sync, if any.
+    pub fn checkpoint(&mut self) -> Result<Option<String>, StateError> {
+        let transaction = self.connection.transaction()?;
+        schema_version(&transaction)?;
+        let checkpoint =
+            transaction.query_row("SELECT checkpoint FROM scope WHERE slot = 1", [], |row| {
+                row.get(0)
+            })?;
+        transaction.commit()?;
+        Ok(checkpoint)
+    }
+
     /// Read recorded conflict paths and their recovery state without reading staged bytes.
     pub fn conflicts(&mut self) -> Result<Vec<ConflictCopy>, StateError> {
         let transaction = self.connection.transaction()?;

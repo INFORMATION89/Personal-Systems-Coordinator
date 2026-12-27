@@ -49,6 +49,10 @@ struct Replies {
     content_gets: u32,
     content_deletes: u32,
     fault: Option<fixture_replay::WireFault>,
+    /// Another device's commit, landing right after the next tree listing.
+    commit_after_listing: Option<(String, Vec<u8>)>,
+    tip_requests: u32,
+    unmodified_tips: u32,
 }
 
 impl Replies {
@@ -82,6 +86,9 @@ impl Replies {
             content_gets: 0,
             content_deletes: 0,
             fault: None,
+            commit_after_listing: None,
+            tip_requests: 0,
+            unmodified_tips: 0,
         }
     }
 
@@ -124,7 +131,11 @@ impl Replies {
                 if path.strip_prefix("/git/trees/") == Some(self.root.as_str()) =>
             {
                 assert_eq!(request.url().query(), Some("recursive=1"));
-                ok(tree_listing(&self.root, &self.files))
+                let listing = tree_listing(&self.root, &self.files);
+                if let Some((path, bytes)) = self.commit_after_listing.take() {
+                    self.outside_write(path, bytes);
+                }
+                ok(listing)
             }
             (&Method::GET, path)
                 if path
@@ -299,6 +310,41 @@ impl Transport for Recorded {
             .reply(request)?;
         Ok((status, response.to_string().into_bytes()))
     }
+
+    async fn send_conditional(
+        &self,
+        request: Request,
+        _: u64,
+    ) -> Result<Conditional, RepositoryError> {
+        std::future::ready(self.answer_conditional(request)).await
+    }
+}
+
+impl Recorded {
+    /// Answer as GitHub does for a matching `If-None-Match`.
+    fn answer_conditional(&self, request: Request) -> Result<Conditional, RepositoryError> {
+        let mut replies = self.0.lock().map_err(|_| RepositoryError::Incomplete)?;
+        let sent = request
+            .headers()
+            .get(psc_transport::header::IF_NONE_MATCH)
+            .cloned();
+        let (status, response) = replies.reply(request)?;
+        replies.tip_requests += 1;
+        let etag = format!("\"{}\"", replies.tip);
+        if status == StatusCode::OK && sent.is_some_and(|sent| sent == etag.as_str()) {
+            replies.unmodified_tips += 1;
+            return Ok(Conditional {
+                status: StatusCode::NOT_MODIFIED,
+                etag: None,
+                body: Vec::new(),
+            });
+        }
+        Ok(Conditional {
+            status,
+            etag: Some(etag),
+            body: response.to_string().into_bytes(),
+        })
+    }
 }
 
 // Scratch fixture directories have one writer and are never opened by the CLI.
@@ -307,9 +353,61 @@ struct FixtureFolder<'a> {
     staging: &'a Path,
     cancel_before_put: Option<&'a CancellationToken>,
     install_faults: &'a mut [fixture_replay::InstallFault],
+    disk: Disk,
+}
+
+/// How a test device's disk differs from an ordinary one.
+#[derive(Clone, Copy, PartialEq)]
+enum Disk {
+    Ordinary,
+    /// Ignores capitals and how accents are encoded.
+    FoldsNames,
+    /// Stops, as if the app closed, before a removed file moves.
+    StopsBeforeStaging,
+}
+
+impl FixtureFolder<'_> {
+    /// Where `path` leads on this disk.
+    fn resolve(&self, path: &str) -> std::path::PathBuf {
+        let mut found = self.content.to_path_buf();
+        for part in path.split('/') {
+            let same = (self.disk == Disk::FoldsNames).then(|| {
+                fs::read_dir(&found)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .find(|entry| fold(&entry.file_name().to_string_lossy()) == fold(part))
+            });
+            match same.flatten() {
+                Some(entry) => found.push(entry.file_name()),
+                None => found.push(part),
+            }
+        }
+        found
+    }
+}
+
+/// Enough folding for the names these tests use.
+fn fold(name: &str) -> String {
+    name.to_lowercase().replace("e\u{301}", "\u{e9}")
 }
 
 impl LocalFiles for FixtureFolder<'_> {
+    fn record_removal(
+        &mut self,
+        _key: &str,
+        path: &str,
+        _hash: &str,
+        _record: &psc_adapter::DeletionRecord,
+    ) -> Result<(), SyncError> {
+        fs::create_dir_all(self.staging).map_err(|_| AdapterError::Storage)?;
+        let listed = self.staging.join("listed");
+        let mut paths = fs::read_to_string(&listed).unwrap_or_default();
+        paths.push_str(path);
+        paths.push('\n');
+        fs::write(listed, paths).map_err(|_| AdapterError::Storage)?;
+        Ok(())
+    }
     fn scan(
         &mut self,
         previous: &BTreeMap<String, IndexEntry>,
@@ -325,8 +423,9 @@ impl LocalFiles for FixtureFolder<'_> {
             cancel.cancel();
         }
         // Like the real device folder, find a file only under the spelling on disk.
-        let wanted = self.content.join(path);
+        let wanted = self.resolve(path);
         if cfg!(windows)
+            && self.disk != Disk::FoldsNames
             && fs::canonicalize(&wanted).is_ok_and(|found| found.file_name() != wanted.file_name())
         {
             return Ok(None);
@@ -380,7 +479,7 @@ impl LocalFiles for FixtureFolder<'_> {
         {
             return Err(SyncError::LocalChanged);
         }
-        let destination = self.content.join(path);
+        let destination = self.resolve(path);
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|_| AdapterError::Storage)?;
         }
@@ -400,6 +499,9 @@ impl LocalFiles for FixtureFolder<'_> {
         {
             return Err(SyncError::LocalChanged);
         }
+        if self.disk == Disk::StopsBeforeStaging {
+            return Err(AdapterError::Interrupted.into());
+        }
         fs::create_dir_all(self.staging).map_err(|_| AdapterError::Storage)?;
         if !component(key) {
             return Err(AdapterError::PermissionDenied.into());
@@ -408,7 +510,7 @@ impl LocalFiles for FixtureFolder<'_> {
         if destination.exists() {
             return Err(SyncError::LocalChanged);
         }
-        fs::rename(self.content.join(path), destination).map_err(|_| AdapterError::Storage)?;
+        fs::rename(self.resolve(path), destination).map_err(|_| AdapterError::Storage)?;
         Ok(())
     }
     fn staged_removal(&mut self, key: &str) -> Result<Option<Vec<u8>>, SyncError> {
@@ -495,14 +597,14 @@ async fn a_case_only_rename_travels_through_github_to_another_windows_device()
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
 struct CaseDevice {
+    database: std::path::PathBuf,
     content: std::path::PathBuf,
     staging: std::path::PathBuf,
     state: StateStore,
+    disk: Disk,
 }
 
-#[cfg(target_os = "windows")]
 impl CaseDevice {
     fn new(root: &Path, name: &str, id: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let content = root.join(name);
@@ -511,12 +613,15 @@ impl CaseDevice {
             workspace_id: WORKSPACE,
             app_id: "sample",
         };
-        let mut state = StateStore::open(&root.join(format!("{name}.sqlite")), scope, id)?;
+        let database = root.join(format!("{name}.sqlite"));
+        let mut state = StateStore::open(&database, scope, id)?;
         state.try_sync()?.bind_route("github")?;
         Ok(Self {
+            database,
             content,
             staging: root.join(format!("{name}-staging")),
             state,
+            disk: Disk::Ordinary,
         })
     }
 
@@ -525,11 +630,23 @@ impl CaseDevice {
         repository: &Repository,
         network: &Recorded,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.sync_with(repository, network, &Settings::default(), &mut [])
+            .await
+    }
+
+    async fn sync_with(
+        &mut self,
+        repository: &Repository,
+        network: &Recorded,
+        settings: &Settings,
+        install_faults: &mut [fixture_replay::InstallFault],
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut local = FixtureFolder {
             content: &self.content,
             staging: &self.staging,
             cancel_before_put: None,
-            install_faults: &mut [],
+            install_faults,
+            disk: self.disk,
         };
         let mut adapter = Batch::new(repository, network, config())?;
         let cancel = CancellationToken::default();
@@ -547,7 +664,7 @@ impl CaseDevice {
                 &mut self.state,
                 &mut local,
                 &mut adapter,
-                &Settings::default(),
+                settings,
                 options,
                 |_| {},
             )
@@ -583,6 +700,7 @@ async fn publish_cycle(race: Race) -> Result<(), Box<dyn std::error::Error>> {
         staging: scratch.path(),
         cancel_before_put: None,
         install_faults: &mut [],
+        disk: Disk::Ordinary,
     };
     let mut device = bound_device(&scratch.path().join("device.sqlite"), race)?;
     let repository = selected_with(10, 500_000)?;
@@ -851,3 +969,8 @@ fn produces_a_git_compatible_blob_id() {
 }
 
 mod fixture_replay;
+
+mod change_check;
+mod disconnect;
+mod extra_file;
+mod moves;

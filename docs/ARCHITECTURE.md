@@ -182,6 +182,8 @@ What "PSC can give the information needed to other apps" means in v1:
 - `list_devices()` reads the device files: which devices sync, and when each last synced.
 - `status()` reports this app's sync state.
 
+**One extra file.** An app may name one file by its exact path (`extra_file_path`). It syncs with its conflict copies even if its extension is not allowed, so an app can share one `.json` file without sharing them all.
+
 **Publishing data to other apps** (for example a note index that Calendar can read) is designed but not built in v1: an app lists files in `published` in its registry entry, together with the app IDs allowed to read them. PSC would offer `read_published(app_id, name)`, refusing apps not listed. This is a cooperative rule between the owner's own apps, not a security boundary, because anyone with the storage account can read every file.
 
 ## 5. How sync works
@@ -223,6 +225,8 @@ What "PSC can give the information needed to other apps" means in v1:
 
 The host app decides **when** to sync: on app start, after edits (debounced), on a timer while open, and when the operating system allows background work. PSC accepts a time budget and a cancellation token. If a remote batch commit succeeds, PSC records its checkpoint and completes conflict-copy bookkeeping even when cancellation or the budget became due during publication.
 
+**Checking for changes.** `check_for_changes` sends one conditional request for the branch tip and compares the answer with the stored checkpoint. It takes no file lease and writes nothing. An app that syncs by itself calls it on a timer and syncs when the answer is `Changed`; edits made on this device are the app's to notice. A folder route always answers `Changed`. A sync that leaves work a later sync can finish (a busy file, a copy waiting for its name, a pending removal) keeps the old checkpoint, so the next check asks again. A sync that fails because a file is too large answers `Unchanged` until the branch moves or the app restarts.
+
 #### Guarded destination writes
 
 Creating a file requires a no-overwrite operation. Replacing an existing file requires an atomic revision check and replacement, or enforced coordination covering every writer from the check through durable replacement. A temporary file and atomic rename alone do not provide that guarantee. This applies to local editor saves during a download and to the folder adapter's destination.
@@ -245,8 +249,9 @@ When both sides changed the same file differently:
 - **Confirmed deletes only.** Apply a remote deletion locally only when an explicit tombstone confirms it. Absence alone never authorizes deletion, even when the listing completed successfully (`RULES.md` §5.3).
 - **Deletion recovery.** On GitHub, publish the removal and tombstone together in one guarded commit. Recompute both if the branch tip changed. On the folder route, durably journal the path, expected revision and hash, and a unique staging destination before touching the file. Move the matching file to recoverable staging on the same storage using a guarded, no-overwrite move outside the content scan. Verify the staged bytes and make the move durable before publishing the tombstone. Apply a confirmed incoming deletion locally with the same guarded staging, without emitting another tombstone. A file restored unchanged and deleted again has several matching tombstones: use the newest, and never reuse a staging destination that already holds a copy. The name is journaled before the move, so recovery reads it rather than deriving it again.
 - **Recovery after interruption.** Publish the original record idempotently only when durable staging proves the guarded move succeeded and the original path is still absent under coordination. If the path now contains a new file, preserve it, cancel the old pending removal and keep the staged bytes recoverable. If staging or verification is unavailable, leave any existing file in place and report the deletion as pending. Absence alone never establishes a completed removal. Keep pending work across checkpoints for unrelated paths. Retire completed journal entries only after the tombstone is durable.
+- **Removed notes.** Before an incoming deletion moves a file to staging, PSC writes a small record beside the recovery files: path, time, device and content hash. `list_removed_notes`, `read_removed_note` and `forget_removed_note` work from these records and never build a path from the caller's text. The record lives outside the state database and the workspace, so neither format changes, and an older PSC ignores it.
 - **Tombstones** are kept for **90 days** (configuration). A device offline for longer does a safe full reconcile: it re-uploads what it has instead of applying deletions it can no longer verify. Resurrecting a file is preferred over losing one.
-- **Mass-deletion guard:** if a cycle would delete more than **25% of an app's files, or more than 50 files** (configuration), PSC pauses and reports `confirmation_required`. The app asks the user before continuing. The report names the exact batch (`batch_id`), and the confirmation call must name the same batch, so an approval can never cover removals the user did not see.
+- **Mass-deletion guard:** if a cycle would delete more than **25% of an app's files, or more than 50 files** (configuration), PSC pauses and reports `confirmation_required`. The app asks the user before continuing. The report names the exact batch (`batch_id`), and the confirmation call must name the same batch, so an approval can never cover removals the user did not see. A note that moved is not a deletion: on a route that removes files atomically (GitHub), an incoming removal is left out of both counts when a new file with the same bytes arrives in the same cycle. Each new file excuses one removal, empty files excuse none, the old file must be unchanged and the new path must be new to the device, and the new file is checked on disk before the old one is removed. A move combined with an edit counts, and so does a move on the folder route. A large move interrupted part way asks for confirmation, because files already in place no longer count as arriving.
 - **Newer formats:** if `workspace.json` or a registry or device file has a `min_reader_format` higher than this PSC version supports, PSC stops syncing that workspace and reports `update_required`. It never writes to a newer format it doesn't understand.
 
 ### 5.5 Renames
@@ -319,11 +324,12 @@ Exported through UniFFI as one object, `Psc`:
 
 | Group | Calls |
 |---|---|
-| Setup | `Psc::new(config, platform_services)` where `config` holds the app ID, app folder name, local folder, data directory, provider client IDs, limits, allowed types and ignore list |
+| Setup | `Psc::new(config, platform_services)` where `config` holds the app ID, app folder name, local folder, data directory, provider client IDs, limits, allowed types, ignore list and one extra file path |
 | Connect | `begin_connect(route) -> ConnectStep` (an authorization URL, a device code to show, or a folder request); `complete_connect(response)`; `disconnect(keep_local_files: bool)` |
 | Workspace | `open_or_create_workspace() -> WorkspaceInfo`; `list_apps()`; `list_devices()` |
-| Sync | `sync_now(budget, cancel) -> SyncReport`; `status() -> SyncStatus`; `subscribe(listener)` for status events; `confirm_pending_deletions(batch_id)` (the id comes from `confirmation_required`; a replaced batch fails with `stale_deletion_batch`) |
+| Sync | `check_for_changes() -> ChangeCheck` (unchanged, changed, or rate limited); `sync_now(budget, cancel) -> SyncReport`; `status() -> SyncStatus`; `subscribe(listener)` for status events; `confirm_pending_deletions(batch_id)` (the id comes from `confirmation_required`; a replaced batch fails with `stale_deletion_batch`) |
 | Conflicts | `list_conflicts()` (paths of conflict copies and their originals) |
+| Removed notes | `list_removed_notes()`; `read_removed_note(id)`; `forget_removed_note(id)` |
 
 **Errors are codes, not sentences.** For example `offline`, `auth_expired`, `rate_limited { retry_after }`, `quota_exceeded`, `route_mismatch`, `update_required`, `confirmation_required`, `permission_denied`, `provider_error { http_status }`, `cancelled`. Host apps translate them into their own words and languages. PSC contains no user-facing text.
 

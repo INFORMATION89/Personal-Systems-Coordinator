@@ -2,7 +2,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use psc_adapter::{MetadataSnapshot, StorageAdapter};
 use psc_core::config::{HostConfig, Settings};
-use psc_github::{AdapterConfig, GitHubRepository, RepositoryError};
+use psc_github::{AdapterConfig, GitHubRepository, RepositoryError, TipCheck};
 use psc_transport::{
     HttpClient, HttpError, Url,
     auth::{AuthClient, AuthError, Credentials, DeviceSignIn},
@@ -248,6 +248,13 @@ pub(super) fn adapter<'a>(
     .map_err(repository_error)
 }
 
+pub(super) async fn tip_if_changed(
+    repo: &GitHubRepository,
+    etag: Option<&str>,
+) -> Result<TipCheck, PscError> {
+    repo.tip_if_changed(etag).await.map_err(repository_error)
+}
+
 pub(super) async fn metadata(
     repo: &GitHubRepository,
     config: &HostConfig,
@@ -306,7 +313,7 @@ pub(super) fn auth_error(error: AuthError) -> PscError {
     }
 }
 
-fn repository_error(error: RepositoryError) -> PscError {
+pub(super) fn repository_error(error: RepositoryError) -> PscError {
     match error {
         RepositoryError::Configuration => PscError::invalid("github_repository"),
         RepositoryError::RepositoryNotWritablePrivate => PscError::PermissionDenied,

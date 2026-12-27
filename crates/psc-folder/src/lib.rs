@@ -36,4 +36,4 @@ mod device;
     target_os = "android",
     target_os = "windows"
 ))]
-pub use device::DeviceFolder;
+pub use device::{DeviceFolder, RemovalRecord};

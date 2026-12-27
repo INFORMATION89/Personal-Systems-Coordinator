@@ -43,6 +43,7 @@ These values are supplied by the host application at startup (`ARCHITECTURE.md` 
 |---|---|---|---|---|
 | `allowed_extensions` | list of strings | `[".md", ".json", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".svg"]` | lowercase file extensions (with leading dot) | Limits v1 sync to Markdown, JSON, and common image formats; other files are ignored and reported in status (§3 rule 5). |
 | `ignored_names` | list of glob patterns | `[".DS_Store", "Thumbs.db", "desktop.ini", "~$*", "*.tmp", ".~lock.*"]` | filename globs | Skips OS and editor temporary clutter so it is never synced or treated as user content (§3 rule 6). |
+| `extra_file_path` | optional string | none | path relative to the app folder | One file to sync by its exact path, with its conflict copies, when its extension is not allowed. Case-sensitive, and ignore rules still apply. It must be a plain relative path to a file with an extension; `..`, absolute paths and `\` or `:` are refused, and links are never followed. |
 
 ---
 

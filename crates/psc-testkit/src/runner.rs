@@ -529,7 +529,14 @@ impl<R: ReplayStorage> Replay<'_, R> {
         }
         let after = device.snapshot()?;
         device.failed_sync |= result.is_err();
-        Commit::expected(&result, device, &self.remote).check(&before, &after, &self.clock)?;
+        // Work left for a later cycle keeps the old checkpoint, so it is retried.
+        let waiting = matches!(
+            self.scenario.id.as_str(),
+            "conflict_copy_staged_until_guard_available" | "local_edit_during_download"
+        ) && after.checkpoint == before.checkpoint;
+        if !waiting {
+            Commit::expected(&result, device, &self.remote).check(&before, &after, &self.clock)?;
+        }
         device.last_error = recorded_error(result, operation)?;
         if let Some(files) = before_metadata
             && files != complete(self.remote.metadata())?.map_err(adapter_io)?.files

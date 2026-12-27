@@ -6,8 +6,10 @@ mod plan;
 mod report;
 
 pub use conflict::ConflictContext;
+pub(crate) use conflict::is_conflict_copy;
 pub use report::{
     CancellationToken, SyncConflict, SyncEvent, SyncOptions, SyncReport, SyncRun, SyncStatus,
+    next_suggested,
 };
 
 use conflict::Cycle;
@@ -16,8 +18,8 @@ use deletion::{DeletionHistory, recover_removals, timestamp};
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use psc_adapter::{
-    AdapterError, Applied, Capabilities, Change as StorageChange, Listing, StorageAdapter,
-    StoredFile, WriteGuard,
+    AdapterError, Applied, Capabilities, Change as StorageChange, DeletionRecord, Listing,
+    StorageAdapter, StoredFile, WriteGuard,
 };
 use psc_state::{
     BaseEntry, ConflictCopy, IndexEntry, PathChange, Progress, Snapshot, StateError, SyncSession,
@@ -87,6 +89,20 @@ pub trait LocalFiles {
         expected: &str,
         staging_key: &str,
     ) -> Result<(), SyncError>;
+
+    /// Note what [`Self::stage_removal`] is about to remove, for a list the user can see.
+    ///
+    /// Called before the file moves, and not for a note that only moved. The default
+    /// keeps no list.
+    fn record_removal(
+        &mut self,
+        _staging_key: &str,
+        _path: &str,
+        _content_hash: &str,
+        _record: &DeletionRecord,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
 
     /// Read previously staged local bytes from outside the content scan.
     fn staged_removal(&mut self, staging_key: &str) -> Result<Option<Vec<u8>>, SyncError>;
@@ -161,6 +177,7 @@ async fn reconcile(
         context,
         control,
         report: &mut run.report,
+        retry_later: &mut run.retry_later,
         batch,
     };
     let recovered = cycle.recover().await?;
@@ -176,6 +193,7 @@ async fn reconcile(
             last_sync_at: None,
         });
     }
+    run.observed.clone_from(&listed.checkpoint);
     let history = read_history(&mut cycle, &previous).await?;
     let now = timestamp(context.now)?;
     let progress = next_progress(recovered_bases, &listed, &previous, &now);
@@ -317,6 +335,10 @@ async fn publish(
     )
     .await?;
     cycle.check()?;
+    // Routes without a batch save this checkpoint directly.
+    if *cycle.retry_later {
+        progress.checkpoint.clone_from(&previous.checkpoint);
+    }
     Ok(progress)
 }
 

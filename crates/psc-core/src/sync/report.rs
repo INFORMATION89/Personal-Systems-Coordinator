@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use psc_adapter::{AdapterError, Capabilities, StorageAdapter};
 use psc_state::{PendingFileOperation, StateError, StateStore, SyncSession};
 use serde::Serialize;
-use time::{SignedDuration, UtcOffset, format_description::well_known::Rfc3339};
+use time::{OffsetDateTime, SignedDuration, UtcOffset, format_description::well_known::Rfc3339};
 
 use super::{ConflictContext, LocalFiles, SyncError, reconcile};
 use crate::config::Settings;
@@ -150,6 +150,8 @@ impl SyncStatus {
                     .or_else(|| settings.default_sync_budget_ms.map(Duration::from_millis)),
             },
             report: SyncReport::default(),
+            retry_later: false,
+            observed: None,
         }
     }
 
@@ -165,11 +167,8 @@ impl SyncStatus {
             if let PscError::RateLimited {
                 retry_after_seconds: Some(delay),
             } = error
-                && let Ok(seconds) = i64::try_from(delay)
-                && let Some(next) = run.device.now.checked_add(SignedDuration::seconds(seconds))
             {
-                run.report.next_suggested_sync_at =
-                    next.to_offset(UtcOffset::UTC).format(&Rfc3339).ok();
+                run.report.next_suggested_sync_at = next_suggested(run.device.now, delay);
             }
             run.report.error = Some(error);
         }
@@ -186,6 +185,10 @@ pub struct SyncRun<'a> {
     pub(super) app: &'a AppProfile<'a>,
     pub(super) control: Control<'a>,
     pub(super) report: SyncReport,
+    /// Something this cycle left out can succeed in a later one.
+    pub(super) retry_later: bool,
+    /// The remote checkpoint this cycle listed.
+    pub(super) observed: Option<String>,
 }
 
 #[derive(Default)]
@@ -195,6 +198,12 @@ pub(super) struct BatchProgress {
 }
 
 impl SyncRun<'_> {
+    /// The remote checkpoint this cycle listed, if it got that far.
+    #[must_use]
+    pub fn observed_checkpoint(&self) -> Option<&str> {
+        self.observed.as_deref()
+    }
+
     /// Stop if the cancellation token or time budget requires it.
     pub fn check(&self) -> Result<(), SyncError> {
         self.control.check()
@@ -213,6 +222,7 @@ impl SyncRun<'_> {
         if batch.is_some() {
             remote.start_batch();
         }
+        self.retry_later = false;
         let mut result = reconcile(session, local, remote, settings, self, batch.as_mut()).await;
         let mut published = false;
         if let Some(batch) = batch {
@@ -222,7 +232,11 @@ impl SyncRun<'_> {
                     return Ok(progress);
                 }
                 self.check()?;
-                progress.checkpoint = Some(remote.commit_batch().await?);
+                let committed = remote.commit_batch().await?;
+                // An old checkpoint makes the next change check ask for another sync.
+                progress.checkpoint = (!self.retry_later)
+                    .then_some(committed)
+                    .or(progress.checkpoint);
                 published = true;
                 // The provider now has the copy. If SQLite progress fails, the
                 // recorded copy revision can reconstruct its base on retry.
@@ -362,4 +376,14 @@ impl From<&SyncError> for PscError {
             | SyncError::ContentMismatch => Self::StorageError,
         }
     }
+}
+
+/// When a provider's requested wait of `delay` seconds after `now` ends.
+#[must_use]
+pub fn next_suggested(now: OffsetDateTime, delay: u64) -> Option<String> {
+    let delay = SignedDuration::seconds(i64::try_from(delay).ok()?);
+    now.checked_add(delay)?
+        .to_offset(UtcOffset::UTC)
+        .format(&Rfc3339)
+        .ok()
 }

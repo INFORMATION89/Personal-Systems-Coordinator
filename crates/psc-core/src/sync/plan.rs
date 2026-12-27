@@ -70,6 +70,10 @@ pub(super) async fn apply(
     if cfg!(windows) {
         plan.hold_taken_names(&observation.revisions);
     }
+    // A route without atomic removal cannot tell a move from a delete and a create.
+    if cycle.remote.capabilities().removes_atomically() {
+        plan.match_moved(sources);
+    }
     require_approval(cycle, &plan.removals, total_files)?;
     plan.execute(cycle, moves, sources).await
 }
@@ -259,6 +263,7 @@ impl<'a> Plan<'a> {
                         path,
                         local,
                         record,
+                        moved_to: None,
                     });
                 } else {
                     self.upload(
@@ -306,6 +311,50 @@ impl<'a> Plan<'a> {
         self.uploads.retain(|pending| {
             revisions.contains_key(pending.path) || !kept.contains(&folded(pending.path))
         });
+    }
+
+    /// Pair each incoming removal with at most one plain new download of the same
+    /// bytes. Empty files never match.
+    fn match_moved(&mut self, sources: &Sources<'_>) {
+        let mut arrivals: BTreeMap<(&str, &str), Vec<&'a str>> = BTreeMap::new();
+        for (path, expected, file) in self.downloads.iter().rev() {
+            if expected.is_none()
+                && !sources.scan.index.contains_key(*path)
+                && !sources.previous.bases.contains_key(*path)
+            {
+                arrivals
+                    .entry((&file.entry.revision, &file.entry.content_hash))
+                    .or_default()
+                    .push(path);
+            }
+        }
+        // A change of capitalisation on Windows removes the old name before the new
+        // one is written, so the new one cannot be checked first.
+        let written: BTreeSet<_> = if cfg!(windows) {
+            self.downloads
+                .iter()
+                .map(|(path, ..)| folded(path))
+                .chain(self.uploads.iter().map(|pending| folded(pending.path)))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        for removal in &mut self.removals {
+            if let Removal::Incoming {
+                path,
+                local,
+                moved_to,
+                ..
+            } = removal
+                && local.size_bytes > 0
+                && !written.contains(&folded(path))
+                && let Some(base) = sources.previous.bases.get(*path)
+            {
+                *moved_to = arrivals
+                    .get_mut(&(base.revision.as_str(), base.content_hash.as_str()))
+                    .and_then(Vec::pop);
+            }
+        }
     }
 
     /// On Windows, split off the removals that free a name this cycle writes under

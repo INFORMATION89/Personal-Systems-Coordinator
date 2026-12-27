@@ -92,6 +92,8 @@ pub(super) enum Removal<'a> {
         path: &'a str,
         local: &'a IndexEntry,
         record: &'a DeletionRecord,
+        /// Where the same bytes arrive in this cycle. A moved note is not a deletion.
+        moved_to: Option<&'a str>,
     },
 }
 
@@ -100,6 +102,16 @@ impl Removal<'_> {
         match self {
             Self::Outgoing { path, .. } | Self::Incoming { path, .. } => path,
         }
+    }
+
+    fn moved(&self) -> bool {
+        matches!(
+            self,
+            Self::Incoming {
+                moved_to: Some(_),
+                ..
+            }
+        )
     }
 
     fn add_to_fingerprint(&self, hasher: &mut Sha256) {
@@ -115,6 +127,7 @@ impl Removal<'_> {
                 path,
                 local,
                 record,
+                ..
             } => [
                 "incoming",
                 path,
@@ -130,12 +143,16 @@ impl Removal<'_> {
     }
 }
 
+/// Hold a large batch of deletions until the host approves it. Moves are left out of
+/// both counts and of the approved fingerprint.
 pub(super) fn require_approval(
     cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
     removals: &[Removal<'_>],
     total: usize,
 ) -> Result<(), SyncError> {
-    let pending = removals.len();
+    let deleted: Vec<_> = removals.iter().filter(|removal| !removal.moved()).collect();
+    let total = total - (removals.len() - deleted.len());
+    let pending = deleted.len();
     if pending as u64 <= cycle.settings.mass_delete_count_threshold
         && (pending as u128) * 100
             <= (total as u128) * u128::from(cycle.settings.mass_delete_percent_threshold)
@@ -143,7 +160,7 @@ pub(super) fn require_approval(
         return Ok(());
     }
     let mut fingerprint = Sha256::new();
-    for removal in removals {
+    for removal in deleted {
         removal.add_to_fingerprint(&mut fingerprint);
     }
     let batch_id = ContentHash::from_hasher(fingerprint).into_string();
@@ -178,13 +195,39 @@ pub(super) async fn apply_removals(
                 remove_outgoing(cycle, progress, path, &current.revision, record).await?;
             }
             Removal::Incoming {
-                path,
-                local,
-                record,
-            } => remove_incoming(cycle, progress, path, local, record).await?,
+                local, moved_to, ..
+            } => {
+                // Not counted as a deletion only while the moved note is really here.
+                if let Some(to) = moved_to
+                    && !arrived(cycle, progress, to, &local.content_hash)?
+                {
+                    return Err(SyncError::LocalChanged);
+                }
+                remove_incoming(cycle, progress, &removal).await?;
+            }
         }
     }
     Ok(())
+}
+
+/// Whether this cycle wrote the moved note at `to` and it is still there. A file
+/// found there is not enough: a disk that ignores capitals or accent encoding
+/// answers for the old name too.
+fn arrived(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    progress: &Progress,
+    to: &str,
+    expected: &str,
+) -> Result<bool, SyncError> {
+    let written = progress
+        .bases
+        .iter()
+        .any(|change| matches!(change, PathChange::Set { path, .. } if path == to));
+    Ok(written
+        && cycle
+            .local
+            .read(to)?
+            .is_some_and(|bytes| ContentHash::of(&bytes).matches(expected)))
 }
 
 async fn remove_outgoing(
@@ -197,6 +240,7 @@ async fn remove_outgoing(
     // Recheck the source absence before publishing a removal. The adapter
     // guards the remote revision and commits its tombstone.
     if cycle.local.read(path)?.is_some() {
+        *cycle.retry_later = true;
         return Ok(());
     }
     let result = if cycle.remote.capabilities().removes_atomically() {
@@ -217,7 +261,7 @@ async fn remove_outgoing(
             }
             forget_path(progress, path);
         }
-        Ok(JournalOutcome::Pending) => {}
+        Ok(JournalOutcome::Pending) => *cycle.retry_later = true,
         Ok(JournalOutcome::Recreated)
         | Err(SyncError::Adapter(AdapterError::PreconditionFailed)) => {
             if let Some(file) = cycle.remote.get(path).await?
@@ -234,10 +278,17 @@ async fn remove_outgoing(
 async fn remove_incoming(
     cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
     progress: &mut Progress,
-    path: &str,
-    local: &IndexEntry,
-    record: &DeletionRecord,
+    removal: &Removal<'_>,
 ) -> Result<(), SyncError> {
+    let &Removal::Incoming {
+        path,
+        local,
+        record,
+        moved_to,
+    } = removal
+    else {
+        return Ok(());
+    };
     let mut id = content_hash(
         format!(
             "local\0{}\0{}\0{}\0{}",
@@ -250,6 +301,12 @@ async fn remove_incoming(
     // before the file moves, so recovery never derives it again.
     while cycle.local.staged_removal(&id)?.is_some() {
         id = content_hash(id.as_bytes());
+    }
+    // A moved note is still here, so it is not offered back.
+    if moved_to.is_none() {
+        cycle
+            .local
+            .record_removal(&id, path, &local.content_hash, record)?;
     }
     let operation = PendingFileOperation::Deletion {
         path: path.into(),
@@ -264,6 +321,8 @@ async fn remove_incoming(
     if let JournalOutcome::Complete = finish_local(cycle, &id, &operation).await? {
         cycle.report.deleted += 1;
         forget_path(progress, path);
+    } else {
+        *cycle.retry_later = true;
     }
     Ok(())
 }
@@ -294,6 +353,10 @@ pub(super) async fn recover_removals(
             ..
         } = &operation
         {
+            if not_started(cycle, &operation).await? {
+                cycle.session.retire_pending(&id, &operation)?;
+                continue;
+            }
             let result = if *publish_tombstone {
                 finish_journaled(cycle, &id, &operation, device_id).await?
             } else {
@@ -306,6 +369,7 @@ pub(super) async fn recover_removals(
                 }
                 JournalOutcome::Pending => {
                     recovery.pending.insert(path.clone());
+                    *cycle.retry_later = true;
                 }
                 JournalOutcome::Recreated => {
                     recovery.recreated.insert(path.clone());
@@ -314,6 +378,30 @@ pub(super) async fn recover_removals(
         }
     }
     Ok(recovery)
+}
+
+/// A removal of a local file that stopped before the file moved. What it was based
+/// on may no longer hold (the moved note may be gone), so the next plan decides.
+async fn not_started(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    operation: &PendingFileOperation,
+) -> Result<bool, SyncError> {
+    let PendingFileOperation::Deletion {
+        path,
+        content_hash: expected,
+        staging_path,
+        publish_tombstone: false,
+        ..
+    } = operation
+    else {
+        return Ok(false);
+    };
+    Ok(cycle.local.staged_removal(staging_path)?.is_none()
+        && cycle
+            .local
+            .read(path)?
+            .is_some_and(|bytes| ContentHash::of(&bytes).matches(expected))
+        && cycle.remote.get(path).await?.is_none())
 }
 
 async fn journal_outgoing(

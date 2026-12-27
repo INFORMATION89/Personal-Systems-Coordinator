@@ -75,6 +75,13 @@ impl HostConfig {
                 "app_folder_name",
                 !folder.eq_ignore_ascii_case(&self.settings.psc_metadata_dir_name),
             ),
+            (
+                "extra_file_path",
+                self.settings
+                    .extra_file_path
+                    .as_deref()
+                    .is_none_or(valid_extra_file_path),
+            ),
         ];
         for (field, valid) in checks {
             if !valid {
@@ -87,6 +94,17 @@ impl HostConfig {
 
 pub(crate) fn valid_folder_component(name: &str) -> bool {
     !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
+}
+
+/// One plain relative path to a file with a name and an extension. The extension
+/// is needed to name its conflict copies.
+pub(crate) fn valid_extra_file_path(path: &str) -> bool {
+    path.split('/').all(valid_folder_component)
+        && path
+            .rsplit('/')
+            .next()
+            .and_then(|name| name.rsplit_once('.'))
+            .is_some_and(|(stem, extension)| !stem.is_empty() && !extension.is_empty())
 }
 
 pub(crate) fn valid_app_id(id: &str) -> bool {
@@ -111,6 +129,9 @@ pub struct Settings {
     pub hash_algorithm: String,
     /// Portable file extensions allowed for app content.
     pub allowed_extensions: Vec<String>,
+    /// One app-relative file to sync by its exact path, with its conflict copies,
+    /// whatever its extension. Ignore rules still apply. The match is case-sensitive.
+    pub extra_file_path: Option<String>,
     /// Globs for names that the scanner should ignore.
     pub ignored_names: Vec<String>,
     /// Days to keep deletion records.
@@ -163,6 +184,7 @@ impl Default for Settings {
             ]
             .map(String::from)
             .to_vec(),
+            extra_file_path: None,
             ignored_names: [
                 ".DS_Store",
                 "Thumbs.db",

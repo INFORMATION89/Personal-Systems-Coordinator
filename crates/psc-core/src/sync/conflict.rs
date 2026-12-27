@@ -11,6 +11,7 @@ use super::report::{BatchProgress, Control};
 use super::{LocalFiles, ObservedRemote, SyncError, SyncReport, check_size, content_hash};
 use crate::config::{CONFLICT_TIMESTAMP_FORMAT, Settings};
 use crate::error::PscError;
+use crate::scanner::ScanPolicy;
 
 /// Host information used to name new conflict copies.
 #[derive(Clone, Copy)]
@@ -30,6 +31,8 @@ pub(super) struct Cycle<'a, 'state, L, R> {
     pub(super) control: &'a Control<'a>,
     pub(super) report: &'a mut SyncReport,
     pub(super) batch: Option<&'a mut BatchProgress>,
+    /// Set when something left out can succeed in a later cycle.
+    pub(super) retry_later: &'a mut bool,
 }
 
 impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
@@ -42,9 +45,12 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
         // An outgoing retry can also record a guarded download. Process existing
         // incoming records first so the outgoing retry can reuse them safely.
         conflicts.sort_by_key(|entry| entry.outgoing);
+        let policy = ScanPolicy::new(self.settings)?;
         for mut entry in conflicts {
             self.check()?;
-            if !entry.staged {
+            // A copy of a file these settings no longer sync waits, staged, until
+            // they do again. Trying it now would fail every sync.
+            if !entry.staged || !policy.accepts(&entry.path) || !policy.accepts(&entry.copy_path) {
                 continue;
             }
             let bytes = self.session.staged_conflict_bytes(&entry)?;
@@ -102,6 +108,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             {
                 let mut conflict = self.stage(path, &bytes, hash, false)?;
                 self.install_copy(&mut conflict, &bytes).await?;
+                *self.retry_later = true;
                 Ok(None)
             }
             Err(error) => Err(error),
@@ -182,7 +189,10 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             match self.write_local_copy(entry, bytes)? {
                 CopyState::Present => break revision,
                 CopyState::Occupied => self.choose_another_name(entry)?,
-                CopyState::Staged => return Ok(None),
+                CopyState::Staged => {
+                    *self.retry_later = true;
+                    return Ok(None);
+                }
             }
         };
 
@@ -312,7 +322,10 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                     return Ok(());
                 }
                 CopyState::Occupied => self.choose_another_name(entry)?,
-                CopyState::Staged => return Ok(()),
+                CopyState::Staged => {
+                    *self.retry_later = true;
+                    return Ok(());
+                }
             }
         }
     }
@@ -370,14 +383,78 @@ fn first_name(
     let (stem, extension) = path.rsplit_once('.').ok_or(AdapterError::Storage)?;
     let label = escaped_label(context.device_label);
     let utc = context.now.to_offset(UtcOffset::UTC);
-    Ok(format!(
-        "{stem} (conflict {label} {:04}-{:02}-{:02} {:02}{:02}).{extension}",
+    let stamp = format!(
+        "{:04}-{:02}-{:02} {:02}{:02}",
         utc.year(),
         u8::from(utc.month()),
         utc.day(),
         utc.hour(),
         utc.minute(),
-    ))
+    );
+    Ok(copy_name(stem, &label, &stamp, extension))
+}
+
+fn copy_name(stem: &str, label: &str, stamp: &str, extension: &str) -> String {
+    format!("{stem} (conflict {label} {stamp}).{extension}")
+}
+
+/// Whether PSC could have named `path` as a conflict copy of `original`,
+/// or as a copy of such a copy.
+pub(crate) fn is_conflict_copy(path: &str, original: &str) -> bool {
+    let Some((stem, extension)) = original.rsplit_once('.') else {
+        return false;
+    };
+    path.rsplit_once('.')
+        .filter(|(_, found)| *found == extension)
+        .is_some_and(|(copy, _)| names_copy(copy, stem, extension))
+}
+
+fn names_copy(copy: &str, stem: &str, extension: &str) -> bool {
+    copy.match_indices(" (conflict ").any(|(at, marker)| {
+        let base = &copy[..at];
+        (base == stem || names_copy(base, stem, extension))
+            && copy[at + marker.len()..]
+                .strip_suffix(')')
+                .is_some_and(|inner| rebuilds(copy, base, inner, extension))
+    })
+}
+
+/// Read the label, time and number out of `inner`, then ask the naming functions
+/// whether they produce this exact name from them.
+fn rebuilds(copy: &str, base: &str, inner: &str, extension: &str) -> bool {
+    let (inner, suffix) = match inner.rsplit_once(' ') {
+        Some((rest, last)) if ends_with_date_and_time(rest) => match last.parse() {
+            Ok(number) if number > 1 => (rest, number),
+            _ => return false,
+        },
+        _ => (inner, 1),
+    };
+    let Some((label, stamp)) = split_stamp(inner) else {
+        return false;
+    };
+    let plain = escaped_label(&label.replace('%', "")) == label.replace('%', "");
+    let first = copy_name(base, label, stamp, extension);
+    plain && numbered_name(&first, suffix).is_ok_and(|name| name == format!("{copy}.{extension}"))
+}
+
+fn ends_with_date_and_time(text: &str) -> bool {
+    split_stamp(text).is_some()
+}
+
+/// Split "label YYYY-MM-DD HHMM" into the label and the time.
+fn split_stamp(text: &str) -> Option<(&str, &str)> {
+    let at = text.len().checked_sub(CONFLICT_TIMESTAMP_FORMAT.len())?;
+    let (head, stamp) = (text.get(..at)?, text.get(at..)?);
+    let shaped = stamp
+        .bytes()
+        .zip(CONFLICT_TIMESTAMP_FORMAT.bytes())
+        .all(|(found, expected)| match expected {
+            b'-' | b' ' => found == expected,
+            _ => found.is_ascii_digit(),
+        });
+    head.strip_suffix(' ')
+        .filter(|label| shaped && !label.is_empty())
+        .map(|label| (label, stamp))
 }
 
 fn escaped_label(label: &str) -> String {
