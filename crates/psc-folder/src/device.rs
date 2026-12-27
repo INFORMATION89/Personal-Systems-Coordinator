@@ -184,8 +184,9 @@ impl<P: FolderPlatform> DeviceFolder<P> {
             return Ok(());
         }
         self.guarded(|| {
-            // The bytes go first. A record left without them is not shown, and
-            // forgetting again removes it. Bytes left without a record stay forever.
+            // The bytes go first, because bytes left without a record stay forever.
+            // A stop between the two leaves a small record that is not listed, so
+            // the app cannot see it to retry. It is harmless.
             self.discard(&self.copy_path(id))?;
             self.discard(&self.record_path(id))
         })
