@@ -109,6 +109,25 @@ Use the typed variants and structured fields at the host boundary for
 localized messages. See the [error specification](../spec/ERRORS.md) and
 [exported errors](../crates/psc-ffi/src/api/error.rs).
 
+## Notes a sync removed from this device
+
+When a sync deletes a note because another device deleted it, PSC keeps the
+bytes. `listRemovedNotes` returns each one, newest first, with an `id`, the
+original `path`, the time and the device that deleted it. `readRemovedNote(id)`
+returns the bytes. `forgetRemovedNote(id)` deletes them for good, and fails with
+`sync_in_progress` while a sync still has to finish that removal.
+
+- To restore a note, write the bytes back to its path. The next sync treats it
+  as a new note and sends it to every device.
+- An entry is hidden while the same bytes are at its path again. A note removed
+  twice can have two entries.
+- PSC never deletes kept bytes by itself, so they grow until the app forgets
+  them. Clearing the app's data directory deletes them. An entry whose bytes are
+  gone is not listed. A list that cannot be read is an error, not an empty list.
+- Moved notes are not listed on the GitHub route. A folder workspace lists a
+  renamed note under its old name.
+- Deletions that happened before this version of PSC are not listed.
+
 ## Windows file behaviour (alpha)
 
 PSC refuses symbolic links, junctions and other reparse points inside the app and

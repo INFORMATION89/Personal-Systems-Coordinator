@@ -17,8 +17,8 @@ use deletion::{DeletionHistory, recover_removals, timestamp};
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use psc_adapter::{
-    AdapterError, Applied, Capabilities, Change as StorageChange, Listing, StorageAdapter,
-    StoredFile, WriteGuard,
+    AdapterError, Applied, Capabilities, Change as StorageChange, DeletionRecord, Listing,
+    StorageAdapter, StoredFile, WriteGuard,
 };
 use psc_state::{
     BaseEntry, ConflictCopy, IndexEntry, PathChange, Progress, Snapshot, StateError, SyncSession,
@@ -88,6 +88,20 @@ pub trait LocalFiles {
         expected: &str,
         staging_key: &str,
     ) -> Result<(), SyncError>;
+
+    /// Note what [`Self::stage_removal`] is about to remove, for a list the user can see.
+    ///
+    /// Called before the file moves, and not for a note that only moved. The default
+    /// keeps no list.
+    fn record_removal(
+        &mut self,
+        _staging_key: &str,
+        _path: &str,
+        _content_hash: &str,
+        _record: &DeletionRecord,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
 
     /// Read previously staged local bytes from outside the content scan.
     fn staged_removal(&mut self, staging_key: &str) -> Result<Option<Vec<u8>>, SyncError>;

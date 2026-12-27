@@ -85,6 +85,11 @@ impl Pair {
         Ok(())
     }
 
+    /// The paths the receiver put on its list of removed notes.
+    fn listed(&self) -> String {
+        fs::read_to_string(self.receiver.staging.join("listed")).unwrap_or_default()
+    }
+
     /// The counts the receiver is asked to approve.
     async fn asked(&mut self) -> Result<String, Box<dyn Error>> {
         let error = self
@@ -135,6 +140,8 @@ async fn a_renamed_notebook_arrives_without_asking() -> Result<(), Box<dyn Error
             Some(name)
         );
     }
+    // A moved note is not offered back as a removed one.
+    assert_eq!(pair.listed(), "");
     Ok(())
 }
 

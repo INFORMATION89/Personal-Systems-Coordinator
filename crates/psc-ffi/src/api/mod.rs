@@ -5,6 +5,7 @@ mod error;
 mod files;
 mod github;
 mod records;
+mod removed;
 mod renewal;
 mod synchronization;
 
@@ -23,7 +24,7 @@ use psc_core::{
 };
 use psc_folder::{DeviceFolder, FolderAdapter, FolderConfig, FolderPlatform, Uncoordinated};
 use psc_github::{BranchWatch, GitHubRepository};
-use psc_state::{Scope, StateInspection, StateStore};
+use psc_state::{PendingFileOperation, Scope, StateInspection, StateStore};
 
 pub use config::{Config, ConfigOverrides};
 pub(crate) use config::{http_settings, repository_config};
@@ -38,6 +39,7 @@ pub use synchronization::SyncCancellation;
 
 use github::{GitHubLink, GitHubSignIn, GitHubTarget};
 pub use records::{AppInfo, ConflictInfo, DeviceInfo, Status, WorkspaceInfo};
+pub use removed::RemovedNote;
 use renewal::{GitHubCycle, Renewal};
 
 const FOLDER_ROUTE: &str = "folder";
@@ -429,6 +431,55 @@ impl Psc {
             .into_iter()
             .map(Into::into)
             .collect())
+    }
+
+    /// Notes another device's change removed here, newest first.
+    ///
+    /// PSC keeps the removed bytes until `forget_removed_note`; it never clears them
+    /// itself. A moved note is not listed, nor is one whose bytes are back at the same
+    /// path. Works while disconnected. An unreadable store is an error, never an empty list.
+    pub fn list_removed_notes(&self) -> Result<Vec<RemovedNote>, PscError> {
+        removed::list(&self.removed_store(Uncoordinated)?)
+    }
+
+    /// The bytes of a listed note, or nothing when `id` is unknown or no longer listed.
+    ///
+    /// Writing them back is the app's job. The next sync treats the file as new.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exported methods take owned strings"
+    )]
+    pub fn read_removed_note(&self, id: String) -> Result<Option<Vec<u8>>, PscError> {
+        removed::read(&self.removed_store(Uncoordinated)?, &id)
+    }
+
+    /// Delete a removed note's kept bytes for good. An unknown `id` changes nothing.
+    ///
+    /// Fails with `SyncInProgress` while a sync is running or has that removal to finish.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exported methods take owned strings"
+    )]
+    pub fn forget_removed_note(&self, id: String) -> Result<(), PscError> {
+        let state = self.state_path()?;
+        let local = canonical_dir(&self.config.local_folder, "local_folder")?;
+        let data = state.parent().ok_or(PscError::StorageError)?;
+        let mut store = state
+            .try_exists()
+            .map_err(|_| PscError::StorageError)?
+            .then(|| self.open_state(&state))
+            .transpose()?;
+        let session = store.as_mut().map(StateStore::try_sync).transpose()?;
+        if let Some(session) = &session
+            && session.pending_operations()?.iter().any(|(_, operation)| {
+                matches!(operation, PendingFileOperation::Deletion { staging_path, .. }
+                    if DeviceFolder::<Uncoordinated>::removal_id(staging_path) == id)
+            })
+        {
+            return Err(PscError::SyncInProgress);
+        }
+        let lease = Lease::acquire(self.coordinator()?, &[&local, data])?;
+        Ok(self.removed_store(lease.platform())?.forget_removal(&id)?)
     }
 
     /// Approve exactly the deletion batch presented to the host.
@@ -978,6 +1029,19 @@ impl Psc {
 
     fn inspect_state(&self, path: &Path) -> Result<StateInspection, PscError> {
         Ok(StateInspection::open(path)?.with_busy_timeout(self.state_busy_timeout())?)
+    }
+
+    fn removed_store<P: FolderPlatform>(&self, platform: P) -> Result<DeviceFolder<P>, PscError> {
+        let state = self.state_path()?;
+        let local = canonical_dir(&self.config.local_folder, "local_folder")?;
+        let data = state.parent().ok_or(PscError::StorageError)?;
+        Ok(DeviceFolder::open(
+            &local,
+            data,
+            &self.config.app_id,
+            self.config.settings.max_file_size_bytes,
+            platform,
+        )?)
     }
 
     fn state_path(&self) -> Result<PathBuf, PscError> {

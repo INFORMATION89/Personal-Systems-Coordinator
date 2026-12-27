@@ -356,6 +356,21 @@ struct FixtureFolder<'a> {
 }
 
 impl LocalFiles for FixtureFolder<'_> {
+    fn record_removal(
+        &mut self,
+        _key: &str,
+        path: &str,
+        _hash: &str,
+        _record: &psc_adapter::DeletionRecord,
+    ) -> Result<(), SyncError> {
+        fs::create_dir_all(self.staging).map_err(|_| AdapterError::Storage)?;
+        let listed = self.staging.join("listed");
+        let mut paths = fs::read_to_string(&listed).unwrap_or_default();
+        paths.push_str(path);
+        paths.push('\n');
+        fs::write(listed, paths).map_err(|_| AdapterError::Storage)?;
+        Ok(())
+    }
     fn scan(
         &mut self,
         previous: &BTreeMap<String, IndexEntry>,

@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use psc_adapter::{AdapterError, StoredFile, WriteGuard};
+use serde::{Deserialize, Serialize};
 
 use crate::rooted::{Rooted, component, regular_and_local, revision};
 use crate::{FolderPlatform, folder::hash_bytes};
@@ -10,6 +11,22 @@ use crate::{FolderPlatform, folder::hash_bytes};
 const STAGING: &str = "local-recovery";
 const SCRATCH: &str = "scratch";
 const REMOVED: &str = "removed";
+const RECORDS: &str = "removed-records";
+/// A record holds a path, a device ID, a time and a hash.
+const MAX_RECORD_BYTES: u64 = 64 * 1024;
+
+/// What was removed, saved beside the recovery copy of its bytes.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RemovalRecord {
+    /// App-relative path the file had.
+    pub path: String,
+    /// Device that removed it.
+    pub device_id: String,
+    /// UTC removal time in RFC 3339 format.
+    pub removed_at: String,
+    /// Hash of the removed bytes, as the caller formats it.
+    pub content_hash: String,
+}
 
 /// Device-local files and a separate private directory for durable recovery.
 pub struct DeviceFolder<P> {
@@ -18,6 +35,7 @@ pub struct DeviceFolder<P> {
     platform: P,
     scratch: String,
     removed: String,
+    records: String,
     limit: u64,
 }
 
@@ -45,6 +63,7 @@ impl<P: FolderPlatform> DeviceFolder<P> {
             limit,
             scratch: format!("{STAGING}/{app}/{SCRATCH}"),
             removed: format!("{STAGING}/{app}/{REMOVED}"),
+            records: format!("{STAGING}/{app}/{RECORDS}"),
         })
     }
 
@@ -101,8 +120,92 @@ impl<P: FolderPlatform> DeviceFolder<P> {
         self.staging.read(&self.staged_path(key), self.limit)
     }
 
+    /// Save what a removal under `key` is about to take away.
+    ///
+    /// Write this before the file moves, so a removed file is never left unlisted.
+    pub fn record_removal(&self, key: &str, record: &RemovalRecord) -> Result<(), AdapterError> {
+        let bytes = serde_json::to_vec(record).map_err(|_| AdapterError::Storage)?;
+        let path = self.record_path(&hash_bytes(key.as_bytes()));
+        self.guarded(|| {
+            self.staging
+                .publish(&path, &self.scratch, &bytes, true)
+                .map(drop)
+        })
+    }
+
+    /// Every readable removal record with its ID. A damaged record is skipped.
+    ///
+    /// A record can exist without its recovery copy; check [`Self::removed_copy`].
+    pub fn removal_records(&self) -> Result<Vec<(String, RemovalRecord)>, AdapterError> {
+        let mut ids = Vec::new();
+        self.staging.walk(&self.records, |entry| {
+            if let Some((_, name)) = entry.path.rsplit_once('/') {
+                ids.push(name.to_owned());
+            }
+            Ok(false)
+        })?;
+        let mut records = Vec::new();
+        for id in ids {
+            let file = match self.staging.read(&self.record_path(&id), MAX_RECORD_BYTES) {
+                Ok(file) => file,
+                Err(AdapterError::FileTooLarge { .. } | AdapterError::PermissionDenied) => continue,
+                Err(error) => return Err(error),
+            };
+            if let Some(record) = file.and_then(|file| serde_json::from_slice(&file.bytes).ok()) {
+                records.push((id, record));
+            }
+        }
+        Ok(records)
+    }
+
+    /// The kept bytes for an ID returned by [`Self::removal_records`].
+    ///
+    /// Any other ID finds nothing: the caller's text never becomes a path.
+    pub fn removed_copy(&self, id: &str) -> Result<Option<StoredFile>, AdapterError> {
+        if !self.has_record(id)? {
+            return Ok(None);
+        }
+        self.staging.read(&self.copy_path(id), u64::MAX)
+    }
+
+    /// Delete the record and the kept bytes. An unknown ID changes nothing.
+    pub fn forget_removal(&self, id: &str) -> Result<(), AdapterError> {
+        if !self.has_record(id)? {
+            return Ok(());
+        }
+        self.guarded(|| {
+            // The record goes first: bytes without a record are never listed.
+            self.discard(&self.record_path(id))?;
+            self.discard(&self.copy_path(id))
+        })
+    }
+
+    fn discard(&self, path: &str) -> Result<(), AdapterError> {
+        if let Some(file) = self.staging.read(path, u64::MAX)? {
+            self.staging.remove_guarded(path, &file.revision)?;
+        }
+        Ok(())
+    }
+
+    /// The ID a removal staged under `key` is listed as.
+    pub fn removal_id(key: &str) -> String {
+        hash_bytes(key.as_bytes())
+    }
+
+    fn has_record(&self, id: &str) -> Result<bool, AdapterError> {
+        Ok(self.removal_records()?.iter().any(|(known, _)| known == id))
+    }
+
+    fn record_path(&self, id: &str) -> String {
+        format!("{}/{id}", self.records)
+    }
+
+    fn copy_path(&self, id: &str) -> String {
+        format!("{}/{id}", self.removed)
+    }
+
     fn staged_path(&self, key: &str) -> String {
-        format!("{}/{}", self.removed, hash_bytes(key.as_bytes()))
+        self.copy_path(&hash_bytes(key.as_bytes()))
     }
 
     fn guarded<T>(

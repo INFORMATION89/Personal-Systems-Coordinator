@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use psc_adapter::{AdapterError, WriteGuard};
+use psc_adapter::{AdapterError, DeletionRecord, WriteGuard};
 use psc_core::{
     config::Settings,
     scanner::{ScanResult, index_local_path, scan_local},
     sync::{LocalFiles, SyncError, content_hash},
 };
-use psc_folder::{DeviceFolder, FolderPlatform};
+use psc_folder::{DeviceFolder, FolderPlatform, RemovalRecord};
 use psc_state::IndexEntry;
 
 use super::PscError;
@@ -153,6 +153,24 @@ impl<P: FolderPlatform> LocalFiles for Local<P> {
             return Err(SyncError::LocalChanged);
         }
         Ok(self.disk.stage_removal(path, &file.revision, key)?)
+    }
+
+    fn record_removal(
+        &mut self,
+        key: &str,
+        path: &str,
+        content_hash: &str,
+        record: &DeletionRecord,
+    ) -> Result<(), SyncError> {
+        Ok(self.disk.record_removal(
+            key,
+            &RemovalRecord {
+                path: path.into(),
+                device_id: record.device_id.clone(),
+                removed_at: record.deleted_at.clone(),
+                content_hash: content_hash.into(),
+            },
+        )?)
     }
 
     fn staged_removal(&mut self, key: &str) -> Result<Option<Vec<u8>>, SyncError> {

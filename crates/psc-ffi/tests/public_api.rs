@@ -11,7 +11,7 @@ use psc_ffi::{
     ChangeCheck, Config, ConnectResponse, ConnectStep, Psc, PscError, Route, Status, StatusEvent,
     StatusListener, SyncReport, WorkspaceInfo,
 };
-use psc_state::{NewConflictCopy, Scope, StateStore};
+use psc_state::{DeletionStage, NewConflictCopy, PendingFileOperation, Scope, StateStore};
 use serde_json::json;
 
 const WORKSPACE: &str = "fe87ff00-db14-4aa8-b732-7d1a930736fe";
@@ -1124,5 +1124,243 @@ async fn folder_sync_timing_report() -> Result<(), Box<dyn std::error::Error>> {
     for row in rows {
         println!("{row}");
     }
+    Ok(())
+}
+
+/// Two folder devices that both hold `files`, ready for one of them to delete some.
+async fn synced_pair(
+    first: &Fixture,
+    second: &Fixture,
+    lease: &Arc<Mutex<LeaseState>>,
+    files: &[(&str, &[u8])],
+) -> TestResult<(Arc<Psc>, Arc<Psc>)> {
+    let psc = coordinated(first, lease)?;
+    let other = coordinated(second, lease)?;
+    let empty = first.root.with_file_name("empty workspace");
+    fs::create_dir(&empty)?;
+    initialize_and_join(&psc, &other, &empty).await?;
+    fs::create_dir(first.local.join("notes"))?;
+    for (path, bytes) in files {
+        fs::write(first.local.join(path), bytes)?;
+    }
+    assert_eq!(psc.clone().sync_now(None, None).await?.error, None);
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+    Ok((psc, other))
+}
+
+/// Text from the caller is looked up, never used as a path.
+fn assert_hostile_ids_find_nothing(second: &Fixture, other: &Psc) -> TestResult {
+    let outside = second.data.join("outside");
+    fs::write(&outside, b"not a removed note")?;
+    for hostile in ["../../outside", "/etc/hosts", "..", "", "sample.sqlite"] {
+        assert_eq!(other.read_removed_note(hostile.into())?, None);
+        other.forget_removed_note(hostile.into())?;
+    }
+    assert!(outside.exists() && second.data.join("sample.sqlite").exists());
+    Ok(())
+}
+
+/// A restored note is a new note to the next sync: it goes back to every device.
+async fn assert_restore_syncs_back(
+    (first, psc): (&Fixture, &Arc<Psc>),
+    (second, other): (&Fixture, &Arc<Psc>),
+) -> TestResult {
+    fs::write(second.local.join("notes/gone.md"), b"words to keep")?;
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+    assert_eq!(psc.clone().sync_now(None, None).await?.error, None);
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+    for device in [&first, &second] {
+        assert_eq!(
+            fs::read(device.local.join("notes/gone.md"))?,
+            b"words to keep"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_note_another_device_deleted_can_be_listed_read_and_forgotten() -> TestResult {
+    let (first, second) = (Fixture::new()?, Fixture::new()?);
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let kept: &[u8] = b"a note that stays";
+    let (psc, other) = synced_pair(
+        &first,
+        &second,
+        &lease,
+        &[
+            ("notes/gone.md", b"words to keep"),
+            ("notes/a.md", kept),
+            ("notes/b.md", b"two"),
+            ("notes/c.md", b"three"),
+            ("notes/d.md", b"four"),
+        ],
+    )
+    .await?;
+    assert_eq!(other.list_removed_notes()?, []);
+
+    fs::remove_file(first.local.join("notes/gone.md"))?;
+    psc.clone().sync_now(None, None).await?;
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+    assert!(!second.local.join("notes/gone.md").exists());
+
+    let listed = other.list_removed_notes()?;
+    let [note] = listed.as_slice() else {
+        return Err(format!("expected one removed note, got {}", listed.len()).into());
+    };
+    assert_eq!(note.path, "notes/gone.md");
+    assert!(!note.device_id.is_empty() && !note.removed_at.is_empty());
+    assert_eq!(
+        other.read_removed_note(note.id.clone())?.as_deref(),
+        Some(b"words to keep".as_slice())
+    );
+    // The device that deleted it did not have it removed by a sync.
+    assert_eq!(psc.list_removed_notes()?, []);
+
+    assert_hostile_ids_find_nothing(&second, &other)?;
+
+    // Putting the same bytes back takes it off the list; removing them again brings it back.
+    fs::write(second.local.join("notes/gone.md"), b"words to keep")?;
+    assert_eq!(other.list_removed_notes()?, []);
+    assert_eq!(other.read_removed_note(note.id.clone())?, None);
+    fs::remove_file(second.local.join("notes/gone.md"))?;
+    assert_eq!(other.list_removed_notes()?, listed);
+
+    assert_restore_syncs_back((&first, &psc), (&second, &other)).await?;
+    // Deleted again, it is listed once for each time a sync removed it.
+    fs::remove_file(first.local.join("notes/gone.md"))?;
+    assert_eq!(psc.clone().sync_now(None, None).await?.error, None);
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+    let listed = other.list_removed_notes()?;
+    let [note, earlier] = listed.as_slice() else {
+        return Err(format!("expected two entries, got {}", listed.len()).into());
+    };
+
+    // The list survives disconnecting, and forgetting is final.
+    other.disconnect(true)?;
+    assert_eq!(other.list_removed_notes()?, listed);
+    other.forget_removed_note(note.id.clone())?;
+    assert_eq!(other.list_removed_notes()?, std::slice::from_ref(earlier));
+    other.forget_removed_note(earlier.id.clone())?;
+    assert_eq!(other.list_removed_notes()?, []);
+    assert_eq!(other.read_removed_note(note.id.clone())?, None);
+    let recovery = second.data.join("local-recovery/sample");
+    assert_eq!(fs::read_dir(recovery.join("removed"))?.count(), 0);
+    assert_eq!(fs::read_dir(recovery.join("removed-records"))?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_removed_list_never_offers_a_note_it_cannot_give_back() -> TestResult {
+    let (first, second) = (Fixture::new()?, Fixture::new()?);
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let (psc, other) = synced_pair(
+        &first,
+        &second,
+        &lease,
+        &[
+            ("notes/x.md", b"first"),
+            ("notes/y.md", b"second"),
+            ("notes/a.md", b"a"),
+            ("notes/b.md", b"b"),
+            ("notes/c.md", b"c"),
+            ("notes/d.md", b"d"),
+            ("notes/e.md", b"e"),
+            ("notes/f.md", b"f"),
+        ],
+    )
+    .await?;
+    fs::remove_file(first.local.join("notes/x.md"))?;
+    fs::remove_file(first.local.join("notes/y.md"))?;
+    psc.clone().sync_now(None, None).await?;
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+    let listed = other.list_removed_notes()?;
+    assert_eq!(listed.len(), 2);
+
+    // Bytes lost from the private folder: the entry is hidden, the other stays.
+    let recovery = second.data.join("local-recovery/sample");
+    let x = listed
+        .iter()
+        .find(|note| note.path == "notes/x.md")
+        .ok_or("x is not listed")?;
+    fs::remove_file(recovery.join("removed").join(&x.id))?;
+    let listed = other.list_removed_notes()?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].path, "notes/y.md");
+
+    // A damaged record is skipped.
+    fs::write(recovery.join("removed-records").join(&listed[0].id), b"{")?;
+    assert_eq!(other.list_removed_notes()?, []);
+
+    // A store that cannot be read is an error, not an empty list.
+    fs::remove_dir_all(recovery.join("removed-records"))?;
+    fs::write(recovery.join("removed-records"), b"not a folder")?;
+    assert!(other.list_removed_notes().is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_note_stays_until_it_is_listed_and_a_half_removed_one_cannot_be_forgotten() -> TestResult
+{
+    let (first, second) = (Fixture::new()?, Fixture::new()?);
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let (psc, other) = synced_pair(
+        &first,
+        &second,
+        &lease,
+        &[
+            ("notes/x.md", b"words"),
+            ("notes/a.md", b"a"),
+            ("notes/b.md", b"b"),
+            ("notes/c.md", b"c"),
+            ("notes/d.md", b"d"),
+        ],
+    )
+    .await?;
+    fs::remove_file(first.local.join("notes/x.md"))?;
+    assert_eq!(psc.clone().sync_now(None, None).await?.error, None);
+
+    // The list cannot be written, so the sync must not take the note away.
+    let recovery = second.data.join("local-recovery/sample");
+    fs::create_dir_all(&recovery)?;
+    fs::write(recovery.join("removed-records"), b"not a folder")?;
+    let report = other.clone().sync_now(None, None).await;
+    assert!(report.map_or(true, |report| report.error.is_some()));
+    assert_eq!(fs::read(second.local.join("notes/x.md"))?, b"words");
+
+    fs::remove_file(recovery.join("removed-records"))?;
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+    let listed = other.list_removed_notes()?;
+    assert_eq!(listed.len(), 1);
+
+    // A removal a sync still has to finish needs these bytes.
+    {
+        let mut state = StateStore::open_existing(&second.state())?;
+        state.try_sync()?.record_pending(
+            "unfinished",
+            &PendingFileOperation::Deletion {
+                path: "notes/x.md".into(),
+                expected_revision: "1".into(),
+                content_hash: "1".into(),
+                // The key PSC derives for this removal, which its id is a hash of.
+                staging_path: psc_core::sync::content_hash(
+                    format!(
+                        "local\0notes/x.md\0{}\0{}\0{}",
+                        psc_core::sync::content_hash(b"words"),
+                        listed[0].device_id,
+                        listed[0].removed_at
+                    )
+                    .as_bytes(),
+                ),
+                deleted_at: CREATED.into(),
+                publish_tombstone: false,
+                stage: DeletionStage::Planned,
+            },
+        )?;
+    }
+    assert!(matches!(
+        other.forget_removed_note(listed[0].id.clone()),
+        Err(PscError::SyncInProgress)
+    ));
+    assert_eq!(other.list_removed_notes()?, listed);
     Ok(())
 }

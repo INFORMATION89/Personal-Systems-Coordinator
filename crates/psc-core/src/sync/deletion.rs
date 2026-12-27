@@ -195,10 +195,7 @@ pub(super) async fn apply_removals(
                 remove_outgoing(cycle, progress, path, &current.revision, record).await?;
             }
             Removal::Incoming {
-                path,
-                local,
-                record,
-                moved_to,
+                local, moved_to, ..
             } => {
                 // Not counted as a deletion only while the moved note is really here.
                 if let Some(to) = moved_to
@@ -209,7 +206,7 @@ pub(super) async fn apply_removals(
                 {
                     return Err(SyncError::LocalChanged);
                 }
-                remove_incoming(cycle, progress, path, local, record).await?;
+                remove_incoming(cycle, progress, &removal).await?;
             }
         }
     }
@@ -264,10 +261,17 @@ async fn remove_outgoing(
 async fn remove_incoming(
     cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
     progress: &mut Progress,
-    path: &str,
-    local: &IndexEntry,
-    record: &DeletionRecord,
+    removal: &Removal<'_>,
 ) -> Result<(), SyncError> {
+    let &Removal::Incoming {
+        path,
+        local,
+        record,
+        moved_to,
+    } = removal
+    else {
+        return Ok(());
+    };
     let mut id = content_hash(
         format!(
             "local\0{}\0{}\0{}\0{}",
@@ -280,6 +284,12 @@ async fn remove_incoming(
     // before the file moves, so recovery never derives it again.
     while cycle.local.staged_removal(&id)?.is_some() {
         id = content_hash(id.as_bytes());
+    }
+    // A moved note is still here, so it is not offered back.
+    if moved_to.is_none() {
+        cycle
+            .local
+            .record_removal(&id, path, &local.content_hash, record)?;
     }
     let operation = PendingFileOperation::Deletion {
         path: path.into(),
