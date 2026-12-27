@@ -197,6 +197,7 @@ async fn remove_outgoing(
     // Recheck the source absence before publishing a removal. The adapter
     // guards the remote revision and commits its tombstone.
     if cycle.local.read(path)?.is_some() {
+        *cycle.retry_later = true;
         return Ok(());
     }
     let result = if cycle.remote.capabilities().removes_atomically() {
@@ -217,7 +218,7 @@ async fn remove_outgoing(
             }
             forget_path(progress, path);
         }
-        Ok(JournalOutcome::Pending) => {}
+        Ok(JournalOutcome::Pending) => *cycle.retry_later = true,
         Ok(JournalOutcome::Recreated)
         | Err(SyncError::Adapter(AdapterError::PreconditionFailed)) => {
             if let Some(file) = cycle.remote.get(path).await?
@@ -264,6 +265,8 @@ async fn remove_incoming(
     if let JournalOutcome::Complete = finish_local(cycle, &id, &operation).await? {
         cycle.report.deleted += 1;
         forget_path(progress, path);
+    } else {
+        *cycle.retry_later = true;
     }
     Ok(())
 }
@@ -306,6 +309,7 @@ pub(super) async fn recover_removals(
                 }
                 JournalOutcome::Pending => {
                     recovery.pending.insert(path.clone());
+                    *cycle.retry_later = true;
                 }
                 JournalOutcome::Recreated => {
                     recovery.recreated.insert(path.clone());

@@ -49,6 +49,10 @@ struct Replies {
     content_gets: u32,
     content_deletes: u32,
     fault: Option<fixture_replay::WireFault>,
+    /// Another device's commit, landing right after the next tree listing.
+    commit_after_listing: Option<(String, Vec<u8>)>,
+    tip_requests: u32,
+    unmodified_tips: u32,
 }
 
 impl Replies {
@@ -82,6 +86,9 @@ impl Replies {
             content_gets: 0,
             content_deletes: 0,
             fault: None,
+            commit_after_listing: None,
+            tip_requests: 0,
+            unmodified_tips: 0,
         }
     }
 
@@ -124,7 +131,11 @@ impl Replies {
                 if path.strip_prefix("/git/trees/") == Some(self.root.as_str()) =>
             {
                 assert_eq!(request.url().query(), Some("recursive=1"));
-                ok(tree_listing(&self.root, &self.files))
+                let listing = tree_listing(&self.root, &self.files);
+                if let Some((path, bytes)) = self.commit_after_listing.take() {
+                    self.outside_write(path, bytes);
+                }
+                ok(listing)
             }
             (&Method::GET, path)
                 if path
@@ -298,6 +309,41 @@ impl Transport for Recorded {
             .map_err(|_| RepositoryError::Incomplete)?
             .reply(request)?;
         Ok((status, response.to_string().into_bytes()))
+    }
+
+    async fn send_conditional(
+        &self,
+        request: Request,
+        _: u64,
+    ) -> Result<Conditional, RepositoryError> {
+        std::future::ready(self.answer_conditional(request)).await
+    }
+}
+
+impl Recorded {
+    /// Answer as GitHub does for a matching `If-None-Match`.
+    fn answer_conditional(&self, request: Request) -> Result<Conditional, RepositoryError> {
+        let mut replies = self.0.lock().map_err(|_| RepositoryError::Incomplete)?;
+        let sent = request
+            .headers()
+            .get(psc_transport::header::IF_NONE_MATCH)
+            .cloned();
+        let (status, response) = replies.reply(request)?;
+        replies.tip_requests += 1;
+        let etag = format!("\"{}\"", replies.tip);
+        if status == StatusCode::OK && sent.is_some_and(|sent| sent == etag.as_str()) {
+            replies.unmodified_tips += 1;
+            return Ok(Conditional {
+                status: StatusCode::NOT_MODIFIED,
+                etag: None,
+                body: Vec::new(),
+            });
+        }
+        Ok(Conditional {
+            status,
+            etag: Some(etag),
+            body: response.to_string().into_bytes(),
+        })
     }
 }
 
@@ -495,14 +541,13 @@ async fn a_case_only_rename_travels_through_github_to_another_windows_device()
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
 struct CaseDevice {
+    database: std::path::PathBuf,
     content: std::path::PathBuf,
     staging: std::path::PathBuf,
     state: StateStore,
 }
 
-#[cfg(target_os = "windows")]
 impl CaseDevice {
     fn new(root: &Path, name: &str, id: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let content = root.join(name);
@@ -511,9 +556,11 @@ impl CaseDevice {
             workspace_id: WORKSPACE,
             app_id: "sample",
         };
-        let mut state = StateStore::open(&root.join(format!("{name}.sqlite")), scope, id)?;
+        let database = root.join(format!("{name}.sqlite"));
+        let mut state = StateStore::open(&database, scope, id)?;
         state.try_sync()?.bind_route("github")?;
         Ok(Self {
+            database,
             content,
             staging: root.join(format!("{name}-staging")),
             state,
@@ -525,11 +572,22 @@ impl CaseDevice {
         repository: &Repository,
         network: &Recorded,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.sync_with(repository, network, &Settings::default(), &mut [])
+            .await
+    }
+
+    async fn sync_with(
+        &mut self,
+        repository: &Repository,
+        network: &Recorded,
+        settings: &Settings,
+        install_faults: &mut [fixture_replay::InstallFault],
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut local = FixtureFolder {
             content: &self.content,
             staging: &self.staging,
             cancel_before_put: None,
-            install_faults: &mut [],
+            install_faults,
         };
         let mut adapter = Batch::new(repository, network, config())?;
         let cancel = CancellationToken::default();
@@ -547,7 +605,7 @@ impl CaseDevice {
                 &mut self.state,
                 &mut local,
                 &mut adapter,
-                &Settings::default(),
+                settings,
                 options,
                 |_| {},
             )
@@ -851,3 +909,5 @@ fn produces_a_git_compatible_blob_id() {
 }
 
 mod fixture_replay;
+
+mod change_check;

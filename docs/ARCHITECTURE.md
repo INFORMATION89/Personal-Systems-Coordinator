@@ -223,6 +223,8 @@ What "PSC can give the information needed to other apps" means in v1:
 
 The host app decides **when** to sync: on app start, after edits (debounced), on a timer while open, and when the operating system allows background work. PSC accepts a time budget and a cancellation token. If a remote batch commit succeeds, PSC records its checkpoint and completes conflict-copy bookkeeping even when cancellation or the budget became due during publication.
 
+**Checking for changes.** `check_for_changes` sends one conditional request for the branch tip and compares the answer with the stored checkpoint. It takes no file lease and writes nothing. An app that syncs by itself calls it on a timer and syncs when the answer is `Changed`; edits made on this device are the app's to notice. A folder route always answers `Changed`. A sync that leaves work a later sync can finish (a busy file, a copy waiting for its name, a pending removal) keeps the old checkpoint, so the next check asks again. A sync that fails because a file is too large answers `Unchanged` until the branch moves or the app restarts.
+
 #### Guarded destination writes
 
 Creating a file requires a no-overwrite operation. Replacing an existing file requires an atomic revision check and replacement, or enforced coordination covering every writer from the check through durable replacement. A temporary file and atomic rename alone do not provide that guarantee. This applies to local editor saves during a download and to the folder adapter's destination.
@@ -322,7 +324,7 @@ Exported through UniFFI as one object, `Psc`:
 | Setup | `Psc::new(config, platform_services)` where `config` holds the app ID, app folder name, local folder, data directory, provider client IDs, limits, allowed types and ignore list |
 | Connect | `begin_connect(route) -> ConnectStep` (an authorization URL, a device code to show, or a folder request); `complete_connect(response)`; `disconnect(keep_local_files: bool)` |
 | Workspace | `open_or_create_workspace() -> WorkspaceInfo`; `list_apps()`; `list_devices()` |
-| Sync | `sync_now(budget, cancel) -> SyncReport`; `status() -> SyncStatus`; `subscribe(listener)` for status events; `confirm_pending_deletions(batch_id)` (the id comes from `confirmation_required`; a replaced batch fails with `stale_deletion_batch`) |
+| Sync | `check_for_changes() -> ChangeCheck` (unchanged, changed, or rate limited); `sync_now(budget, cancel) -> SyncReport`; `status() -> SyncStatus`; `subscribe(listener)` for status events; `confirm_pending_deletions(batch_id)` (the id comes from `confirmation_required`; a replaced batch fails with `stale_deletion_batch`) |
 | Conflicts | `list_conflicts()` (paths of conflict copies and their originals) |
 
 **Errors are codes, not sentences.** For example `offline`, `auth_expired`, `rate_limited { retry_after }`, `quota_exceeded`, `route_mismatch`, `update_required`, `confirmation_required`, `permission_denied`, `provider_error { http_status }`, `cancelled`. Host apps translate them into their own words and languages. PSC contains no user-facing text.

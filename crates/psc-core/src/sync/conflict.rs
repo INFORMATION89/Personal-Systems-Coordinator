@@ -30,6 +30,8 @@ pub(super) struct Cycle<'a, 'state, L, R> {
     pub(super) control: &'a Control<'a>,
     pub(super) report: &'a mut SyncReport,
     pub(super) batch: Option<&'a mut BatchProgress>,
+    /// Set when something left out can succeed in a later cycle.
+    pub(super) retry_later: &'a mut bool,
 }
 
 impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
@@ -102,6 +104,7 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             {
                 let mut conflict = self.stage(path, &bytes, hash, false)?;
                 self.install_copy(&mut conflict, &bytes).await?;
+                *self.retry_later = true;
                 Ok(None)
             }
             Err(error) => Err(error),
@@ -182,7 +185,10 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
             match self.write_local_copy(entry, bytes)? {
                 CopyState::Present => break revision,
                 CopyState::Occupied => self.choose_another_name(entry)?,
-                CopyState::Staged => return Ok(None),
+                CopyState::Staged => {
+                    *self.retry_later = true;
+                    return Ok(None);
+                }
             }
         };
 
@@ -312,7 +318,10 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
                     return Ok(());
                 }
                 CopyState::Occupied => self.choose_another_name(entry)?,
-                CopyState::Staged => return Ok(()),
+                CopyState::Staged => {
+                    *self.retry_later = true;
+                    return Ok(());
+                }
             }
         }
     }

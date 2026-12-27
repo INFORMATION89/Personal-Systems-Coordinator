@@ -140,6 +140,15 @@ pub(super) struct InstallFault {
 }
 
 impl InstallFault {
+    /// Fail the first install of `path` as if the file had just changed.
+    pub(super) fn guard(path: &str, concurrent_content: Option<Vec<u8>>) -> Self {
+        Self {
+            path: Some(path.into()),
+            remaining: 1,
+            outcome: InstallOutcome::Guard(concurrent_content),
+        }
+    }
+
     fn from_fixture(fault: &FaultRule) -> Option<Self> {
         if fault.action != Action::ReplaceLocal {
             return None;
@@ -757,7 +766,15 @@ impl Before {
     ) -> io::Result<()> {
         if matches!(ending, Ending::Succeeded) {
             let tip = recorded(network)?.tip.clone();
-            assert_eq!(after.checkpoint.as_deref(), Some(tip.as_str()));
+            // A cycle that leaves something for a later one keeps the old checkpoint.
+            let waiting = matches!(
+                id,
+                "conflict_copy_staged_until_guard_available" | "local_edit_during_download"
+            ) && after.checkpoint == self.snapshot.checkpoint;
+            assert!(
+                waiting || after.checkpoint.as_deref() == Some(tip.as_str()),
+                "{id}"
+            );
             return Ok(());
         }
         assert_eq!(

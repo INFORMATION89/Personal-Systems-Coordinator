@@ -87,6 +87,13 @@ completed sync time and latest report on that handle. Use `workspaceInfo`,
 `nextSuggestedSyncAt` or the rate-limit delay when scheduling a retry. For
 offline devices, keep local editing available and defer sync.
 
+To sync by itself while open, an app calls `checkForChanges` on a timer and
+runs `syncNow` when the answer is `Changed`. The check sends one request, takes
+no file lease and writes nothing. It only looks at the shared side, so the app
+still syncs after its own edits. On `RateLimited`, wait until
+`nextSuggestedSyncAt` before checking or syncing again. A folder route always
+answers `Changed`.
+
 | Result | Host response |
 | --- | --- |
 | A conflict is reported | Use `listConflicts` to show the original and retained copy. A pending copy is still staged. Show both current versions before applying a choice under the same file coordination as an ordinary edit. Save the chosen content before removing its copy. |

@@ -8,6 +8,7 @@ mod report;
 pub use conflict::ConflictContext;
 pub use report::{
     CancellationToken, SyncConflict, SyncEvent, SyncOptions, SyncReport, SyncRun, SyncStatus,
+    next_suggested,
 };
 
 use conflict::Cycle;
@@ -161,6 +162,7 @@ async fn reconcile(
         context,
         control,
         report: &mut run.report,
+        retry_later: &mut run.retry_later,
         batch,
     };
     let recovered = cycle.recover().await?;
@@ -176,6 +178,7 @@ async fn reconcile(
             last_sync_at: None,
         });
     }
+    run.observed.clone_from(&listed.checkpoint);
     let history = read_history(&mut cycle, &previous).await?;
     let now = timestamp(context.now)?;
     let progress = next_progress(recovered_bases, &listed, &previous, &now);
@@ -317,6 +320,10 @@ async fn publish(
     )
     .await?;
     cycle.check()?;
+    // Routes without a batch save this checkpoint directly.
+    if *cycle.retry_later {
+        progress.checkpoint.clone_from(&previous.checkpoint);
+    }
     Ok(progress)
 }
 

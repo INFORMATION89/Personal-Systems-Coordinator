@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use psc_ffi::{
-    Config, ConnectResponse, ConnectStep, Psc, PscError, Route, Status, StatusEvent,
+    ChangeCheck, Config, ConnectResponse, ConnectStep, Psc, PscError, Route, Status, StatusEvent,
     StatusListener, SyncReport, WorkspaceInfo,
 };
 use psc_state::{NewConflictCopy, Scope, StateStore};
@@ -163,6 +163,11 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
         WORKSPACE
     );
     assert!(psc.status()?.connected);
+    // A folder has no tip to ask for.
+    assert_eq!(
+        psc.clone().check_for_changes().await,
+        Ok(ChangeCheck::Changed)
+    );
     assert_metadata_listing(&psc).await?;
     assert_eq!(fs::read(&marker)?, original);
     assert_deletion_approval(&fixture, &psc)?;
@@ -175,6 +180,10 @@ async fn folder_connection_reads_metadata_and_emits_events_outside_its_lock()
     assert_eq!(psc.status()?, Status::default());
     assert_eq!(
         psc.clone().workspace_info().await,
+        Err(PscError::NotConnected)
+    );
+    assert_eq!(
+        psc.clone().check_for_changes().await,
         Err(PscError::NotConnected)
     );
     assert_eq!(fs::read(&marker)?, original);

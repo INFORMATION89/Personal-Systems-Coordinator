@@ -16,13 +16,13 @@ use std::time::Duration;
 use psc_adapter::StorageAdapter;
 use psc_core::{
     config::HostConfig,
-    sync::{self, ConflictContext, SyncError, SyncOptions, SyncRun, SyncStatus},
+    sync::{self, ConflictContext, SyncError, SyncOptions, SyncRun, SyncStatus, next_suggested},
     workspace::{
         AppProfile, WorkspaceCatalog, connect_workspace, open_workspace, read_workspace_catalog,
     },
 };
 use psc_folder::{DeviceFolder, FolderAdapter, FolderConfig, FolderPlatform, Uncoordinated};
-use psc_github::GitHubRepository;
+use psc_github::{BranchWatch, GitHubRepository};
 use psc_state::{Scope, StateInspection, StateStore};
 
 pub use config::{Config, ConfigOverrides};
@@ -41,6 +41,20 @@ pub use records::{AppInfo, ConflictInfo, DeviceInfo, Status, WorkspaceInfo};
 use renewal::{GitHubCycle, Renewal};
 
 const FOLDER_ROUTE: &str = "folder";
+
+/// The answer of a change check.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ChangeCheck {
+    /// Nothing moved since the last completed sync.
+    Unchanged,
+    /// The workspace may have changed, so sync.
+    Changed,
+    /// The provider asked to wait.
+    RateLimited {
+        /// When the wait ends, in RFC 3339 UTC.
+        next_suggested_sync_at: Option<String>,
+    },
+}
 
 /// Workspace route to open on this device.
 #[derive(uniffi::Enum)]
@@ -145,6 +159,7 @@ struct ActiveConnection {
     location: Location,
     workspace_id: String,
     state_path: PathBuf,
+    changes: Mutex<BranchWatch>,
 }
 
 /// Whether connecting may create the workspace in an empty repository.
@@ -341,6 +356,16 @@ impl Psc {
         let report = worker.await.map_err(|_| PscError::StorageError)?;
         cancel_on_drop.0 = None;
         report
+    }
+
+    /// Ask whether the workspace changed since the last completed sync.
+    ///
+    /// On the GitHub route this is one request for the branch tip. It takes no file lease
+    /// and writes nothing, except that an expiring GitHub token is renewed and saved. A
+    /// synced folder has no cheap test, so it always answers `Changed`. Local edits are
+    /// not looked at: sync after making them.
+    pub async fn check_for_changes(self: Arc<Self>) -> Result<ChangeCheck, PscError> {
+        on_worker(async move { self.run_check().await }).await
     }
 
     /// Read registered apps from the connected workspace.
@@ -633,6 +658,7 @@ impl Psc {
             state_path,
             location,
             workspace_id: workspace.workspace_id.clone(),
+            changes: Mutex::default(),
         }));
         connection.pending = None;
         connection.last_report = None;
@@ -725,6 +751,7 @@ impl Psc {
             |_| {},
         );
         let result = self.cycle_on_route(active, &mut run).await;
+        let observed = run.observed_checkpoint().map(str::to_owned);
         let (core_outcome, public_error) = match result {
             Ok(()) => (Ok(()), None),
             Err(CycleError::Engine(error)) => (Err(error), None),
@@ -737,6 +764,18 @@ impl Psc {
         // A retried cycle lists its deferred paths again.
         report.unavailable_files.sort_unstable();
         report.unavailable_files.dedup();
+        // A file over the size limit fails every sync until someone changes it, so change
+        // checks stop asking for one until the workspace moves again.
+        if let Some(active) = self.lock()?.active.clone() {
+            active
+                .changes
+                .lock()
+                .map_err(|_| PscError::StorageError)?
+                .set_stuck(
+                    observed
+                        .filter(|_| matches!(report.error, Some(PscError::FileTooLarge { .. }))),
+                );
+        }
         self.lock()?.last_report = Some(report.clone());
         drop(transition);
         self.notify(|| StatusEvent::SyncFinished);
@@ -1002,6 +1041,95 @@ impl Psc {
         .map_err(|error| PscError::from(&error))
     }
 
+    /// Rebuild the GitHub client around a newer credential and make it the active one.
+    fn relink(
+        &self,
+        active: &ActiveConnection,
+        credential: &GitHubCredential,
+    ) -> Result<Arc<ActiveConnection>, PscError> {
+        let Location::GitHub(link) = &active.location else {
+            return Err(PscError::NotConnected);
+        };
+        let link = link.target.link(credential, &self.config.settings)?;
+        let memory =
+            std::mem::take(&mut *active.changes.lock().map_err(|_| PscError::StorageError)?);
+        let active = Arc::new(ActiveConnection {
+            location: Location::GitHub(Box::new(link)),
+            workspace_id: active.workspace_id.clone(),
+            state_path: active.state_path.clone(),
+            changes: Mutex::new(memory),
+        });
+        self.lock()?.active = Some(active.clone());
+        Ok(active)
+    }
+
+    async fn run_check(&self) -> Result<ChangeCheck, PscError> {
+        let active = {
+            let connection = self.lock()?;
+            if connection.transitioning {
+                return Err(PscError::SyncInProgress);
+            }
+            connection.active.clone().ok_or(PscError::NotConnected)?
+        };
+        let status = self.inspect_state(&active.state_path)?.status()?;
+        if status.route.as_deref() != Some(active.location.route()) {
+            return Err(PscError::NotConnected);
+        }
+        if matches!(active.location, Location::Folder(_)) {
+            return Ok(ChangeCheck::Changed);
+        }
+        let mut check = GitHubCheck {
+            psc: self,
+            active,
+            answer: None,
+        };
+        let result = match self.renewal(self.online_services()?)? {
+            Some(renewal) => {
+                let margin =
+                    Duration::from_secs(self.config.settings.github_token_refresh_margin_seconds);
+                renewal.run(margin, &mut check).await
+            }
+            None => check.attempt().await,
+        };
+        match result {
+            Ok(()) => check.answer.ok_or(PscError::StorageError),
+            Err(CycleError::Public(PscError::RateLimited {
+                retry_after_seconds,
+            })) => Ok(ChangeCheck::RateLimited {
+                next_suggested_sync_at: retry_after_seconds
+                    .and_then(|delay| next_suggested(time::OffsetDateTime::now_utc(), delay)),
+            }),
+            Err(CycleError::Public(error)) => Err(error),
+            Err(CycleError::Engine(error)) => Err(PscError::from(&error)),
+        }
+    }
+
+    async fn check_tip(&self, active: &ActiveConnection) -> Result<ChangeCheck, PscError> {
+        let Location::GitHub(link) = &active.location else {
+            return Ok(ChangeCheck::Changed);
+        };
+        let synced = self.inspect_state(&active.state_path)?.checkpoint()?;
+        // A copy, so no lock is held during the request.
+        let mut watch = active
+            .changes
+            .lock()
+            .map_err(|_| PscError::StorageError)?
+            .clone();
+        if synced.is_none() && !watch.is_stuck() {
+            return Ok(ChangeCheck::Changed);
+        }
+        let answer = github::tip_if_changed(&link.repository, watch.etag()).await?;
+        let moved = watch
+            .moved(answer, synced.as_deref())
+            .map_err(github::repository_error)?;
+        *active.changes.lock().map_err(|_| PscError::StorageError)? = watch;
+        Ok(if moved {
+            ChangeCheck::Changed
+        } else {
+            ChangeCheck::Unchanged
+        })
+    }
+
     fn notify(&self, event: impl Fn() -> StatusEvent) {
         let listeners = self.listeners.lock().map(|mut listeners| {
             listeners.retain(|listener| listener.strong_count() != 0);
@@ -1029,6 +1157,36 @@ impl From<PscError> for CycleError {
     }
 }
 
+/// A change check whose client can be rebuilt around a renewed token.
+struct GitHubCheck<'a> {
+    psc: &'a Psc,
+    active: Arc<ActiveConnection>,
+    answer: Option<ChangeCheck>,
+}
+
+impl GitHubCycle for GitHubCheck<'_> {
+    fn access_token(&self) -> String {
+        access_token(&self.active)
+    }
+
+    fn adopt(&mut self, credential: &GitHubCredential) -> Result<(), PscError> {
+        self.active = self.psc.relink(&self.active, credential)?;
+        Ok(())
+    }
+
+    async fn attempt(&mut self) -> Result<(), CycleError> {
+        self.answer = Some(self.psc.check_tip(&self.active).await?);
+        Ok(())
+    }
+}
+
+fn access_token(active: &ActiveConnection) -> String {
+    match &active.location {
+        Location::GitHub(link) => link.access_token.clone(),
+        Location::Folder(_) => String::new(),
+    }
+}
+
 /// A GitHub sync whose client can be rebuilt around a renewed token.
 struct GitHubSync<'a, 'run> {
     psc: &'a Psc,
@@ -1038,23 +1196,11 @@ struct GitHubSync<'a, 'run> {
 
 impl GitHubCycle for GitHubSync<'_, '_> {
     fn access_token(&self) -> String {
-        match &self.active.location {
-            Location::GitHub(link) => link.access_token.clone(),
-            Location::Folder(_) => String::new(),
-        }
+        access_token(&self.active)
     }
 
     fn adopt(&mut self, credential: &GitHubCredential) -> Result<(), PscError> {
-        let Location::GitHub(link) = &self.active.location else {
-            return Err(PscError::NotConnected);
-        };
-        let link = link.target.link(credential, &self.psc.config.settings)?;
-        self.active = Arc::new(ActiveConnection {
-            location: Location::GitHub(Box::new(link)),
-            workspace_id: self.active.workspace_id.clone(),
-            state_path: self.active.state_path.clone(),
-        });
-        self.psc.lock()?.active = Some(self.active.clone());
+        self.active = self.psc.relink(&self.active, credential)?;
         Ok(())
     }
 
