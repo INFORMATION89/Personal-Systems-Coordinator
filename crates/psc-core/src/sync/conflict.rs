@@ -11,6 +11,7 @@ use super::report::{BatchProgress, Control};
 use super::{LocalFiles, ObservedRemote, SyncError, SyncReport, check_size, content_hash};
 use crate::config::{CONFLICT_TIMESTAMP_FORMAT, Settings};
 use crate::error::PscError;
+use crate::scanner::ScanPolicy;
 
 /// Host information used to name new conflict copies.
 #[derive(Clone, Copy)]
@@ -44,9 +45,12 @@ impl<L: LocalFiles, R: StorageAdapter> Cycle<'_, '_, L, R> {
         // An outgoing retry can also record a guarded download. Process existing
         // incoming records first so the outgoing retry can reuse them safely.
         conflicts.sort_by_key(|entry| entry.outgoing);
+        let policy = ScanPolicy::new(self.settings)?;
         for mut entry in conflicts {
             self.check()?;
-            if !entry.staged {
+            // A copy of a file these settings no longer sync waits, staged, until
+            // they do again. Trying it now would fail every sync.
+            if !entry.staged || !policy.accepts(&entry.path) || !policy.accepts(&entry.copy_path) {
                 continue;
             }
             let bytes = self.session.staged_conflict_bytes(&entry)?;

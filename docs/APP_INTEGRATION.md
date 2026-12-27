@@ -66,8 +66,9 @@ as `.app/roles.json`. PSC syncs it together with its conflict copies, even when
   does not record it as deleted.
 - When two devices change the file, PSC keeps both versions as it does for notes.
   The app decides what to do with the copy.
-- Keep the setting the same while a conflict copy is unfinished. Removing it
-  then can make syncs fail until it is back.
+- If the setting is taken away while a conflict copy is unfinished, the copy
+  waits in private staging and notes keep syncing. It is written once the
+  setting is back.
 
 ## Connect or disconnect
 
@@ -104,7 +105,8 @@ offline devices, keep local editing available and defer sync.
 
 To sync by itself while open, an app calls `checkForChanges` on a timer and
 runs `syncNow` when the answer is `Changed`. The check sends one request, takes
-no file lease and writes nothing. It only looks at the shared side, so the app
+no file lease and writes nothing. It never renews the sign-in: with an expired
+or rejected token it answers `Changed`, and `syncNow` renews it. It only looks at the shared side, so the app
 still syncs after its own edits. On `RateLimited`, wait until
 `nextSuggestedSyncAt` before checking or syncing again. A folder route always
 answers `Changed`.
@@ -142,6 +144,14 @@ returns the bytes. `forgetRemovedNote(id)` deletes them for good, and fails with
 - Moved notes are not listed on the GitHub route. A folder workspace lists a
   renamed note under its old name.
 - Deletions that happened before this version of PSC are not listed.
+
+## Known problem: renames that change only capitals or accents
+
+Some disks, including a Mac's default, treat `one.md` and `One.md`, or two
+encodings of the same accent, as one name. There, such a rename made on another
+device arrives as a conflict copy, even after the user approves the removal. No
+text is lost, and the file does not take its new name. For Windows, see also
+below.
 
 ## Windows file behaviour (alpha)
 

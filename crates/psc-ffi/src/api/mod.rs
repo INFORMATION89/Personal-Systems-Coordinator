@@ -1,5 +1,7 @@
 //! Typed UniFFI boundary for consuming applications.
 
+#[cfg(test)]
+mod check_tests;
 pub(crate) mod config;
 mod error;
 mod files;
@@ -9,6 +11,7 @@ mod removed;
 mod renewal;
 mod synchronization;
 
+use std::future::Future;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
@@ -23,7 +26,7 @@ use psc_core::{
     },
 };
 use psc_folder::{DeviceFolder, FolderAdapter, FolderConfig, FolderPlatform, Uncoordinated};
-use psc_github::{BranchWatch, GitHubRepository};
+use psc_github::{BranchWatch, GitHubRepository, TipCheck};
 use psc_state::{PendingFileOperation, Scope, StateInspection, StateStore};
 
 pub use config::{Config, ConfigOverrides};
@@ -362,12 +365,12 @@ impl Psc {
 
     /// Ask whether the workspace changed since the last completed sync.
     ///
-    /// On the GitHub route this is one request for the branch tip. It takes no file lease
-    /// and writes nothing, except that an expiring GitHub token is renewed and saved. A
-    /// synced folder has no cheap test, so it always answers `Changed`. Local edits are
-    /// not looked at: sync after making them.
+    /// On the GitHub route this is one request for the branch tip. It takes no file lease,
+    /// writes nothing and never renews the sign-in: an expired or rejected token answers
+    /// `Changed`, so that `sync_now` renews it. A synced folder has no cheap test, so it
+    /// always answers `Changed`. Local edits are not looked at: sync after making them.
     pub async fn check_for_changes(self: Arc<Self>) -> Result<ChangeCheck, PscError> {
-        on_worker(async move { self.run_check().await }).await
+        on_worker(async move { self.run_check(ask_tip).await }).await
     }
 
     /// Read registered apps from the connected workspace.
@@ -1127,7 +1130,15 @@ impl Psc {
         Ok(active)
     }
 
-    async fn run_check(&self) -> Result<ChangeCheck, PscError> {
+    /// A check only reads. Renewing here could put back a connection that a disconnect
+    /// running beside it has just removed, so that is left to `sync_now`.
+    async fn run_check<F>(
+        &self,
+        ask: impl FnOnce(Arc<ActiveConnection>, Option<String>) -> F + Send,
+    ) -> Result<ChangeCheck, PscError>
+    where
+        F: Future<Output = Result<TipCheck, PscError>> + Send,
+    {
         let active = {
             let connection = self.lock()?;
             if connection.transitioning {
@@ -1142,36 +1153,27 @@ impl Psc {
         if matches!(active.location, Location::Folder(_)) {
             return Ok(ChangeCheck::Changed);
         }
-        let mut check = GitHubCheck {
-            psc: self,
-            active,
-            answer: None,
-        };
-        let result = match self.renewal(self.online_services()?)? {
-            Some(renewal) => {
-                let margin =
-                    Duration::from_secs(self.config.settings.github_token_refresh_margin_seconds);
-                renewal.run(margin, &mut check).await
-            }
-            None => check.attempt().await,
-        };
-        match result {
-            Ok(()) => check.answer.ok_or(PscError::StorageError),
-            Err(CycleError::Public(PscError::RateLimited {
+        self.online_services()?;
+        match self.check_tip(active, ask).await {
+            Err(PscError::AuthExpired) => Ok(ChangeCheck::Changed),
+            Err(PscError::RateLimited {
                 retry_after_seconds,
-            })) => Ok(ChangeCheck::RateLimited {
+            }) => Ok(ChangeCheck::RateLimited {
                 next_suggested_sync_at: retry_after_seconds
                     .and_then(|delay| next_suggested(time::OffsetDateTime::now_utc(), delay)),
             }),
-            Err(CycleError::Public(error)) => Err(error),
-            Err(CycleError::Engine(error)) => Err(PscError::from(&error)),
+            answer => answer,
         }
     }
 
-    async fn check_tip(&self, active: &ActiveConnection) -> Result<ChangeCheck, PscError> {
-        let Location::GitHub(link) = &active.location else {
-            return Ok(ChangeCheck::Changed);
-        };
+    async fn check_tip<F>(
+        &self,
+        active: Arc<ActiveConnection>,
+        ask: impl FnOnce(Arc<ActiveConnection>, Option<String>) -> F + Send,
+    ) -> Result<ChangeCheck, PscError>
+    where
+        F: Future<Output = Result<TipCheck, PscError>> + Send,
+    {
         let synced = self.inspect_state(&active.state_path)?.checkpoint()?;
         // A copy, so no lock is held during the request.
         let mut watch = active
@@ -1182,7 +1184,7 @@ impl Psc {
         if synced.is_none() && !watch.is_stuck() {
             return Ok(ChangeCheck::Changed);
         }
-        let answer = github::tip_if_changed(&link.repository, watch.etag()).await?;
+        let answer = ask(active.clone(), watch.etag().map(str::to_owned)).await?;
         let moved = watch
             .moved(answer, synced.as_deref())
             .map_err(github::repository_error)?;
@@ -1221,27 +1223,14 @@ impl From<PscError> for CycleError {
     }
 }
 
-/// A change check whose client can be rebuilt around a renewed token.
-struct GitHubCheck<'a> {
-    psc: &'a Psc,
+async fn ask_tip(
     active: Arc<ActiveConnection>,
-    answer: Option<ChangeCheck>,
-}
-
-impl GitHubCycle for GitHubCheck<'_> {
-    fn access_token(&self) -> String {
-        access_token(&self.active)
-    }
-
-    fn adopt(&mut self, credential: &GitHubCredential) -> Result<(), PscError> {
-        self.active = self.psc.relink(&self.active, credential)?;
-        Ok(())
-    }
-
-    async fn attempt(&mut self) -> Result<(), CycleError> {
-        self.answer = Some(self.psc.check_tip(&self.active).await?);
-        Ok(())
-    }
+    etag: Option<String>,
+) -> Result<TipCheck, PscError> {
+    let Location::GitHub(link) = &active.location else {
+        return Err(PscError::NotConnected);
+    };
+    github::tip_if_changed(&link.repository, etag.as_deref()).await
 }
 
 fn access_token(active: &ActiveConnection) -> String {

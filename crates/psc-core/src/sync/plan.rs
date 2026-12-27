@@ -334,6 +334,7 @@ impl<'a> Plan<'a> {
             self.downloads
                 .iter()
                 .map(|(path, ..)| folded(path))
+                .chain(self.uploads.iter().map(|pending| folded(pending.path)))
                 .collect()
         } else {
             BTreeSet::new()

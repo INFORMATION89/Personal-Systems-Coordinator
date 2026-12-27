@@ -58,7 +58,7 @@ fn kept<P: FolderPlatform>(
     record: &RemovalRecord,
 ) -> Result<Option<Vec<u8>>, PscError> {
     let matches = |bytes: &[u8]| content_hash(bytes) == record.content_hash;
-    let Some(copy) = store.removed_copy(id)?.filter(|copy| matches(&copy.bytes)) else {
+    let Some(copy) = store.listed_copy(id)?.filter(|copy| matches(&copy.bytes)) else {
         return Ok(None);
     };
     // An interrupted removal or a restore can leave the same bytes at the path.

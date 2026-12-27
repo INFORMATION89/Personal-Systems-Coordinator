@@ -258,6 +258,65 @@ async fn one_extra_file_syncs_when_its_extension_is_not_allowed() -> TestResult 
     Ok(())
 }
 
+#[tokio::test]
+async fn taking_the_extra_file_away_mid_copy_leaves_notes_syncing() -> TestResult {
+    let (first, second) = (Fixture::new()?, Fixture::new()?);
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let psc = with_extra_file(&first, &lease, ".app/roles.json")?;
+    let other = with_extra_file(&second, &lease, ".app/roles.json")?;
+    let empty = first.root.with_file_name("empty workspace");
+    fs::create_dir(&empty)?;
+    initialize_and_join(&psc, &other, &empty).await?;
+    let shared = || ConnectResponse::Folder {
+        path: empty.to_string_lossy().into_owned(),
+    };
+    let mine = b"my roles";
+    StateStore::open_existing(&second.state())?
+        .try_sync()?
+        .stage_conflict_copy(
+            &NewConflictCopy {
+                path: ".app/roles.json",
+                first_path: ".app/roles (conflict Phone 2026-01-01 1200).json",
+                copy_path: ".app/roles (conflict Phone 2026-01-01 1200).json",
+                suffix: 1,
+                content_hash: &psc_core::sync::content_hash(mine),
+                outgoing: false,
+            },
+            mine,
+        )?;
+    drop(other);
+    let mut config = second.config();
+    config.settings = Some(ConfigOverrides {
+        allowed_extensions: Some(vec![".md".into()]),
+        ..ConfigOverrides::default()
+    });
+    let without = Psc::new(config, None, Some(Box::new(TestCoordinator(lease.clone()))))?;
+    without.clone().begin_connect(Route::Folder).await?;
+    without.clone().complete_connect(shared()).await?;
+    fs::write(first.local.join("note.md"), "note")?;
+    assert_eq!(psc.sync_now(None, None).await?.error, None);
+
+    for _ in 0..2 {
+        assert_eq!(without.clone().sync_now(None, None).await?.error, None);
+    }
+
+    assert_eq!(fs::read(second.local.join("note.md"))?, b"note");
+    assert!(!second.local.join(".app").exists());
+    assert_eq!(without.list_conflicts()?.len(), 1);
+
+    // The copy was kept for when the setting comes back.
+    drop(without);
+    let again = with_extra_file(&second, &lease, ".app/roles.json")?;
+    again.clone().begin_connect(Route::Folder).await?;
+    again.clone().complete_connect(shared()).await?;
+    assert_eq!(again.sync_now(None, None).await?.error, None);
+    let copy = second
+        .local
+        .join(".app/roles (conflict Phone 2026-01-01 1200).json");
+    assert_eq!(fs::read(copy)?, mine);
+    Ok(())
+}
+
 fn with_extra_file(
     fixture: &Fixture,
     lease: &Arc<Mutex<LeaseState>>,

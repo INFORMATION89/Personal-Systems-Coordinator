@@ -256,3 +256,68 @@ async fn the_old_note_stays_when_the_new_one_cannot_be_written() -> Result<(), B
     assert_eq!(pair.received("renamed/one.md").as_deref(), Some("mine"));
     Ok(())
 }
+
+/// Another device renames a note in a way this one's disk cannot tell apart.
+async fn renamed_to_the_same_name_here(old: &str, new: &str) -> Result<(), Box<dyn Error>> {
+    let mut notes = NOTEBOOK.to_vec();
+    notes.push((old, "kept"));
+    let mut pair = Pair::sharing(&notes).await?;
+    // Two sends, because the sender's own disk may not tell the names apart either.
+    pair.delete(old)?;
+    pair.send().await?;
+    write(&pair.sender.content, new, "kept")?;
+    pair.send().await?;
+    pair.receiver.disk = Disk::FoldsNames;
+    let ask_first = Settings {
+        mass_delete_count_threshold: 0,
+        ..strict()
+    };
+
+    let first = pair.receive(&ask_first).await;
+
+    assert_eq!(pair.received(old).as_deref(), Some("kept"), "{first:?}");
+    // From now on it is a deletion like any other, and waits for approval.
+    assert!(pair.receive(&ask_first).await.is_err());
+    assert_eq!(pair.received(old).as_deref(), Some("kept"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_of_capitals_never_removes_the_note_it_cannot_replace()
+-> Result<(), Box<dyn Error>> {
+    renamed_to_the_same_name_here("one.md", "One.md").await
+}
+
+#[tokio::test]
+async fn a_change_of_accent_encoding_never_removes_the_note_it_cannot_replace()
+-> Result<(), Box<dyn Error>> {
+    renamed_to_the_same_name_here("caf\u{e9}.md", "cafe\u{301}.md").await
+}
+
+#[tokio::test]
+async fn an_interrupted_move_does_not_remove_the_note_once_the_new_one_is_gone()
+-> Result<(), Box<dyn Error>> {
+    let mut pair = Pair::sharing(&NOTEBOOK).await?;
+    pair.rename("book/one.md", "renamed/one.md")?;
+    pair.send().await?;
+    pair.receiver.disk = Disk::StopsBeforeStaging;
+    assert!(pair.receive(&strict()).await.is_err());
+    pair.receiver.disk = Disk::Ordinary;
+    pair.delete("renamed/one.md")?;
+    pair.send().await?;
+    fs::remove_file(pair.receiver.content.join("renamed/one.md"))?;
+    let ask_first = Settings {
+        mass_delete_count_threshold: 0,
+        ..strict()
+    };
+
+    let next = pair.receive(&ask_first).await;
+
+    assert!(next.is_err(), "nothing was asked");
+    assert_eq!(pair.received("book/one.md").as_deref(), Some("one"));
+    pair.approve()?;
+    pair.receive(&ask_first).await?;
+    assert_eq!(pair.received("book/one.md"), None);
+    assert_eq!(pair.listed(), "book/one.md\n");
+    Ok(())
+}

@@ -353,6 +353,43 @@ struct FixtureFolder<'a> {
     staging: &'a Path,
     cancel_before_put: Option<&'a CancellationToken>,
     install_faults: &'a mut [fixture_replay::InstallFault],
+    disk: Disk,
+}
+
+/// How a test device's disk differs from an ordinary one.
+#[derive(Clone, Copy, PartialEq)]
+enum Disk {
+    Ordinary,
+    /// Ignores capitals and how accents are encoded.
+    FoldsNames,
+    /// Stops, as if the app closed, before a removed file moves.
+    StopsBeforeStaging,
+}
+
+impl FixtureFolder<'_> {
+    /// Where `path` leads on this disk.
+    fn resolve(&self, path: &str) -> std::path::PathBuf {
+        let mut found = self.content.to_path_buf();
+        for part in path.split('/') {
+            let same = (self.disk == Disk::FoldsNames).then(|| {
+                fs::read_dir(&found)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .find(|entry| fold(&entry.file_name().to_string_lossy()) == fold(part))
+            });
+            match same.flatten() {
+                Some(entry) => found.push(entry.file_name()),
+                None => found.push(part),
+            }
+        }
+        found
+    }
+}
+
+/// Enough folding for the names these tests use.
+fn fold(name: &str) -> String {
+    name.to_lowercase().replace("e\u{301}", "\u{e9}")
 }
 
 impl LocalFiles for FixtureFolder<'_> {
@@ -386,8 +423,9 @@ impl LocalFiles for FixtureFolder<'_> {
             cancel.cancel();
         }
         // Like the real device folder, find a file only under the spelling on disk.
-        let wanted = self.content.join(path);
+        let wanted = self.resolve(path);
         if cfg!(windows)
+            && self.disk != Disk::FoldsNames
             && fs::canonicalize(&wanted).is_ok_and(|found| found.file_name() != wanted.file_name())
         {
             return Ok(None);
@@ -441,7 +479,7 @@ impl LocalFiles for FixtureFolder<'_> {
         {
             return Err(SyncError::LocalChanged);
         }
-        let destination = self.content.join(path);
+        let destination = self.resolve(path);
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|_| AdapterError::Storage)?;
         }
@@ -461,6 +499,9 @@ impl LocalFiles for FixtureFolder<'_> {
         {
             return Err(SyncError::LocalChanged);
         }
+        if self.disk == Disk::StopsBeforeStaging {
+            return Err(AdapterError::Interrupted.into());
+        }
         fs::create_dir_all(self.staging).map_err(|_| AdapterError::Storage)?;
         if !component(key) {
             return Err(AdapterError::PermissionDenied.into());
@@ -469,7 +510,7 @@ impl LocalFiles for FixtureFolder<'_> {
         if destination.exists() {
             return Err(SyncError::LocalChanged);
         }
-        fs::rename(self.content.join(path), destination).map_err(|_| AdapterError::Storage)?;
+        fs::rename(self.resolve(path), destination).map_err(|_| AdapterError::Storage)?;
         Ok(())
     }
     fn staged_removal(&mut self, key: &str) -> Result<Option<Vec<u8>>, SyncError> {
@@ -561,6 +602,7 @@ struct CaseDevice {
     content: std::path::PathBuf,
     staging: std::path::PathBuf,
     state: StateStore,
+    disk: Disk,
 }
 
 impl CaseDevice {
@@ -579,6 +621,7 @@ impl CaseDevice {
             content,
             staging: root.join(format!("{name}-staging")),
             state,
+            disk: Disk::Ordinary,
         })
     }
 
@@ -603,6 +646,7 @@ impl CaseDevice {
             staging: &self.staging,
             cancel_before_put: None,
             install_faults,
+            disk: self.disk,
         };
         let mut adapter = Batch::new(repository, network, config())?;
         let cancel = CancellationToken::default();
@@ -656,6 +700,7 @@ async fn publish_cycle(race: Race) -> Result<(), Box<dyn std::error::Error>> {
         staging: scratch.path(),
         cancel_before_put: None,
         install_faults: &mut [],
+        disk: Disk::Ordinary,
     };
     let mut device = bound_device(&scratch.path().join("device.sqlite"), race)?;
     let repository = selected_with(10, 500_000)?;

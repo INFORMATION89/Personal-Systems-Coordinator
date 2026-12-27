@@ -507,6 +507,7 @@ impl Replay<'_> {
             cancel_before_put: std::mem::take(&mut self.faults.cancel_upload)
                 .then_some(&device.cancel),
             install_faults: &mut self.faults.local,
+            disk: Disk::Ordinary,
         };
         let adapter = Batch::new(&self.repository, &self.network, replay_config())?;
         let before = Before::capture(&mut device.state, &self.network)?;

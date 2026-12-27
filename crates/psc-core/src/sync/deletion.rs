@@ -199,10 +199,7 @@ pub(super) async fn apply_removals(
             } => {
                 // Not counted as a deletion only while the moved note is really here.
                 if let Some(to) = moved_to
-                    && cycle
-                        .local
-                        .read(to)?
-                        .is_none_or(|bytes| !ContentHash::of(&bytes).matches(&local.content_hash))
+                    && !arrived(cycle, progress, to, &local.content_hash)?
                 {
                     return Err(SyncError::LocalChanged);
                 }
@@ -211,6 +208,26 @@ pub(super) async fn apply_removals(
         }
     }
     Ok(())
+}
+
+/// Whether this cycle wrote the moved note at `to` and it is still there. A file
+/// found there is not enough: a disk that ignores capitals or accent encoding
+/// answers for the old name too.
+fn arrived(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    progress: &Progress,
+    to: &str,
+    expected: &str,
+) -> Result<bool, SyncError> {
+    let written = progress
+        .bases
+        .iter()
+        .any(|change| matches!(change, PathChange::Set { path, .. } if path == to));
+    Ok(written
+        && cycle
+            .local
+            .read(to)?
+            .is_some_and(|bytes| ContentHash::of(&bytes).matches(expected)))
 }
 
 async fn remove_outgoing(
@@ -336,6 +353,10 @@ pub(super) async fn recover_removals(
             ..
         } = &operation
         {
+            if not_started(cycle, &operation).await? {
+                cycle.session.retire_pending(&id, &operation)?;
+                continue;
+            }
             let result = if *publish_tombstone {
                 finish_journaled(cycle, &id, &operation, device_id).await?
             } else {
@@ -357,6 +378,30 @@ pub(super) async fn recover_removals(
         }
     }
     Ok(recovery)
+}
+
+/// A removal of a local file that stopped before the file moved. What it was based
+/// on may no longer hold (the moved note may be gone), so the next plan decides.
+async fn not_started(
+    cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
+    operation: &PendingFileOperation,
+) -> Result<bool, SyncError> {
+    let PendingFileOperation::Deletion {
+        path,
+        content_hash: expected,
+        staging_path,
+        publish_tombstone: false,
+        ..
+    } = operation
+    else {
+        return Ok(false);
+    };
+    Ok(cycle.local.staged_removal(staging_path)?.is_none()
+        && cycle
+            .local
+            .read(path)?
+            .is_some_and(|bytes| ContentHash::of(&bytes).matches(expected))
+        && cycle.remote.get(path).await?.is_none())
 }
 
 async fn journal_outgoing(

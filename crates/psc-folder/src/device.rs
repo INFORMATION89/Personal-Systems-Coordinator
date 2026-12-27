@@ -165,6 +165,16 @@ impl<P: FolderPlatform> DeviceFolder<P> {
         if !self.has_record(id)? {
             return Ok(None);
         }
+        self.listed_copy(id)
+    }
+
+    /// The kept bytes for an ID that [`Self::removal_records`] just returned,
+    /// without reading every record again.
+    pub fn listed_copy(&self, id: &str) -> Result<Option<StoredFile>, AdapterError> {
+        // An ID is a hash. Anything else must not become a path.
+        if !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
         self.staging.read(&self.copy_path(id), u64::MAX)
     }
 
@@ -174,9 +184,10 @@ impl<P: FolderPlatform> DeviceFolder<P> {
             return Ok(());
         }
         self.guarded(|| {
-            // The record goes first: bytes without a record are never listed.
-            self.discard(&self.record_path(id))?;
-            self.discard(&self.copy_path(id))
+            // The bytes go first. A record left without them is not shown, and
+            // forgetting again removes it. Bytes left without a record stay forever.
+            self.discard(&self.copy_path(id))?;
+            self.discard(&self.record_path(id))
         })
     }
 
@@ -294,6 +305,36 @@ mod tests {
         );
         let pending = source.join(STAGING);
         assert!(!pending.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_forgotten_keeps_its_record() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let scratch = tempfile::tempdir()?;
+        let (content, data) = (scratch.path().join("content"), scratch.path().join("data"));
+        std::fs::create_dir(&content)?;
+        std::fs::create_dir(&data)?;
+        let folder =
+            DeviceFolder::open(&content, &data, "app", 1_000, FixtureWriters).map_err(io_error)?;
+        folder
+            .record_removal(
+                "key",
+                &RemovalRecord {
+                    path: "note.md".into(),
+                    device_id: "device".into(),
+                    removed_at: "2026-01-01T00:00:00Z".into(),
+                    content_hash: "hash".into(),
+                },
+            )
+            .map_err(io_error)?;
+        let id = DeviceFolder::<FixtureWriters>::removal_id("key");
+        // A folder where the bytes should be cannot be deleted as a file.
+        std::fs::create_dir_all(data.join(folder.copy_path(&id)))?;
+
+        assert!(folder.forget_removal(&id).is_err());
+
+        assert_eq!(folder.removal_records().map_err(io_error)?.len(), 1);
         Ok(())
     }
 
