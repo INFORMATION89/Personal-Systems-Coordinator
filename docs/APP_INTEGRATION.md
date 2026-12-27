@@ -54,6 +54,21 @@ extension allowlist or ignore patterns, its supplied list replaces the defaults
 for that field. See the [configuration reference](../spec/CONFIG.md) and the
 [public binding](../crates/psc-ffi/src/api/config.rs).
 
+### Sync one more file
+
+`ConfigOverrides.extraFilePath` names one file, relative to the app folder, such
+as `.app/roles.json`. PSC syncs it together with its conflict copies, even when
+`allowedExtensions` leaves out its extension. No other file of that kind travels.
+
+- The match is exact, including capital letters.
+- `ignoredNames` still applies, to the file and to the folders above it.
+- A device without the setting, or with an older PSC, leaves the file alone. It
+  does not record it as deleted.
+- When two devices change the file, PSC keeps both versions as it does for notes.
+  The app decides what to do with the copy.
+- Keep the setting the same while a conflict copy is unfinished. Removing it
+  then can make syncs fail until it is back.
+
 ## Connect or disconnect
 
 | User action | Calls and expected result |

@@ -19,7 +19,8 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, open, openat
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 
-use crate::config::{SHA256_ALGORITHM, Settings};
+use crate::config::{SHA256_ALGORITHM, Settings, valid_extra_file_path};
+use crate::sync::is_conflict_copy;
 
 #[cfg(windows)]
 mod windows;
@@ -162,7 +163,7 @@ pub fn scan_local(
         } else if !kind.is_file() {
             excluded.insert(path);
             result.skipped_entries += 1;
-        } else if !policy.supports(name) {
+        } else if !policy.supports(&path) {
             excluded.insert(path.clone());
             result.unsupported.push(path);
         } else {
@@ -258,6 +259,7 @@ pub fn index_local_path(
 pub(crate) struct ScanPolicy<'a> {
     ignored: GlobSet,
     extensions: &'a [String],
+    extra: Option<&'a str>,
 }
 
 impl<'a> ScanPolicy<'a> {
@@ -279,10 +281,23 @@ impl<'a> ScanPolicy<'a> {
                 .build()
                 .map_err(|_| ScanError::InvalidConfig("ignored_names"))?,
             extensions: &settings.allowed_extensions,
+            extra: match settings.extra_file_path.as_deref() {
+                Some(path) if !valid_extra_file_path(path) => {
+                    return Err(ScanError::InvalidConfig("extra_file_path"));
+                }
+                path => path,
+            },
         })
     }
 
+    /// Whether the app-relative path is of a kind this app syncs.
     fn supports(&self, path: &str) -> bool {
+        self.extra
+            .is_some_and(|extra| path == extra || is_conflict_copy(path, extra))
+            || self.allows_extension(path)
+    }
+
+    fn allows_extension(&self, path: &str) -> bool {
         let Some(extension) = Path::new(path)
             .extension()
             .and_then(|extension| extension.to_str())

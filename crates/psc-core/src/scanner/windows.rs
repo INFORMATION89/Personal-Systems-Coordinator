@@ -90,7 +90,7 @@ pub fn scan_local(
         } else if !file_type.is_file() {
             excluded.insert(path);
             result.skipped_entries += 1;
-        } else if !policy.supports(&name) {
+        } else if !policy.supports(&path) {
             excluded.insert(path.clone());
             result.unsupported.push(path);
         } else {

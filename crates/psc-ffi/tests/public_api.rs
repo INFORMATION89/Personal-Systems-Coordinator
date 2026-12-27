@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use psc_ffi::{
-    ChangeCheck, Config, ConnectResponse, ConnectStep, Psc, PscError, Route, Status, StatusEvent,
-    StatusListener, SyncReport, WorkspaceInfo,
+    ChangeCheck, Config, ConfigOverrides, ConnectResponse, ConnectStep, Psc, PscError, Route,
+    Status, StatusEvent, StatusListener, SyncReport, WorkspaceInfo,
 };
 use psc_state::{DeletionStage, NewConflictCopy, PendingFileOperation, Scope, StateStore};
 use serde_json::json;
@@ -228,6 +228,48 @@ fn assert_deletion_approval(fixture: &Fixture, psc: &Psc) -> TestResult {
     assert!(state.try_sync()?.deletion_batch_approved("first")?);
     assert!(!state.try_sync()?.deletion_batch_approved("changed")?);
     Ok(())
+}
+
+#[tokio::test]
+async fn one_extra_file_syncs_when_its_extension_is_not_allowed() -> TestResult {
+    let (first, second) = (Fixture::new()?, Fixture::new()?);
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let outside = with_extra_file(&first, &lease, "../roles.json");
+    assert_eq!(
+        outside.err(),
+        Some(PscError::InvalidConfig {
+            field: "extra_file_path".into()
+        })
+    );
+    let psc = with_extra_file(&first, &lease, ".app/roles.json")?;
+    let other = with_extra_file(&second, &lease, ".app/roles.json")?;
+    let empty = first.root.with_file_name("empty workspace");
+    fs::create_dir(&empty)?;
+    initialize_and_join(&psc, &other, &empty).await?;
+    fs::create_dir(first.local.join(".app"))?;
+    fs::write(first.local.join(".app/roles.json"), "{}")?;
+    fs::write(first.local.join("looks.json"), "{}")?;
+
+    assert_eq!(psc.sync_now(None, None).await?.error, None);
+    assert_eq!(other.sync_now(None, None).await?.error, None);
+
+    assert_eq!(fs::read(second.local.join(".app/roles.json"))?, b"{}");
+    assert!(!second.local.join("looks.json").exists());
+    Ok(())
+}
+
+fn with_extra_file(
+    fixture: &Fixture,
+    lease: &Arc<Mutex<LeaseState>>,
+    path: &str,
+) -> Result<Arc<Psc>, PscError> {
+    let mut config = fixture.config();
+    config.settings = Some(ConfigOverrides {
+        allowed_extensions: Some(vec![".md".into()]),
+        extra_file_path: Some(path.into()),
+        ..ConfigOverrides::default()
+    });
+    Psc::new(config, None, Some(Box::new(TestCoordinator(lease.clone()))))
 }
 
 #[tokio::test]

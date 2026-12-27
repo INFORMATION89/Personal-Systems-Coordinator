@@ -6,6 +6,7 @@ mod plan;
 mod report;
 
 pub use conflict::ConflictContext;
+pub(crate) use conflict::is_conflict_copy;
 pub use report::{
     CancellationToken, SyncConflict, SyncEvent, SyncOptions, SyncReport, SyncRun, SyncStatus,
     next_suggested,

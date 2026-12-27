@@ -44,6 +44,10 @@ pub struct ConfigOverrides {
     pub allowed_extensions: Option<Vec<String>>,
     /// Complete replacement for the default ignore patterns, if provided.
     pub ignored_names: Option<Vec<String>>,
+    /// One file, relative to the app folder, to sync by its exact path together
+    /// with its conflict copies, whatever its extension.
+    #[uniffi(default = None)]
+    pub extra_file_path: Option<String>,
 }
 
 impl Config {
@@ -80,6 +84,7 @@ impl ConfigOverrides {
                 .allowed_extensions
                 .unwrap_or(defaults.allowed_extensions),
             ignored_names: self.ignored_names.unwrap_or(defaults.ignored_names),
+            extra_file_path: self.extra_file_path,
             ..defaults
         }
     }
