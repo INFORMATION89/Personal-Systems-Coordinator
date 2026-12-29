@@ -2,7 +2,7 @@
 
 **Status:** design draft · owner decisions D1–D7 answered 2026-11-28 · becomes binding at **Design Freeze** (see `IMPLEMENTATION_PLAN.md`)
 **Prepared with:** Claude Code, tier O (design only; no code). Owner review pending.
-**Scope:** the first viable product: PSC syncing **Commonplace** between one person's devices. **First release: GitHub and local-folder routes, on Windows and Android** (owner decision, 2026-12-07, replacing macOS and Android). macOS follows later; its package keeps building in CI. WebDAV and Google Drive follow in version 1.1. The design below covers all of them, so later releases need no redesign.
+**Scope:** the first viable product: PSC syncing **Commonplace** between one person's devices. **First release: GitHub and local-folder routes, on macOS first, then Android, then Windows** (owner decision, 2026-12-29). Whether 1.0 waits for Windows is open. WebDAV and Google Drive follow in version 1.1. The design below covers all of them, so later releases need no redesign.
 
 This document decides how PSC is built. Technical choices are made here, with reasons, so that coding sessions follow them instead of improvising. Choices that change the whole structure of the project are listed in §1 for the owner, each with pros and cons and a recommendation. Nothing here is coded until Design Freeze.
 

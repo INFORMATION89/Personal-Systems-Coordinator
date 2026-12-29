@@ -2,7 +2,7 @@
 
 Updated 2026-12-29 from this repository, its pull requests and Commonplace's `docs/STATUS.md`. Nothing was retested for this update.
 
-Optional PSC refactoring stays frozen. No stable release or publication is approved.
+The Mac comes first, then Android, then Windows (owner, 2026-12-29). Optional PSC refactoring stays frozen. No stable release or publication is approved.
 
 ## State
 
@@ -24,6 +24,5 @@ Optional PSC refactoring stays frozen. No stable release or publication is appro
 - Package signing, which is an owner cost decision for later.
 - Changing only the capitals of a folder name does not sync.
 - An old deletion record outlives a restore ([task board, follow-ups](docs/TASK_BOARD.md#follow-ups)).
-- `docs/DECISIONS.md` still says macOS comes after Windows and Android. Commonplace has since put the Mac first (its D-133). The owner has not recorded that change here.
 
 Evidence is in the [task board](docs/TASK_BOARD.md). The owner approves publication and the stable API.

@@ -23,14 +23,14 @@ The steps belong to Commonplace: sections 9.10 and 9.11 of its [sync contract](h
 
 Do these in order, after an agent has built the packages from the chosen version.
 
-- [ ] **Secure sign-in on Windows.** Sign in to GitHub, close and reopen the app, then sign out. You should stay signed in after reopening, and lose access after signing out. The Windows package has never signed in to the real GitHub.
+- [ ] **Secure sign-in on the Mac (B19).** Sign in to GitHub, close and reopen the app, then sign out. You should stay signed in after reopening, and lose access after signing out ([Mac guide](../bindings/macos/README.md)). Commonplace has synced with the real GitHub from your Mac, but that was not on the final version.
 - [ ] **Secure sign-in on an Android phone.** The same steps on a real phone ([Android guide](../bindings/android/README.md)). The automatic tests used emulators.
-- [ ] **Two devices, no lost edits (B23).** Edit the same note on both devices while offline, then reconnect one at a time. Both versions must survive, and a last sync must change nothing. The [two-device steps](B23_ACCEPTANCE.md) are written for a Mac and a phone, so an agent has to adapt them for Windows first.
+- [ ] **Two devices, no lost edits (B23).** Edit the same note on both devices while offline, then reconnect one at a time. Both versions must survive, and a last sync must change nothing. The [two-device steps](B23_ACCEPTANCE.md) are written for a Mac and an Android phone.
 - [ ] **Real GitHub checks (B14).** Five checks in [B14 live validation](B14_LIVE_VALIDATION.md): first setup from two devices at once, a deletion, a conflict, a first sync of 150 or more notes, and removing the app's access. Do the last one at the end, because it signs you out.
 - [ ] **Phone measurements (B24).** Sync time, recovery after an interruption, and battery use on a real phone. An agent writes the steps. See [what is already tested](B24_RECOVERY_TESTS.md).
 - [ ] **Final independent review (R2).** Ask for an Opus session once the checks above are done. A Sonnet session fixes what it finds, and you decide on any risk that stays.
 
-The signed Mac check (B19) is deferred with the Mac release.
+Windows comes after the Mac and Android. It needs the same sign-in and two-device checks, and its package has never signed in to the real GitHub.
 
 ## Your approvals for the release (B26)
 
@@ -43,10 +43,10 @@ The signed Mac check (B19) is deferred with the Mac release.
 
 ## Already decided
 
-You approved these on 2026-12-07, so they need nothing more from you:
+These need nothing more from you:
 
-- Windows and Android come first, and the Mac later ([decision register](DECISIONS.md)). Commonplace has since put the Mac first, and the register doesn't reflect that yet.
-- Google's verification moves to version 1.1, together with Google Drive. It is not waived.
+- The Mac comes first, then Android, then Windows (2026-12-29, [decision register](DECISIONS.md)).
+- Google's verification moves to version 1.1, together with Google Drive (2026-12-07). It is not waived.
 
 The simplification work is merged.
 
