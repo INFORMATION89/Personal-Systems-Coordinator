@@ -1,0 +1,21 @@
+# What Codex may run without asking the owner. Claude has the same list in .claude/settings.json.
+# Codex keeps .git read-only, so without this it asks before every commit.
+prefix_rule(pattern = ["git", ["add", "commit", "fetch"]], decision = "allow")
+prefix_rule(pattern = ["git", "switch", ["-c", "main"]], decision = "allow")
+prefix_rule(pattern = ["git", "merge", "origin/main"], decision = "allow")
+prefix_rule(pattern = ["git", "push", "-u", "origin"], decision = "allow")
+prefix_rule(pattern = ["git", "push", "--force-with-lease"], decision = "allow")
+prefix_rule(pattern = ["gh", "pr", ["create", "view", "checks", "diff", "list"]], decision = "allow")
+prefix_rule(pattern = ["gh", "run", ["list", "view"]], decision = "allow")
+prefix_rule(pattern = ["./gradlew", ["assembleDebug", "testDebugUnitTest", "lintDebug"]], decision = "allow")
+prefix_rule(pattern = ["swift", ["build", "test"]], decision = "allow")
+prefix_rule(pattern = ["cargo", ["build", "test", "fmt", "clippy"]], decision = "allow")
+
+# These still ask.
+prefix_rule(pattern = ["git", "push", "-u", "origin", "main"], decision = "prompt")
+prefix_rule(pattern = ["gh", "pr", ["merge", "close"]], decision = "prompt")
+
+# These never run.
+prefix_rule(pattern = ["git", "push", ["--force", "-f"]], decision = "forbidden")
+prefix_rule(pattern = ["git", "commit", ["--no-verify", "-n"]], decision = "forbidden")
+prefix_rule(pattern = ["git", "reset", "--hard"], decision = "forbidden")

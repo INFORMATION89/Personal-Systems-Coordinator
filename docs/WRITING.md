@@ -39,6 +39,12 @@ One of these alone proves nothing. Three in a paragraph means rewrite it.
 | testament to, tapestry, journey | cut it |
 | streamline, empower, unlock | say what got easier |
 
+## Text in the app
+
+- Read the code first, so the words match what the button or dialog really does. If you can't confirm something, say so in your report instead of guessing.
+- Name a button with its verb and its target: "Delete 3 notes", not "OK".
+- Keep what someone needs to decide: what's affected, how many, whether it can be undone and, after an error, what was saved. Cut the rest.
+
 ## Commits and pull requests
 
 - Commit subject: what changed, in the imperative, under 72 characters ("Add conflict view to the Android app").
@@ -55,4 +61,5 @@ Written in our own words from these projects:
 - [blader/humanizer](https://github.com/blader/humanizer) (MIT)
 - [hardikpandya/stop-slop](https://github.com/hardikpandya/stop-slop) (MIT)
 - [yzhao062/agent-style](https://github.com/yzhao062/agent-style) (rules under CC BY 4.0)
+- [rileycx/better-microcopy](https://github.com/rileycx/better-microcopy) (0BSD)
 - Rule 12 comes from the Solstice writing rules (`docs/WRITING.md`, added 2026-11-21).
