@@ -2,7 +2,7 @@
 
 PSC is a sync engine for a family of personal apps. It keeps the files an app owns identical across a person's devices and stores them in a place that person already has, such as a folder on disk or a private GitHub repository.
 
-**Status:** in development. Commonplace uses it in its private alpha, and Solstice comes next. The first release targets Windows and Android.
+**Status:** in development. Commonplace uses it in its private alpha, and Solstice comes next. The Mac comes first, then Android, then Windows.
 
 ## What it does
 
@@ -37,7 +37,7 @@ Start with the [app integration guide](docs/APP_INTEGRATION.md). The host packag
 
 ## Platforms
 
-The Rust core runs inside the apps and is wrapped for Windows, macOS and Android. The first release targets Windows and Android. The macOS package keeps building in CI and follows later.
+The Rust core runs inside the apps and is wrapped for Windows, macOS and Android. The Mac comes first, then Android, then Windows.
 
 ## Documentation
 

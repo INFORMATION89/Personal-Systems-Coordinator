@@ -1,6 +1,6 @@
 # PSC Implementation Plan: Start to First Release
 
-**Status:** Design Freeze approved 2026-11-30; delivery revised by owner 2026-12-07 (first release on Windows and Android; macOS later). Integrate the baseline, then private alpha and real Commonplace Windows/Android integration, private beta and stable release.
+**Status:** Design Freeze approved 2026-11-30; delivery revised by owner 2026-12-29 (Mac first, then Android, then Windows). Integrate the baseline, then private alpha and real Commonplace Windows/Android integration, private beta and stable release.
 **Prepared with:** Claude Code, tier O (planning only; no code). Owner review pending.
 **Design:** [Architecture and design decisions](ARCHITECTURE.md). This plan builds exactly that design.
 
@@ -60,7 +60,7 @@ A1–A5 are throwaway experiments that settle decisions. They are not product co
 
 ## 3. Phase B — Build
 
-**First release (owner decision, 2026-12-07): GitHub and local-folder routes, on Windows and Android.** WebDAV (B15) and Google Drive (B16) remain planned for 1.1. macOS is deferred to a later release: its finished work stays, its CI package keeps building, and its device acceptance is not a gate for this release. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
+**First release (owner decision, 2026-12-29): GitHub and local-folder routes, on macOS first, then Android, then Windows.** WebDAV (B15) and Google Drive (B16) remain planned for 1.1. The signed Mac checks (B19) are a gate again. Whether 1.0 waits for Windows is open. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
 
 Each step lists what it depends on and when it is done. Per the owner's decisions: **desktop #1 = Windows (C#)**, **phone = Android (Kotlin)**, **desktop #2 = macOS (Swift), later**. GitHub is the first online route (D5).
 
@@ -117,7 +117,7 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | **B21** | Windows distribution and remaining host/package support | After alpha, part of the first release | Full Windows release evidence and owner approval |
 | **B22** | Integration guide for app developers (setup, routes, status, conflicts, errors, what the host must provide), and version and compatibility policy | B19 | Guide reviewed against the API |
 
-**Checkpoint 3 (owner):** Android phone ↔ Windows PC sync with the sample apps through GitHub. The Android phone ↔ Mac check is deferred with macOS.
+**Checkpoint 3 (owner):** Android phone ↔ Mac sync with the sample apps through GitHub. The Windows PC check follows with Windows.
 
 ### B.6 Commonplace and release
 
@@ -125,7 +125,7 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 |---|---|---|---|
 | **Alpha** | Build matched private prerelease SDKs and smoke-test disposable data; Windows and Android; the macOS package keeps building | Reviewed integration baseline; B21-alpha for Windows | Versioned artifacts, checksums, native smoke tests and recorded limitations; private distribution needs owner approval |
 | **Consumer** | Minimal real Commonplace in its own repo: native Windows note list/editor, Android companion, local Markdown, manual opt-in GitHub sync and conflict choices | Pinned private alpha | PC and phone create/edit/rename/delete, preserve both offline edits, recover after restart, converge without redundant transfers and retain files on disconnect |
-| **B23** | Commonplace-shaped acceptance test: sample workspace with notes, images and layout JSON; two devices edit offline and converge without silently losing a note | B20, Consumer | Real Windows/Android consumer evidence; Mac acceptance deferred to the macOS release |
+| **B23** | Commonplace-shaped acceptance test: sample workspace with notes, images and layout JSON; two devices edit offline and converge without silently losing a note | B20, Consumer | Real Mac/Android consumer evidence; Windows evidence follows with Windows |
 | **Beta** | Private validation of pinned candidate in Commonplace | B23; live auth and preliminary safety checks | Real device evidence, no unresolved known data-loss risk; publication needs approval |
 | **B24** | Soak and crash tests (the process killed at random points), scale tests (large folders, many images), migration test from format 1 | B23 | No data loss across runs; limits documented |
 | **R2** | **Opus security and privacy review:** sign-in flows, token handling, logging, file safety, dependency licenses | Opus | Findings fixed (Sonnet) or accepted (owner) |
