@@ -2,7 +2,7 @@
 
 **Status:** design draft · owner decisions D1–D7 answered 2026-11-28 · becomes binding at **Design Freeze** (see `IMPLEMENTATION_PLAN.md`)
 **Prepared with:** Claude Code, tier O (design only; no code). Owner review pending.
-**Scope:** the first viable product: PSC syncing **Commonplace** between one person's devices. **First release: GitHub and local-folder routes, on macOS first, then Android, then Windows** (owner decision, 2026-12-29). Whether 1.0 waits for Windows is open. WebDAV and Google Drive follow in version 1.1. The design below covers all of them, so later releases need no redesign.
+**Scope:** the first viable product: PSC syncing **Commonplace** between one person's devices. **First release: GitHub and local-folder routes, on macOS and Android** (owner decision, 2026-12-29). Windows follows after 1.0. WebDAV and Google Drive follow in version 1.1. The design below covers all of them, so later releases need no redesign.
 
 This document decides how PSC is built. Technical choices are made here, with reasons, so that coding sessions follow them instead of improvising. Choices that change the whole structure of the project are listed in §1 for the owner, each with pros and cons and a recommendation. Nothing here is coded until Design Freeze.
 
@@ -17,7 +17,7 @@ Each of these affects the whole project. **All seven were answered on 2026-11-28
 | Decision | Owner's answer |
 |---|---|
 | D1 Core language | **Rust** |
-| D2 First desktop OS | **Windows** (also Commonplace's first desktop OS; changed from macOS on 2026-12-07) |
+| D2 First desktop OS | **macOS** (also Commonplace's first desktop OS; changed back from Windows on 2026-12-29) |
 | D3 First phone | **Android** |
 | D4 Encryption in v1 | **Plain files** |
 | D5 If Drive fails E1 | **GitHub first**: GitHub is the first online route; Drive follows if E1 passes |

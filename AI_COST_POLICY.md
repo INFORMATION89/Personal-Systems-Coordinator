@@ -11,6 +11,8 @@ Cost includes AI tokens and subscription allowance, paid tool credits, web and r
 
 ## 1a. One-month working plan (2026-11-29 through 2026-12-29)
 
+**Ended 2026-12-29:** the owner gave ChatGPT's tasks to Claude Sonnet. The ChatGPT parts of this section describe the month before.
+
 For this month, the owner has chosen ChatGPT Plus as the primary development environment. ChatGPT/Codex takes the largest safe share of coding, specifications, fixtures, and documentation verifiable in required CI. The plan allowance is finite and may vary by feature or model; do not assume unlimited messages, runs, context, or background work. Use account usage information when available and never infer remaining allowance from model names or API prices.
 
 - Prefer bounded work completable, reviewable, and checkable in one focused branch and PR.
@@ -54,7 +56,7 @@ Before a multi-step task:
 | Tier | Use for | Claude | ChatGPT |
 |---|---|---|---|
 | **H** | Routine, bounded edits: link fixes, formatting, extraction, summaries | Haiku-class | an efficient model |
-| **C** | The steps and reviews listed in `docs/IMPLEMENTATION_PLAN.md` §3a; code verified by CI where available; independent second review recommended for sync safety, file formats, provider auth, migrations, security, or public contracts | — | ChatGPT through its GitHub connection (`docs/agent-guides/CHATGPT.md`) |
+| **C** | The steps and reviews listed in `docs/IMPLEMENTATION_PLAN.md` §3a; code verified by CI where available; independent second review recommended for sync safety, file formats, provider auth, migrations, security, or public contracts | Sonnet, since 2026-12-29 | — (ChatGPT until 2026-12-29) |
 | **S** | Standard work: scoped research reports, experiment code, fixtures, focused reviews | Sonnet-class (default) | balanced coding model (interchangeable with Sonnet) |
 | **O** | Architecture, file-format and contract design, security/encryption, technology choice, licensing analysis, independent review | Opus-class | an advanced reasoning model, with "Opus review pending" where useful |
 

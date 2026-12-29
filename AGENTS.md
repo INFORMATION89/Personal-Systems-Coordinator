@@ -70,7 +70,7 @@ Also in this repo:
 
 ## Tasks and models
 
-Steps are in `docs/IMPLEMENTATION_PLAN.md`, and `docs/TASK_BOARD.md` keeps the evidence. Each task has a tier: O (Opus), S (Sonnet), C (ChatGPT) or H (Haiku). If your tool doesn't match it, stop and tell the owner. Opus is only for review R2 or when the owner asks. Sonnet reviews risky ChatGPT pull requests, and takes work that needs the owner's devices, credentials or test accounts.
+Steps are in `docs/IMPLEMENTATION_PLAN.md`, and `docs/TASK_BOARD.md` keeps the evidence. Each task has a tier: O (Opus), S (Sonnet), C (Sonnet since 2026-12-29, ChatGPT before) or H (Haiku). If your tool doesn't match it, stop and tell the owner. Opus is only for review R2 or when the owner asks. A separate Sonnet session reviews risky pull requests. Sonnet also takes work that needs the owner's devices, credentials or test accounts.
 
 Mac sync for Commonplace has its own ordered tasks: read [docs/MAC_SYNC_HANDOFF.md](docs/MAC_SYNC_HANDOFF.md) before #94, the macOS package or the Commonplace pin.
 
@@ -78,7 +78,7 @@ Mac sync for Commonplace has its own ordered tasks: read [docs/MAC_SYNC_HANDOFF.
 
 - No backend, relay, managed storage or account system. The code runs on the person's devices, inside the apps ([principles](docs/PRINCIPLES.md), section 8).
 - One person's own devices. Synced content is Markdown, images and JSON. Commonplace leads, Solstice follows.
-- Builds and tests on its own, never depending on an app. A stable release also needs real proof from Commonplace on Windows and Android.
+- Builds and tests on its own, never depending on an app. A stable release also needs real proof from Commonplace, on the Mac and Android for 1.0.
 - No interface, and no UI framework for the apps to follow.
 - Phase B: build what `docs/ARCHITECTURE.md` describes, approved 2026-11-30.
 - **Also big here:** published packages, public API commitments, changes to recorded decisions, new cloud projects or OAuth clients, paid or recurring services, broad provider scopes (like full Google Drive access), and any product, privacy, legal or licensing boundary.

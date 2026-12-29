@@ -1,6 +1,6 @@
 # PSC Implementation Plan: Start to First Release
 
-**Status:** Design Freeze approved 2026-11-30; delivery revised by owner 2026-12-29 (Mac first, then Android, then Windows). Integrate the baseline, then private alpha and real Commonplace Windows/Android integration, private beta and stable release.
+**Status:** Design Freeze approved 2026-11-30; delivery revised by owner 2026-12-29 (1.0 on the Mac and Android, Windows after). Integrate the baseline, then private alpha and real Commonplace Mac/Android integration, private beta and stable release.
 **Prepared with:** Claude Code, tier O (planning only; no code). Owner review pending.
 **Design:** [Architecture and design decisions](ARCHITECTURE.md). This plan builds exactly that design.
 
@@ -18,7 +18,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 |---|---|
 | **Owner** | Answers the decisions in `ARCHITECTURE.md` §1, creates test accounts and registrations, tests on personal devices, reviews and merges PRs |
 | **Sonnet** (Claude Code) | Phase A experiments assigned S, Phase B product coding and tests, and Sonnet-owned research and documentation |
-| **ChatGPT** (tier C, GitHub connection) | The steps marked C in §3a, one step per session (`docs/agent-guides/CHATGPT.md`); every ChatGPT PR reviewed by a Claude Code Sonnet session (§5a). Also reviews selected Claude PRs and does review R1, so each model checks the other and Claude Pro usage goes to coding. Cannot build or run code locally, so its code is verified by CI only |
+| **ChatGPT** (tier C, GitHub connection; ended 2026-12-29, now Sonnet) | The steps marked C in §3a, one step per session (`docs/agent-guides/CHATGPT.md`); every ChatGPT PR reviewed by a Claude Code Sonnet session (§5a). Also reviews selected Claude PRs and does review R1, so each model checks the other and Claude Pro usage goes to coding. Cannot build or run code locally, so its code is verified by CI only |
 | **Opus** | Two reviews only: R1 at Design Freeze (optional) and R2 before release (security). Nothing else, to save plan usage |
 
 **Efficiency on the Claude Pro plan**
@@ -60,9 +60,9 @@ A1–A5 are throwaway experiments that settle decisions. They are not product co
 
 ## 3. Phase B — Build
 
-**First release (owner decision, 2026-12-29): GitHub and local-folder routes, on macOS first, then Android, then Windows.** WebDAV (B15) and Google Drive (B16) remain planned for 1.1. The signed Mac checks (B19) are a gate again. Whether 1.0 waits for Windows is open. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
+**First release (owner decision, 2026-12-29): GitHub and local-folder routes, on macOS and Android.** WebDAV (B15) and Google Drive (B16) remain planned for 1.1. The signed Mac checks (B19) are a gate again. Windows follows after 1.0. Phase A still runs the WebDAV and Drive experiments (A1, A3), so version 1.1 starts from known results.
 
-Each step lists what it depends on and when it is done. Per the owner's decisions: **desktop #1 = Windows (C#)**, **phone = Android (Kotlin)**, **desktop #2 = macOS (Swift), later**. GitHub is the first online route (D5).
+Each step lists what it depends on and when it is done. Per the owner's decisions: **desktop #1 = macOS (Swift)**, **phone = Android (Kotlin)**, **desktop #2 = Windows (C#), after 1.0**. GitHub is the first online route (D5).
 
 ### B.1 Foundation
 
@@ -114,7 +114,7 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | **B19** | macOS binding and package (Swift package with an XCFramework), Keychain credential store, `ASWebAuthenticationSession` hand-off, a minimal SwiftUI sample app | B18 | The sample app syncs through every route on macOS |
 | **B20** | Android binding and package (AAR with `cargo-ndk`, Keystore-backed credentials, Custom Tabs hand-off, WorkManager example), and a sample app; emulator tests in CI | B18 | The sample syncs on the emulator; the owner confirms on a real phone |
 | **B21-alpha** | Minimal Windows SDK (C# binding per A2, secure credential storage, native host coordination, pinned package and basic sample); bring forward only the scope needed for real GitHub alpha | Integrated baseline, A2 evidence | Actual Windows build and test; safe local save, connection/restart, opt-in GitHub and two-device consumer validation; no unsupported capability advertised |
-| **B21** | Windows distribution and remaining host/package support | After alpha, part of the first release | Full Windows release evidence and owner approval |
+| **B21** | Windows distribution and remaining host/package support | After 1.0 | Full Windows release evidence and owner approval |
 | **B22** | Integration guide for app developers (setup, routes, status, conflicts, errors, what the host must provide), and version and compatibility policy | B19 | Guide reviewed against the API |
 
 **Checkpoint 3 (owner):** Android phone ↔ Mac sync with the sample apps through GitHub. The Windows PC check follows with Windows.
@@ -123,8 +123,8 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 
 | Step | What | Depends | Done when |
 |---|---|---|---|
-| **Alpha** | Build matched private prerelease SDKs and smoke-test disposable data; Windows and Android; the macOS package keeps building | Reviewed integration baseline; B21-alpha for Windows | Versioned artifacts, checksums, native smoke tests and recorded limitations; private distribution needs owner approval |
-| **Consumer** | Minimal real Commonplace in its own repo: native Windows note list/editor, Android companion, local Markdown, manual opt-in GitHub sync and conflict choices | Pinned private alpha | PC and phone create/edit/rename/delete, preserve both offline edits, recover after restart, converge without redundant transfers and retain files on disconnect |
+| **Alpha** | Build matched private prerelease SDKs and smoke-test disposable data; macOS and Android; the Windows package keeps building | Reviewed integration baseline | Versioned artifacts, checksums, native smoke tests and recorded limitations; private distribution needs owner approval |
+| **Consumer** | Minimal real Commonplace in its own repo: Mac app, Android companion, local Markdown, manual opt-in GitHub sync and conflict choices | Pinned private alpha | Mac and phone create/edit/rename/delete, preserve both offline edits, recover after restart, converge without redundant transfers and retain files on disconnect |
 | **B23** | Commonplace-shaped acceptance test: sample workspace with notes, images and layout JSON; two devices edit offline and converge without silently losing a note | B20, Consumer | Real Mac/Android consumer evidence; Windows evidence follows with Windows |
 | **Beta** | Private validation of pinned candidate in Commonplace | B23; live auth and preliminary safety checks | Real device evidence, no unresolved known data-loss risk; publication needs approval |
 | **B24** | Soak and crash tests (the process killed at random points), scale tests (large folders, many images), migration test from format 1 | B23 | No data loss across runs; limits documented |
@@ -151,6 +151,8 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | Always | Reviewing and merging PRs; nobody else merges |
 
 ## 3a. ChatGPT/Codex's steps and reviews (tier C, one-month primary environment)
+
+**Ended 2026-12-29 (owner decision):** Claude Sonnet takes the remaining tier C steps, and a separate Sonnet session does the reviews. The rest of this section is the record of the ChatGPT month.
 
 ChatGPT/Codex uses the repository connection or an authorized checkout, according to the session. In GitHub-only sessions, CI is the verification environment; no local build, device, or live-provider test may be claimed. Independent second review is recommended for PRs affecting sync safety, deletion, file formats, provider authorization, migrations, security, or public contracts. It does not block ordinary task progress unless the task defines it as required.
 

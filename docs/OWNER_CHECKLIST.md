@@ -30,7 +30,7 @@ Do these in order, after an agent has built the packages from the chosen version
 - [ ] **Phone measurements (B24).** Sync time, recovery after an interruption, and battery use on a real phone. An agent writes the steps. See [what is already tested](B24_RECOVERY_TESTS.md).
 - [ ] **Final independent review (R2).** Ask for an Opus session once the checks above are done. A Sonnet session fixes what it finds, and you decide on any risk that stays.
 
-Windows comes after the Mac and Android. It needs the same sign-in and two-device checks, and its package has never signed in to the real GitHub.
+Windows comes after 1.0. It will need the same sign-in and two-device checks, and its package has never signed in to the real GitHub.
 
 ## Your approvals for the release (B26)
 
@@ -45,7 +45,7 @@ Windows comes after the Mac and Android. It needs the same sign-in and two-devic
 
 These need nothing more from you:
 
-- The Mac comes first, then Android, then Windows (2026-12-29, [decision register](DECISIONS.md)).
+- Version 1.0 is for the Mac and Android, and Windows follows (2026-12-29, [decision register](DECISIONS.md)).
 - Google's verification moves to version 1.1, together with Google Drive (2026-12-07). It is not waived.
 
 The simplification work is merged.

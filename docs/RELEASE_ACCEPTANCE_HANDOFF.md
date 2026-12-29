@@ -6,6 +6,8 @@
 
 ## Before testing (owner or Sonnet on owner devices)
 
+**Changed 2026-12-29 (owner):** 1.0 covers the Mac and Android. Windows checks below move to its own release after 1.0.
+
 Owner-approved 2026-12-07 staged path: integrate reviewed baseline, private alpha, Windows/Android Commonplace consumer, private beta, then stable approval. Bring forward the minimal Windows package/credential host (B21-alpha) and retain existing signed Mac and Android acceptance. Use synthetic notes and record source revision; early evidence is not final candidate certification.
 
 Complete and verify the [pre-release simplification track](SIMPLIFICATION_REVIEW_2026-12-06.md) before certifying a final source revision. Recover existing physical test evidence now, but repeat only checks invalidated by the refactor; do not present older evidence as final candidate acceptance.
