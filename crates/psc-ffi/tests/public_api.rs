@@ -317,6 +317,156 @@ async fn taking_the_extra_file_away_mid_copy_leaves_notes_syncing() -> TestResul
     Ok(())
 }
 
+const DATES: &str = ".app/dates";
+
+#[tokio::test]
+async fn only_json_directly_in_the_extra_folder_syncs() -> TestResult {
+    let (first, second) = (Fixture::new()?, Fixture::new()?);
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let outside = with_extra_folder(&first, &lease, Some("../dates"));
+    assert_eq!(
+        outside.err(),
+        Some(PscError::InvalidConfig {
+            field: "extra_folder_path".into()
+        })
+    );
+    let psc = with_extra_folder(&first, &lease, Some(DATES))?;
+    let other = with_extra_folder(&second, &lease, Some(DATES))?;
+    let empty = first.root.with_file_name("empty workspace");
+    fs::create_dir(&empty)?;
+    initialize_and_join(&psc, &other, &empty).await?;
+    let wanted = [
+        ".app/dates/one.json",
+        ".app/dates/one (conflict Phone 2026-01-01 1200).json",
+    ];
+    let unwanted = [
+        ".app/dates/one.txt",
+        ".app/dates/deeper/one.json",
+        ".app/one.json",
+        "one.json",
+    ];
+    fs::create_dir_all(first.local.join(".app/dates/deeper"))?;
+    for path in wanted.iter().chain(&unwanted) {
+        fs::write(first.local.join(path), "{}")?;
+    }
+
+    assert_eq!(psc.clone().sync_now(None, None).await?.error, None);
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+
+    for path in wanted {
+        assert!(second.local.join(path).exists(), "{path}");
+    }
+    for path in unwanted {
+        assert!(!second.local.join(path).exists(), "{path}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn extra_folder_removals_need_no_approval_and_are_not_listed() -> TestResult {
+    let (first, second) = (Fixture::new()?, Fixture::new()?);
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let psc = with_extra_folder(&first, &lease, Some(DATES))?;
+    let other = with_extra_folder(&second, &lease, Some(DATES))?;
+    let empty = first.root.with_file_name("empty workspace");
+    fs::create_dir(&empty)?;
+    initialize_and_join(&psc, &other, &empty).await?;
+    fs::create_dir_all(first.local.join(DATES))?;
+    for number in 0..5 {
+        fs::write(first.local.join(format!("{number}.md")), number.to_string())?;
+    }
+    for number in 0..10 {
+        let path = first.local.join(DATES).join(format!("{number}.json"));
+        fs::write(path, format!("{{\"n\":{number}}}"))?;
+    }
+    assert_eq!(psc.clone().sync_now(None, None).await?.error, None);
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+
+    // Ten of fifteen files would be far past the approval limit if they counted.
+    for number in 0..10 {
+        fs::remove_file(first.local.join(DATES).join(format!("{number}.json")))?;
+    }
+    assert_eq!(psc.clone().sync_now(None, None).await?.error, None);
+    let report = other.clone().sync_now(None, None).await?;
+
+    assert_eq!(report.error, None);
+    assert_eq!(report.deleted, 10);
+    assert_eq!(other.list_removed_notes()?, []);
+
+    // Two of five notes is past the limit, however many dates files sit beside them.
+    for number in 0..30 {
+        let path = first.local.join(DATES).join(format!("{number}.json"));
+        fs::write(path, format!("{{\"n\":{number}}}"))?;
+    }
+    assert_eq!(psc.clone().sync_now(None, None).await?.error, None);
+    for number in 0..2 {
+        fs::remove_file(first.local.join(format!("{number}.md")))?;
+    }
+    assert!(matches!(
+        psc.clone().sync_now(None, None).await?.error,
+        Some(PscError::ConfirmationRequired {
+            pending_deletions: 2,
+            total_files: 5,
+            ..
+        })
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn changing_only_a_date_on_disk_sends_nothing() -> TestResult {
+    let (first, second) = (Fixture::new()?, Fixture::new()?);
+    let lease = Arc::new(Mutex::new(LeaseState::default()));
+    let psc = with_extra_folder(&first, &lease, Some(DATES))?;
+    let other = with_extra_folder(&second, &lease, Some(DATES))?;
+    let empty = first.root.with_file_name("empty workspace");
+    fs::create_dir(&empty)?;
+    initialize_and_join(&psc, &other, &empty).await?;
+    fs::write(first.local.join("note.md"), "note")?;
+    assert_eq!(psc.clone().sync_now(None, None).await?.error, None);
+    assert_eq!(other.clone().sync_now(None, None).await?.error, None);
+
+    let earlier = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    for fixture in [&first, &second] {
+        fs::File::options()
+            .write(true)
+            .open(fixture.local.join("note.md"))?
+            .set_modified(earlier)?;
+    }
+
+    for app in [&psc, &other] {
+        let report = app.clone().sync_now(None, None).await?;
+        assert_eq!(report.error, None);
+        assert_eq!(
+            (
+                report.uploaded,
+                report.downloaded,
+                report.deleted,
+                report.renamed
+            ),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(report.conflicts, []);
+    }
+    let note = fs::metadata(second.local.join("note.md"))?;
+    assert_eq!(note.modified()?, earlier);
+    Ok(())
+}
+
+fn with_extra_folder(
+    fixture: &Fixture,
+    lease: &Arc<Mutex<LeaseState>>,
+    path: Option<&str>,
+) -> Result<Arc<Psc>, PscError> {
+    let mut config = fixture.config();
+    config.settings = Some(ConfigOverrides {
+        allowed_extensions: Some(vec![".md".into()]),
+        extra_folder_path: path.map(str::to_owned),
+        ..ConfigOverrides::default()
+    });
+    Psc::new(config, None, Some(Box::new(TestCoordinator(lease.clone()))))
+}
+
 fn with_extra_file(
     fixture: &Fixture,
     lease: &Arc<Mutex<LeaseState>>,

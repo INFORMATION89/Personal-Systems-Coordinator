@@ -82,6 +82,13 @@ impl HostConfig {
                     .as_deref()
                     .is_none_or(valid_extra_file_path),
             ),
+            (
+                "extra_folder_path",
+                self.settings
+                    .extra_folder_path
+                    .as_deref()
+                    .is_none_or(valid_extra_folder_path),
+            ),
         ];
         for (field, valid) in checks {
             if !valid {
@@ -98,6 +105,10 @@ pub(crate) fn valid_folder_component(name: &str) -> bool {
 
 /// One plain relative path to a file with a name and an extension. The extension
 /// is needed to name its conflict copies.
+pub(crate) fn valid_extra_folder_path(path: &str) -> bool {
+    path.split('/').all(valid_folder_component)
+}
+
 pub(crate) fn valid_extra_file_path(path: &str) -> bool {
     path.split('/').all(valid_folder_component)
         && path
@@ -132,6 +143,8 @@ pub struct Settings {
     /// One app-relative file to sync by its exact path, with its conflict copies,
     /// whatever its extension. Ignore rules still apply. The match is case-sensitive.
     pub extra_file_path: Option<String>,
+    /// One app-relative folder whose own `.json` files also sync.
+    pub extra_folder_path: Option<String>,
     /// Globs for names that the scanner should ignore.
     pub ignored_names: Vec<String>,
     /// Days to keep deletion records.
@@ -171,6 +184,22 @@ pub struct Settings {
     pub github_default_branch: String,
 }
 
+impl Settings {
+    /// Whether the app-relative path is a `.json` file directly in the extra folder,
+    /// which includes the conflict copy of one.
+    pub(crate) fn in_extra_folder(&self, path: &str) -> bool {
+        let Some(folder) = self.extra_folder_path.as_deref() else {
+            return false;
+        };
+        path.rsplit_once('/').is_some_and(|(parent, name)| {
+            parent == folder
+                && std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        })
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -185,6 +214,7 @@ impl Default for Settings {
             .map(String::from)
             .to_vec(),
             extra_file_path: None,
+            extra_folder_path: None,
             ignored_names: [
                 ".DS_Store",
                 "Thumbs.db",

@@ -184,6 +184,8 @@ What "PSC can give the information needed to other apps" means in v1:
 
 **One extra file.** An app may name one file by its exact path (`extra_file_path`). It syncs with its conflict copies even if its extension is not allowed, so an app can share one `.json` file without sharing them all.
 
+**One extra folder.** An app may also name one folder (`extra_folder_path`). The `.json` files directly inside it sync, with their conflict copies. They are left out of the large-deletion count and the removed notes list, because they hold the app's own records.
+
 **Publishing data to other apps** (for example a note index that Calendar can read) is designed but not built in v1: an app lists files in `published` in its registry entry, together with the app IDs allowed to read them. PSC would offer `read_published(app_id, name)`, refusing apps not listed. This is a cooperative rule between the owner's own apps, not a security boundary, because anyone with the storage account can read every file.
 
 ## 5. How sync works
@@ -324,7 +326,7 @@ Exported through UniFFI as one object, `Psc`:
 
 | Group | Calls |
 |---|---|
-| Setup | `Psc::new(config, platform_services)` where `config` holds the app ID, app folder name, local folder, data directory, provider client IDs, limits, allowed types, ignore list and one extra file path |
+| Setup | `Psc::new(config, platform_services)` where `config` holds the app ID, app folder name, local folder, data directory, provider client IDs, limits, allowed types, ignore list, one extra file path and one extra folder path |
 | Connect | `begin_connect(route) -> ConnectStep` (an authorization URL, a device code to show, or a folder request); `complete_connect(response)`; `disconnect(keep_local_files: bool)` |
 | Workspace | `open_or_create_workspace() -> WorkspaceInfo`; `list_apps()`; `list_devices()` |
 | Sync | `check_for_changes() -> ChangeCheck` (unchanged, changed, or rate limited); `sync_now(budget, cancel) -> SyncReport`; `status() -> SyncStatus`; `subscribe(listener)` for status events; `confirm_pending_deletions(batch_id)` (the id comes from `confirmation_required`; a replaced batch fails with `stale_deletion_batch`) |

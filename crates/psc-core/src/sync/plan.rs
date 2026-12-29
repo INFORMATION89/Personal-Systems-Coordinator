@@ -45,6 +45,7 @@ pub(super) async fn apply(
     let total_files = paths
         .iter()
         .filter(|path| sources.scan.index.contains_key(**path) || revisions.contains_key(**path))
+        .filter(|path| !cycle.settings.in_extra_folder(path))
         .count();
     let observation = Observation {
         sources,

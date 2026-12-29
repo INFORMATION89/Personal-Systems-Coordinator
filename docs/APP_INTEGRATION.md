@@ -70,6 +70,19 @@ as `.app/roles.json`. PSC syncs it together with its conflict copies, even when
   waits in private staging and notes keep syncing. It is written once the
   setting is back.
 
+### Sync one more folder
+
+`ConfigOverrides.extraFolderPath` names one folder, relative to the app folder,
+such as `.app/dates`. PSC syncs the `.json` files directly inside it, with their
+conflict copies. Deeper folders and other types stay behind unless
+`allowedExtensions` already covers them.
+
+- The folder match is exact, including capital letters. `ignoredNames` still applies.
+- Removing these files never asks for deletion approval, and they are not offered
+  in the removed notes list.
+- A device without the setting leaves the files alone and does not record them as
+  deleted.
+
 ## Connect or disconnect
 
 | User action | Calls and expected result |
