@@ -1,5 +1,7 @@
 # ChatGPT — Session Guide (tier C)
 
+**Not in use since 2026-12-29.** Claude Sonnet has ChatGPT's tasks now ([decision](../DECISIONS.md)).
+
 **Scope:** ChatGPT/Codex as PSC's primary development environment during the one-month ChatGPT Plus period (2026-11-29 through 2026-12-29).
 **Status:** optional tool guide; the owner may change the work allocation at any time.
 **Last reviewed:** 2026-11-29

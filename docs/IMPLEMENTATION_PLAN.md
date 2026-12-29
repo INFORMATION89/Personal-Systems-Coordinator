@@ -18,7 +18,7 @@ Coding starts only after Design Freeze, when everything needed for the first via
 |---|---|
 | **Owner** | Answers the decisions in `ARCHITECTURE.md` §1, creates test accounts and registrations, tests on personal devices, reviews and merges PRs |
 | **Sonnet** (Claude Code) | Phase A experiments assigned S, Phase B product coding and tests, and Sonnet-owned research and documentation |
-| **ChatGPT** (tier C, GitHub connection) | The steps marked C in §3a, one step per session (`docs/agent-guides/CHATGPT.md`); every ChatGPT PR reviewed by a Claude Code Sonnet session (§5a). Also reviews selected Claude PRs and does review R1, so each model checks the other and Claude Pro usage goes to coding. Cannot build or run code locally, so its code is verified by CI only |
+| **ChatGPT** (tier C, GitHub connection; ended 2026-12-29, now Sonnet) | The steps marked C in §3a, one step per session (`docs/agent-guides/CHATGPT.md`); every ChatGPT PR reviewed by a Claude Code Sonnet session (§5a). Also reviews selected Claude PRs and does review R1, so each model checks the other and Claude Pro usage goes to coding. Cannot build or run code locally, so its code is verified by CI only |
 | **Opus** | Two reviews only: R1 at Design Freeze (optional) and R2 before release (security). Nothing else, to save plan usage |
 
 **Efficiency on the Claude Pro plan**
@@ -151,6 +151,8 @@ Each step lists what it depends on and when it is done. Per the owner's decision
 | Always | Reviewing and merging PRs; nobody else merges |
 
 ## 3a. ChatGPT/Codex's steps and reviews (tier C, one-month primary environment)
+
+**Ended 2026-12-29 (owner decision):** Claude Sonnet takes the remaining tier C steps, and a separate Sonnet session does the reviews. The rest of this section is the record of the ChatGPT month.
 
 ChatGPT/Codex uses the repository connection or an authorized checkout, according to the session. In GitHub-only sessions, CI is the verification environment; no local build, device, or live-provider test may be claimed. Independent second review is recommended for PRs affecting sync safety, deletion, file formats, provider authorization, migrations, security, or public contracts. It does not block ordinary task progress unless the task defines it as required.
 

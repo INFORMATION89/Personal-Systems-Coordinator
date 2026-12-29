@@ -10,7 +10,7 @@
 - When the owner merges, the next session (any agent) marks it `Done` and moves the tasks that depended on it to `Ready`.
 - `Waiting` means a dependency, an owner action or test resources are missing; the "Waiting for" column says what.
 
-**Tiers:** C = ChatGPT/Codex (CI-verifiable coding and docs) · S = Claude Code Sonnet or an owner-authorized equivalent for implementation (Codex qualifies for CI-verifiable build steps). Independent reviews and work requiring owner access follow their own assignments · O = Claude Opus (security/design review only) · Owner = you.
+**Tiers:** C = Claude Sonnet since 2026-12-29, ChatGPT/Codex before (CI-verifiable coding and docs) · S = Claude Code Sonnet or an owner-authorized equivalent for implementation (Codex qualifies for CI-verifiable build steps). Independent reviews and work requiring owner access follow their own assignments · O = Claude Opus (security/design review only) · Owner = you.
 
 ## Phase A — Decide
 
