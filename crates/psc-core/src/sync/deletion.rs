@@ -143,15 +143,18 @@ impl Removal<'_> {
     }
 }
 
-/// Hold a large batch of deletions until the host approves it. Moves are left out of
-/// both counts and of the approved fingerprint.
+/// Hold a large batch of deletions until the host approves it. Moves and the extra
+/// folder's files are left out of both counts and of the approved fingerprint.
 pub(super) fn require_approval(
     cycle: &mut Cycle<'_, '_, impl LocalFiles, impl StorageAdapter>,
     removals: &[Removal<'_>],
     total: usize,
 ) -> Result<(), SyncError> {
-    let deleted: Vec<_> = removals.iter().filter(|removal| !removal.moved()).collect();
-    let total = total - (removals.len() - deleted.len());
+    let counted = removals
+        .iter()
+        .filter(|removal| !cycle.settings.in_extra_folder(removal.path()));
+    let (moved, deleted): (Vec<_>, Vec<_>) = counted.partition(|removal| removal.moved());
+    let total = total - moved.len();
     let pending = deleted.len();
     if pending as u64 <= cycle.settings.mass_delete_count_threshold
         && (pending as u128) * 100
@@ -302,8 +305,9 @@ async fn remove_incoming(
     while cycle.local.staged_removal(&id)?.is_some() {
         id = content_hash(id.as_bytes());
     }
-    // A moved note is still here, so it is not offered back.
-    if moved_to.is_none() {
+    // A moved note is still here, so it is not offered back. The extra folder holds
+    // no notes, so nothing in it is offered either.
+    if moved_to.is_none() && !cycle.settings.in_extra_folder(path) {
         cycle
             .local
             .record_removal(&id, path, &local.content_hash, record)?;

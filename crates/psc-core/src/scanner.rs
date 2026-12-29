@@ -19,7 +19,7 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, open, openat
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 
-use crate::config::{SHA256_ALGORITHM, Settings, valid_extra_file_path};
+use crate::config::{SHA256_ALGORITHM, Settings, valid_extra_file_path, valid_extra_folder_path};
 use crate::sync::is_conflict_copy;
 
 #[cfg(windows)]
@@ -260,6 +260,7 @@ pub(crate) struct ScanPolicy<'a> {
     ignored: GlobSet,
     extensions: &'a [String],
     extra: Option<&'a str>,
+    settings: &'a Settings,
 }
 
 impl<'a> ScanPolicy<'a> {
@@ -276,7 +277,15 @@ impl<'a> ScanPolicy<'a> {
                 .map_err(|_| ScanError::InvalidConfig("ignored_names"))?;
             globs.add(glob);
         }
+        if settings
+            .extra_folder_path
+            .as_deref()
+            .is_some_and(|path| !valid_extra_folder_path(path))
+        {
+            return Err(ScanError::InvalidConfig("extra_folder_path"));
+        }
         Ok(Self {
+            settings,
             ignored: globs
                 .build()
                 .map_err(|_| ScanError::InvalidConfig("ignored_names"))?,
@@ -294,6 +303,7 @@ impl<'a> ScanPolicy<'a> {
     fn supports(&self, path: &str) -> bool {
         self.extra
             .is_some_and(|extra| path == extra || is_conflict_copy(path, extra))
+            || self.settings.in_extra_folder(path)
             || self.allows_extension(path)
     }
 

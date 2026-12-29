@@ -48,6 +48,9 @@ pub struct ConfigOverrides {
     /// with its conflict copies, whatever its extension.
     #[uniffi(default = None)]
     pub extra_file_path: Option<String>,
+    /// One app-relative folder whose own `.json` files also sync.
+    #[uniffi(default = None)]
+    pub extra_folder_path: Option<String>,
 }
 
 impl Config {
@@ -85,6 +88,7 @@ impl ConfigOverrides {
                 .unwrap_or(defaults.allowed_extensions),
             ignored_names: self.ignored_names.unwrap_or(defaults.ignored_names),
             extra_file_path: self.extra_file_path,
+            extra_folder_path: self.extra_folder_path,
             ..defaults
         }
     }
