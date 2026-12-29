@@ -6,8 +6,9 @@
 2. Nothing takes over the owner's screen, mouse or phone until they say so.
 3. One topic at a time: no question in the text plus a different one in the question box.
 4. A force push goes to a pull request's own branch, never to main.
-5. A merge asks the owner first, unless their last message said to ship or merge.
-6. A quote added to docs/DECISIONS.md has to be in the owner's messages of the same session.
+5. A merge asks the owner first, unless their last message said to ship or merge, or said yes to a question about it.
+6. A branch on GitHub can be deleted without asking once its work is in main. .githooks/pre-push looks when it happens.
+7. A quote added to docs/DECISIONS.md has to be in the owner's messages of the same session.
 
 It saves no messages, only the minutes used and whether the owner said "use my screen" or "ship it".
 
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 MINUTES = 10
 BRANCH_MINUTES = 30
@@ -38,8 +40,18 @@ SCREEN = re.compile(
 )
 SCREEN_OK = re.compile(r"\b(use|take|with|on) my (screen|phone)\b|\b(usa|en) mi (pantalla|tel[eé]fono|celular)\b", re.I)
 COMMIT = re.compile(r"(^|[;&|\n]\s*)git\s+(-\S+\s+\S+\s+)*commit\b")
-MERGE = re.compile(r"(^|[;&|]\s*)gh pr merge\b")
-SHIP = re.compile(r"\b(ship|merge) (it|this|them|both|all|everything)\b|\bfull send\b|\b(s[uú]belo|haz(le)? merge|m[eé]rgealo)\b", re.I)
+MERGE = re.compile(r"(^|[;&|\n]\s*)((then|do|else)\s+)?gh pr merge\b")
+SHIP = re.compile(r"\b(ship|merge) (it|this|that|them|these|those|both|all|everything|(the )?(pr|pull request)s?)\b|\bmerge #?\d+\b(?!\.\d)|\bfull send\b"
+                  r"|\b(s[uú]belo|haz(le)? merge|m[eé]rgealo)\b", re.I)
+SEVERAL = re.compile(r"\b(them|these|those|both|all|everything|prs|pull requests|todo?s)\b|\d+\D+\d", re.I)
+YES = re.compile(r"\s*(yes|yep|yeah|sure|ok|okay|go ahead|do it|please do|s[ií](?=\s*([,.!]|$))|claro|dale|hazlo)(?!\w)(?!.*\b(no|not|don'?t|but|wait|except|pero|espera)\b)[^?\n]{0,40}$", re.I)
+PUSH = r"\s*((if|then|do|else|!)\s+|[({]\s*|\w+=\S*\s+)*git\s+(-\S+\s+\S+\s+)*push\b"
+DELETE = re.compile(PUSH + r".*\s(--delete|-d|--prune|--mirror|[\"']?:\S)")
+DELETE_ANYWAY = re.compile(r"(^|[;&|\n(]\s*|\s)DELETE_UNMERGED=")
+# Reading, and updating the local copy. None of these can lose work.
+ROUTINE = re.compile(r"\s*(cd \S+|git ((fetch|status|log|diff)( .*)?|switch (-q )?(main|-c \S+)|switch -qc \S+|merge (-q )?--ff-only( -q)?( origin/main)?)"
+                     r"|gh (pr (view|checks|list|diff)|run (list|view))\b(?!.*(\s-w\b|--web)).*|(cut|head|tail|echo)\b.*)?\s*$")
+DELETE_BY_API = re.compile(r"\bgh api\b(?=.*\bDELETE\b).*\bgit/refs/heads/")
 SCREEN_NO = re.compile(r"\b(don'?t|do not|never|stop|without|no|not|nothing|before|sin|antes)\b[^.!?\n]{0,25}$", re.I)
 QUOTE = re.compile(r'^\+\W*Owner\W*[\u201c"](.{2,})[\u201d"]', re.M)  # with a place and date in brackets it isn't checked
 NOT_OWNER = re.compile(r"^\s*(<|Another (Claude )?session sent|A message from )", re.I)
@@ -129,10 +141,81 @@ def invented_quote(folder, transcript):
     return next((q for q in quotes if messages and not any(words(q) in m for m in messages)), None)
 
 
+def parts(command):
+    """The commands joined in one, without the text a here-document writes."""
+    command = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?.*?\n\s*\1\b", "", command, flags=re.S)
+    return re.split(r"[;&|\n]+", command)
+
+
 def runs(pattern, command):
     """True when a part of the command starts what the pattern looks for, not when it only mentions it."""
-    command = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?.*?\n\s*\1\b", "", command, flags=re.S)
-    return any(pattern.search(part) for part in re.split(r"[;&|\n]+", command) if not TEXT_ONLY.match(part))
+    return any(pattern.search(part) for part in parts(command) if not TEXT_ONLY.match(part))
+
+
+def delete_is_checked(folder):
+    """True when git runs .githooks/pre-push here, which looks at each branch right when it's deleted."""
+    hooks = os.path.join(git(folder, "rev-parse", "--show-toplevel"), git(folder, "rev-parse", "--git-path", "hooks"), "pre-push")
+    try:
+        with open(hooks, encoding="utf-8") as f:
+            return "guard.py pre-push" in f.read()
+    except OSError:
+        return False
+
+
+def in_main(sha, branch, main):
+    """True when a branch's work is in main. After a squash merge only the pull request shows it."""
+    if subprocess.run(["git", "merge-base", "--is-ancestor", sha, f"origin/{main}"], capture_output=True).returncode == 0:
+        return True
+    if git(None, "merge-tree", "--write-tree", f"origin/{main}", sha) == git(None, "rev-parse", f"origin/{main}^{{tree}}"):
+        return True  # merging it would change nothing
+    found = subprocess.run(
+        ["gh", "api", "repos/{owner}/{repo}/pulls?state=closed&head={owner}:" + urllib.parse.quote(branch, safe=""),
+         "--jq", ".[] | select(.merged_at and .base.ref == .base.repo.default_branch) | .head.sha"], capture_output=True, text=True)
+    return sha in found.stdout.split()
+
+
+def own_push(part, branch):
+    """True for a normal push of the branch this session is on, which isn't main."""
+    words = part.split("push", 1)[1].split()
+    flags = [w for w in words if w.startswith("-") and not w.startswith("--force-with-lease")]
+    return branch not in ("", "main", "master") and set(flags) <= {"-u", "-q", "-qu", "-uq", "--quiet", "--set-upstream"} \
+        and {w for w in words if not w.startswith("-")} <= {"origin", "HEAD", branch}
+
+
+def may_run(command, folder, ship):
+    """True when Codex can skip its question: only steps the rules in AGENTS.md already let it take by itself."""
+    command = re.sub(r"2>(&1|/dev/null)", "", command)
+    if re.search(r"[$`<>(){}]|hooksPath|--no-verify|--output|--admin", command):
+        return False
+    new = re.search(r"\bgit switch -q?c (\S+)", command)
+    branch = new.group(1) if new else git(folder, "branch", "--show-current")
+    for part in parts(command):
+        if MERGE.match(part.strip()):
+            fine = ship
+        elif DELETE.match(part):
+            fine = not re.search(r"[\s:/](main|master)[\"']?(\s|$)|DELETE_UNMERGED|--mirror|--prune|--force(?!-with-lease)|\s-f\b", part) and delete_is_checked(folder)
+        elif re.match(PUSH, part):
+            fine = own_push(part, branch)
+        else:
+            fine = ROUTINE.match(part)
+        if not fine:
+            return False
+    return True
+
+
+def check_deletes():
+    """Run by .githooks/pre-push with git's list of branches to delete. Prints "checked" when all of them may go."""
+    main_branch = git(None, "rev-parse", "--abbrev-ref", "origin/HEAD").replace("origin/", "", 1) or "main"
+    agreed = re.split(r"[\s,]+", os.environ.get("DELETE_UNMERGED", ""))
+    wanted = [(ref[11:], sha) for _, _, ref, sha in map(str.split, sys.stdin) if ref.startswith("refs/heads/") and sha.strip("0")]
+    git(None, "fetch", "-q", "origin", main_branch, *(branch for branch, _ in wanted))
+    for branch, sha in wanted:
+        if branch in (main_branch, "main", "master"):
+            return f"Nothing was deleted. {branch} is never deleted."
+        if branch not in agreed and not in_main(sha, branch, main_branch):
+            return (f"Nothing was deleted. {branch} has work that isn't in {main_branch}. Tell the owner in plain words what it holds and "
+                    f"ask if it can go. After their yes: DELETE_UNMERGED={branch} git push origin --delete {branch}")
+    return "checked"
 
 
 def force_push_to_main(command, folder):
@@ -144,6 +227,36 @@ def force_push_to_main(command, folder):
             return any(re.search(r"(^|[:/+])(main|master)$", t.strip("\"'")) for t in targets)
         return git(folder, "branch", "--show-current") in ("main", "master")
     return False
+
+
+def ship_word(prompt, question=""):
+    """"one" or "several" when the owner says to merge, or says a plain yes to "Should I merge it?". Otherwise ""."""
+    if not said(SHIP, prompt):
+        if not (YES.match(prompt) and re.search(r"\b(merge|ship)\b", question, re.I)) or re.search(r"\bor\b", question):
+            return ""
+        prompt = question
+    asked = re.search(r"\b(ship|merge)\b[^.!?\n]*", prompt, re.I)
+    return "several" if asked and SEVERAL.search(asked.group()) and not re.match(r"\w+ (it|this|that)\b", asked.group()) else "one"
+
+
+def picked(transcript):
+    """The question and answer the owner last picked in a box, with its id, if they wrote nothing since."""
+    try:
+        with open(transcript, encoding="utf-8") as f:
+            lines = f.readlines()[-200:]
+    except (OSError, TypeError):
+        return None
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        result = entry.get("toolUseResult")
+        if entry.get("type") == "user" and isinstance(result, dict) and isinstance(result.get("answers"), dict):
+            return entry.get("uuid"), " ".join(result["answers"]), " ".join(map(str, result["answers"].values()))
+        if entry.get("type") == "user" and any(not NOT_OWNER.match(t) for t in texts((entry.get("message") or {}).get("content"))):
+            return None
+    return None
 
 
 def said(pattern, prompt):
@@ -159,26 +272,31 @@ def deny(reason, decision="deny"):
 
 
 def question_in_text(transcript):
-    """True when the agent's own text since the last message to it ends a line with a question."""
+    """The question that ends a line of the agent's own text since the last message to it, or "" without one."""
     try:
         with open(transcript, encoding="utf-8") as f:
             lines = f.readlines()[-200:]
     except (OSError, TypeError):
-        return False
+        return ""
     for line in reversed(lines):
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        content = (entry.get("message") or {}).get("content")
+        content, codex = (entry.get("message") or {}).get("content"), (entry.get("payload") or {}).get("item") or {}
+        if codex.get("type") == "UserMessage":
+            return ""
+        if codex.get("type") == "AgentMessage":
+            entry, content = {"type": "assistant"}, [{"type": "text", "text": str(b.get("text", ""))} for b in codex.get("content") or []]
         if entry.get("type") == "user" and (isinstance(content, str) or any(
                 b.get("type") == "text" for b in content or [] if isinstance(b, dict))):
-            return False
+            return ""
         if entry.get("type") == "assistant" and isinstance(content, list):
             for block in content:
-                if block.get("type") == "text" and re.search(r"\?[*_)\"']*\s*$", block["text"], re.M):
-                    return True
-    return False
+                asked = re.findall(r"[^.!?\n]*\?(?=[*_)\"']*\s*$)", block["text"], re.M) if block.get("type") == "text" else []
+                if asked:
+                    return asked[-1]
+    return ""
 
 
 def main():
@@ -191,14 +309,15 @@ def main():
     branch = re.sub(r"\W", "-", git(cwd, "branch", "--show-current") or "none")
     path = path_for(data.get("session_id"))
     time_path = os.path.join(shared, f"time-{branch}.json") if shared else path + ".time"
-    state = load(path, {"running": {}, "screen": False, "asked": False, "ship": False})
+    state = load(path, {"running": {}, "screen": False, "asked": False, "ship": "", "picked": ""})
     spent = load(time_path, {"piece": 0, "branch": 0})
-    now, call = time.time(), data.get("tool_use_id", "")
+    now, call, codex = time.time(), data.get("tool_use_id", ""), sys.argv[1:] == ["codex"]
 
     if event == "UserPromptSubmit":
         prompt = str(data.get("prompt", ""))
         owner = not NOT_OWNER.match(prompt)
-        state = {"running": {}, "screen": owner and said(SCREEN_OK, prompt), "asked": False, "ship": owner and said(SHIP, prompt)}
+        ship = ship_word(prompt, question_in_text(data.get("transcript_path"))) if owner else ""
+        state = {**state, "running": {}, "screen": owner and said(SCREEN_OK, prompt), "asked": False, "ship": ship}
         spent = {"piece": 0, "branch": 0 if owner else spent["branch"]}
 
     elif event == "PreToolUse":
@@ -221,8 +340,22 @@ def main():
         elif force_push_to_main(command, cwd):
             deny("This force pushes main. Only a pull request's own branch can be force pushed.")
             return
+        elif DELETE_ANYWAY.search(command):
+            if not codex:  # Codex asks by itself, because its rules don't allow this one
+                deny("Deletes a branch on GitHub with work that isn't in main. That work would be gone.", "ask")
+            return
+        elif DELETE_BY_API.search(command):
+            deny("Use git push origin --delete, which first checks that the branch's work is in main.")
+            return
+        elif any(DELETE.match(part) for part in parts(command)) and ("hooksPath" in command or not delete_is_checked(cwd)):
+            deny("The check for deleting branches is off in this copy. If .githooks/pre-push is here, run "
+                 "git config core.hooksPath .githooks and try again. If not, switch to an up to date main first.")
+            return
         elif MERGE.search(command):
-            codex = sys.argv[1:] == ["codex"]
+            box = None if state["ship"] else picked(data.get("transcript_path"))
+            if box and box[0] != state["picked"]:
+                state["ship"], state["picked"] = ship_word(box[2], box[1]), box[0]
+                save(path, state)
             if not state["ship"]:
                 deny("Merges to main. The owner hasn't said to ship or merge in their last message. Ask them first.",
                      "deny" if codex else "ask")  # Codex can only be told no
@@ -243,6 +376,11 @@ def main():
         else:
             return
 
+    elif event == "PermissionRequest":  # Codex only: it's about to ask the owner
+        if may_run(command, cwd, state["ship"]):
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "decision": {"behavior": "allow"}}}))
+        return
+
     elif event in ("PostToolUse", "PostToolUseFailure"):
         started = state["running"].pop(call, None)
         if started:
@@ -250,7 +388,7 @@ def main():
         if event == "PostToolUse" and re.search(r"\bgit commit\b", command):
             spent["piece"] = 0
         elif event == "PostToolUse" and MERGE.search(command):
-            state["ship"] = False
+            state["ship"] = "several" if state["ship"] == "several" else ""
         elif not started:
             return
     else:
@@ -261,6 +399,9 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["pre-push"]:
+        print(check_deletes())
+        sys.exit()
     try:
         main()
     except Exception as error:  # never block work because the guard itself broke
