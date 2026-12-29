@@ -1,2 +1,6 @@
 # Reviewed notice files are verified by checksum, so keep their bytes as committed.
 release/notices/** -text
+
+# These run in a shell on every computer.
+scripts/python.sh text eol=lf
+.githooks/* text eol=lf

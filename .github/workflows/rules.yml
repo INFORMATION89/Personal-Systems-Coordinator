@@ -1,0 +1,27 @@
+name: Rules
+
+# Reads only the lines a pull request adds: typed-in design values, and decisions without the owner's words.
+# Drafts, and pull requests opened before this check came in, are left alone.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rules-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    name: Design values and decisions
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.number > 98 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 scripts/check_rules.py "origin/${{ github.base_ref }}"

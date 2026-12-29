@@ -1,0 +1,3 @@
+#!/bin/sh
+# Turned on by new-repo.sh with: git config core.hooksPath .githooks
+exec sh scripts/python.sh scripts/check_rules.py

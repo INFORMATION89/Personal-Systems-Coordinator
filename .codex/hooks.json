@@ -1,0 +1,14 @@
+{
+  "description": "Keeps testing short and the owner's screen free. Codex asks the owner to trust this once with /hooks.",
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/guard.py\" codex", "commandWindows": "python \"$(git rev-parse --show-toplevel)/scripts/guard.py\" codex" }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/guard.py\" codex", "commandWindows": "python \"$(git rev-parse --show-toplevel)/scripts/guard.py\" codex" }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/guard.py\" codex", "commandWindows": "python \"$(git rev-parse --show-toplevel)/scripts/guard.py\" codex" }] }
+    ]
+  }
+}
