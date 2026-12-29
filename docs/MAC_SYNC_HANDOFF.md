@@ -1,6 +1,7 @@
 # Mac sync handoff: what PSC still needs before Commonplace syncs on a Mac
 
 **Status:** plan, written 2026-12-21. Nothing in it is approved or merged by this document.
+**Since then (2026-12-29):** #94 is merged and Commonplace has Mac sync on its `main` (Commonplace #63, #68). The tables below describe 2026-12-21. The Windows and Android pin bump (C1) is still open. Current state: [continue.md](../continue.md).
 **Prepared with:** Claude Opus 5.5, at the owner's request. Documentation only.
 **Baseline:** PSC `main` at `4f9e9de`. Commonplace pins PSC `1107ca2` (Commonplace `docs/PSC_SDK.md`).
 **Goal:** Commonplace's Mac app syncs its notes through PSC with the same behaviour as the Windows and Android apps. The owner wants this in the week of 2026-12-28, after PSC #94 merges.
