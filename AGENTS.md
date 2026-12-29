@@ -78,7 +78,7 @@ Mac sync for Commonplace has its own ordered tasks: read [docs/MAC_SYNC_HANDOFF.
 
 - No backend, relay, managed storage or account system. The code runs on the person's devices, inside the apps ([principles](docs/PRINCIPLES.md), section 8).
 - One person's own devices. Synced content is Markdown, images and JSON. Commonplace leads, Solstice follows.
-- Builds and tests on its own, never depending on an app. A stable release also needs real proof from Commonplace on Windows and Android.
+- Builds and tests on its own, never depending on an app. A stable release also needs real proof from Commonplace, on the Mac and Android for 1.0.
 - No interface, and no UI framework for the apps to follow.
 - Phase B: build what `docs/ARCHITECTURE.md` describes, approved 2026-11-30.
 - **Also big here:** published packages, public API commitments, changes to recorded decisions, new cloud projects or OAuth clients, paid or recurring services, broad provider scopes (like full Google Drive access), and any product, privacy, legal or licensing boundary.

@@ -2,7 +2,7 @@
 
 Updated 2026-12-29 from this repository, its pull requests and Commonplace's `docs/STATUS.md`. Nothing was retested for this update.
 
-The Mac comes first, then Android, then Windows (owner, 2026-12-29). Optional PSC refactoring stays frozen. No stable release or publication is approved.
+Version 1.0 is for the Mac and Android, in that order, and Windows follows (owner, 2026-12-29). Optional PSC refactoring stays frozen. No stable release or publication is approved.
 
 ## State
 
@@ -20,7 +20,7 @@ The Mac comes first, then Android, then Windows (owner, 2026-12-29). Optional PS
 
 - Final independent review (R2) on the selected candidate.
 - A deleted note came back on the phone twice in Commonplace's sync test. One case is still unexplained there.
-- Live GitHub from a running Windows app, and ARM hardware.
+- For Windows, after 1.0: live GitHub from a running app, and ARM hardware.
 - Package signing, which is an owner cost decision for later.
 - Changing only the capitals of a folder name does not sync.
 - An old deletion record outlives a restore ([task board, follow-ups](docs/TASK_BOARD.md#follow-ups)).

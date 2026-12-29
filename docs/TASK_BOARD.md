@@ -61,7 +61,7 @@
 | B19 | macOS Swift package, native host services and sample | S (Codex, owner-authorized) | Done | Mac host integration reached main in #51. Universal packaging and XCTest passed. Signed Keychain and live GitHub checks remain open. | #50, #51 |
 | B20 | Android AAR, native host services and sample | S (Codex, owner-authorized) | Done | The package and native sample merged in #52. The three tests passed on arm64 and x86_64 emulators. Physical phone acceptance remains open. | #52 |
 | B21-alpha | Minimal Windows binding, secure host and SDK package for Commonplace | S/C | Done: file layer (#90) and SDK package (#91) merged with CI passing. Live GitHub from Windows, a running WinUI app and ARM hardware are untested and tracked under B23 | — | #90, #91 |
-| B21 | Windows distribution | S | Waiting | Part of the first release (owner, 2026-12-07); after B21-alpha. Alpha is not public support | — |
+| B21 | Windows distribution | S | Waiting | After 1.0 (owner, 2026-12-29). Alpha is not public support | — |
 | B23 | Two-device Commonplace-shaped acceptance | C (automated portion); Owner (device check) | In progress | Automated folder convergence and [physical-device protocol](B23_ACCEPTANCE.md) are on main. Commonplace Windows and Android local-note slices landed ([Commonplace #10](https://github.com/INFORMATION89/Commonplace/pull/10), [#11](https://github.com/INFORMATION89/Commonplace/pull/11)). AL-4 live testing exposed a repeated-deletion bug, fixed in #93. #94 fixes a deleted note returning after a reconnect; the Windows and Android apps do not pin it yet. Remaining formal acceptance evidence is tracked in #87; The Mac and Android pair comes first. | #52, #54, #93, #94; #86, #87 |
 | B24 | Process restart, bounded scale and version 1 upgrades | C (automated portion); Owner/S (device and provider checks) | In progress | [Recovery coverage](B24_RECOVERY_TESTS.md) includes host kills, a 512-file workload, migration with pending deletions and timed interruption stress (72 local trials reported in #59). #59 is on main. Physical phone and live GitHub measurements remain open. Folder timing report (#68) and environment-sized soak runs (#70) are on main; Linux soaks of 128 and 512 notes passed. | #55, #57, #58, #59, #68, #70 |
 
@@ -80,7 +80,7 @@
 
 **Simplification closed 2026-12-07.** S0–S6 (#79–#84) are integrated on top of #78 in one consolidation PR. S5 passed [independent review](REVIEW_S5_2026-12-07.md); S6 passed [review](REVIEW_S6_2026-12-07.md) with its splits kept because they are reviewed and behaviour-identical, and reverting them would add churn without benefit. S7 is closed without a gate change: the Clippy ratchet (no new warnings) and the safety lint denials remain mandatory; 106 existing Linux warnings are recorded as quality debt, not cleared by cosmetic splits or blanket suppressions. Any change to mandatory quality gates needs owner approval. The 50% line target is dropped.
 
-**Platform order (owner, 2026-12-29):** Mac first, then Android, then Windows. The signed Mac checks under B19 and B23 are needed again. Finished Windows work stays.
+**Platform order (owner, 2026-12-29):** 1.0 is for the Mac and Android, in that order. Windows follows after 1.0. The signed Mac checks under B19 and B23 are needed again. Finished Windows work stays.
 
 **Next work:** see [continue.md](../continue.md). Google verification moved to the Drive 1.1 gate (owner, 2026-12-07); not waived. This page authorizes no merge or publication.
 
