@@ -2,8 +2,5 @@
 model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 
-[agents]
-enabled = false # no subagents: each one does its own model and tool work
-
 [features]
 fast_mode = false # Fast uses at least twice as much
