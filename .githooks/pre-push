@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stops a branch from being deleted on GitHub while its work isn't in main. Every other push passes.
+deletes=$(grep '^(delete) ')
+[ -z "$deletes" ] && exit 0
+answer=$(printf '%s\n' "$deletes" | sh scripts/python.sh scripts/guard.py pre-push)
+[ "$answer" = checked ] && exit 0
+echo "${answer:-Nothing was deleted, because the check needs Python 3.}" >&2
+exit 1
