@@ -17,9 +17,10 @@ Decide who reads it and what they need to do next. Put that first. A README open
 7. **Vary the rhythm.** Don't group everything in threes. Mix short and long sentences. Don't start three sentences in a row the same way.
 8. **No em dashes.** Use a period, a comma, a colon or parentheses.
 9. **Active voice.** A person, the app or the command does the thing. "PSC keeps both versions", not "Both versions are kept".
-10. **Format only when it helps.** Lists for parallel items, tables for comparisons, headings when there are real sections. Bold only for a term the reader must find. No emoji in headings.
-11. **No chatbot leftovers.** No "Great question", "I hope this helps", "Feel free to", "Happy coding!" or "Let's dive in".
-12. **Read it aloud.** If it sounds like a report generated from data, rewrite it.
+10. **Things don't want, try, help or guide.** Say what a person can do or what the code does. Write "database structure", not "the database's structure". If someone causes it, say so: "Tap ✕ to close the sheet."
+11. **Format only when it helps.** Lists for parallel items, tables for comparisons, headings when there are real sections. Bold only for a term the reader must find. No emoji in headings.
+12. **No chatbot leftovers.** No "Great question", "I hope this helps", "Feel free to", "Happy coding!" or "Let's dive in".
+13. **Read it aloud.** If it sounds like a report generated from data, rewrite it.
 
 ## Words to avoid
 
@@ -62,4 +63,4 @@ Written in our own words from these projects:
 - [hardikpandya/stop-slop](https://github.com/hardikpandya/stop-slop) (MIT)
 - [yzhao062/agent-style](https://github.com/yzhao062/agent-style) (rules under CC BY 4.0)
 - [rileycx/better-microcopy](https://github.com/rileycx/better-microcopy) (0BSD)
-- Rule 12 comes from the Solstice writing rules (`docs/WRITING.md`, added 2026-11-21).
+- Rule 13 comes from the Solstice writing rules (`docs/WRITING.md`, added 2026-11-21).
